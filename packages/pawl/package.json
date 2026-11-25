@@ -35,6 +35,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./internal": {
+      "types": "./dist/internal.d.ts",
+      "import": "./dist/internal.js"
+    },
     "./biome": "./presets/pawl.biome.json",
     "./biome/react": "./presets/react.biome.json",
     "./biome/next": "./presets/next.biome.json",

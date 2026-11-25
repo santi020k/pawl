@@ -49,9 +49,11 @@ previous decision.
 
 ### Library use
 
-Pass `baseline: false` to `planInit`. The returned plan carries that choice, and
-`recordBaseline(root, plan)` returns without writing when it is disabled. The
-planner itself never writes files.
+Pass `baseline: false` to `planInit` from `@santi020k/pawl/internal`. The
+returned plan carries that choice, and `recordBaseline(root, plan)` returns
+without writing when it is disabled. The planner itself never writes files.
+Semantic versioning does not cover the internal entry; see
+[Versioning and support](/reference/versioning/).
 
 ## Reviewed exceptions
 

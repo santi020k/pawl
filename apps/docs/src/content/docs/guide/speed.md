@@ -122,7 +122,7 @@ When task outputs are cached, include shared policy, lint configuration, plugins
 3. Run the proposed task graph without caching. Confirm that each intended engine invocation owns its files once and that all invalid fixtures still fail.
 4. Change shared configuration and verify that cache invalidation reruns all affected tasks. Compare cold and warm timing only after the coverage matches.
 
-The diagnostic recognizes simple literal directory targets of Pawl, Biome, ESLint, Oxlint and Prettier. It does not execute package scripts. Shell wrappers, quoted targets, globs, changed-file flags and unsupported options have unknown scope; missing overlap evidence never proves disjoint traversal. File-only targets and alternatives within one manifest are not reported as root/package overlap. Programmatic consumers can call `analyzeLintTraversal(root, packageDirectories)` for the commands, overlaps and unknown scopes.
+The diagnostic recognizes simple literal directory targets of Pawl, Biome, ESLint, Oxlint and Prettier. It does not execute package scripts. Shell wrappers, quoted targets, globs, changed-file flags and unsupported options have unknown scope; missing overlap evidence never proves disjoint traversal. File-only targets and alternatives within one manifest are not reported as root/package overlap. Programmatic consumers can call `analyzeLintTraversal(root, packageDirectories)` from `@santi020k/pawl/internal` for the commands, overlaps and unknown scopes.
 
 ## Task reachability
 

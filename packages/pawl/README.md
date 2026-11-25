@@ -346,7 +346,7 @@ Pawl also checks Markdown files itself, skipping code blocks, code spans, HTML c
 
 ## API
 
-Everything the CLI does is exported: `check`, `doctor`, `planInit`, `applyPlan`, `detect`, `loadPolicy`, `definePolicy`, `eslint`, `biomeProjectConfig`, `RULES`, `POLICY_SCHEMA` and the types. See `src/index.ts`. The policy's JSON schema is `@santi020k/pawl/schema.json`.
+`@santi020k/pawl` exports what config files, policy packages and tools that run pawl use: `definePolicy`, `eslint`, `eslintPlan`, `check`, `readCheckReport`, the policy helpers, the rule catalog and the types. Semantic versioning covers these; see [Versioning and support](https://pawl.santi020k.com/reference/versioning/) and [`api.md`](api.md). The parts the CLI is built from (setup planners, engine configs, the baseline, the doctor and each output format) are in `@santi020k/pawl/internal`, which any release may change. The policy's JSON schema is `@santi020k/pawl/schema.json`.
 
 ## License
 

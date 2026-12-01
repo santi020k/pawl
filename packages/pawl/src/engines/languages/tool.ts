@@ -1,7 +1,7 @@
 import { realpathSync } from 'node:fs'
 import { isAbsolute, join, relative } from 'node:path'
 import type { Finding, LanguageEngine } from '../../types.ts'
-import { toPosix } from '../../utils/fs.ts'
+import { toPosix, withoutVerbatimPrefix } from '../../utils/fs.ts'
 import { type RunResult, runProgram } from '../engine.ts'
 
 /** One project in another language, as a tool runs it. */
@@ -32,10 +32,13 @@ export class ToolMissingError extends Error {
   }
 }
 
-/** Where a path really is, or the path itself when nothing is there. */
-const realPath = (path: string): string => {
+/**
+ * Where a path really is, or the path itself when nothing is there. `native` asks the OS, which on
+ * Windows also spells out a short 8.3 name, such as `RUNNER~1`, as the long name a tool prints.
+ */
+const realPath = (path: string, native = false): string => {
   try {
-    return realpathSync(path)
+    return native ? realpathSync.native(path) : realpathSync(path)
   } catch {
     return path
   }
@@ -44,10 +47,11 @@ const realPath = (path: string): string => {
 const realRoots = new Map<string, string>()
 
 /** Where the root really is, looked up once: a report can name thousands of files. */
-const realRoot = (root: string): string => {
-  const known = realRoots.get(root) ?? realPath(root)
+const realRoot = (root: string, native = false): string => {
+  const key = `${native ? 'native' : 'node'}:${root}`
+  const known = realRoots.get(key) ?? realPath(root, native)
 
-  realRoots.set(root, known)
+  realRoots.set(key, known)
 
   return known
 }
@@ -63,12 +67,19 @@ const inside = (folder: string, absolute: string): string | undefined => {
  * A path a tool printed, relative to the repo root. Undefined when it is outside the repo.
  * The path is taken as printed first, so a linked file keeps the name git has for it. Some tools
  * print the real path and some the one they were given, so a root behind a link, as a temporary
- * folder is on macOS, is then compared by where it really is.
+ * folder is on macOS, is then compared by where it really is. On Windows a tool may print the
+ * verbatim form, `\\?\C:\...`, and the long names of a folder the root names by its 8.3 name.
  */
 export const fromEngine = (root: string, cwd: string, path: string): string | undefined => {
-  const absolute = isAbsolute(path) ? path : join(cwd, path)
+  const printed = process.platform === 'win32' ? withoutVerbatimPrefix(path) : path
+  const absolute = isAbsolute(printed) ? printed : join(cwd, printed)
 
-  return inside(root, absolute) ?? inside(realRoot(root), absolute) ?? inside(realRoot(root), realPath(absolute))
+  return (
+    inside(root, absolute) ??
+    inside(realRoot(root), absolute) ??
+    inside(realRoot(root), realPath(absolute)) ??
+    inside(realRoot(root, true), realPath(absolute, true))
+  )
 }
 
 /**

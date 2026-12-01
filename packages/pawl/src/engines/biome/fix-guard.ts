@@ -31,6 +31,12 @@ const MAX_SIZE = 1024 * 1024
 /** How many bytes of files the guard keeps before a fix, at most, so a large monorepo stays in memory. */
 export const SNAPSHOT_BUDGET = 64 * 1024 * 1024
 
+/**
+ * The budget `snapshotFiles` uses when it is given none. Internal: tests make it small to reach
+ * the files past it without writing 64 MiB. Not part of any public entry point.
+ */
+export const snapshotLimits = { budget: SNAPSHOT_BUDGET }
+
 /** The rule of the finding for a file a fix broke, which pawl put back or could not. */
 export const FIX_ROLLED_BACK = 'pawl/fix-rolled-back'
 
@@ -51,7 +57,7 @@ export type FixSnapshot = ReadonlyMap<string, SnapshotEntry>
 export const snapshotFiles = (
   root: string,
   files: readonly string[],
-  budget: number = SNAPSHOT_BUDGET
+  budget: number = snapshotLimits.budget
 ): FixSnapshot => {
   const snapshot = new Map<string, SnapshotEntry>()
   let kept = 0
@@ -141,6 +147,27 @@ const guardFinding = (file: string, message: string): Finding => ({
   fixable: false
 })
 
+/**
+ * Write each file, going on past one that fails, so no other file is left half put back. Gives
+ * back each file that could not be written, with why.
+ */
+const writeAll = (root: string, files: readonly { file: string; bytes: Buffer }[]): string[] =>
+  files.flatMap(({ file, bytes }) => {
+    try {
+      writeFileSync(join(root, file), bytes)
+
+      return []
+    } catch (error) {
+      return [`${file} (${error instanceof Error ? error.message : String(error)})`]
+    }
+  })
+
+/** The sentence that names the files that could not be written back, if any. */
+const unwritten = (failures: readonly string[]): string =>
+  failures.length > 0
+    ? ` These could not be written back either, so review them with git diff: ${failures.join('; ')}.`
+    : ''
+
 const cause = (finding: Finding | undefined): string => (finding ? ` (${finding.message} at line ${finding.line})` : '')
 
 /**
@@ -170,40 +197,64 @@ export const guardFix = async (root: string, snapshot: FixSnapshot): Promise<Fix
     findings.push(
       guardFinding(
         file,
-        `This file does not parse after the fix${cause(broken.get(file))}. Pawl kept no copy of it, past its memory budget, so it was not put back. If it parsed before, restore it with "git restore -- ${file}" and apply the fixes by hand.`
+        `This file does not parse after the fix${cause(broken.get(file))}. Pawl kept no copy of it, past its memory budget, so it was not put back. Review the change with git diff -- ${JSON.stringify(file)} and fix it by hand. Restoring it from git, as with git restore, also discards your own uncommitted changes to it.`
       )
     )
   }
 
   if (suspects.length === 0) return { rolledBack: [], findings }
 
-  for (const { file, before } of suspects) writeFileSync(join(root, file), before)
+  const names = suspects.map(({ file }) => file)
+  const keepFix = (): string[] =>
+    writeAll(
+      root,
+      suspects.map(({ file, after }) => ({ file, bytes: after }))
+    )
+  const restoreFailures = writeAll(
+    root,
+    suspects.map(({ file, before }) => ({ file, bytes: before }))
+  )
+
+  if (restoreFailures.length > 0) {
+    // Some files could not be put back, so none is: every file keeps what the fix wrote.
+    throw new EngineError(
+      `pawl could not put back ${restoreFailures.join('; ')}, so ${names.join(', ')} keep what the fix wrote.${unwritten(keepFix())}`,
+      { command: 'pawl fix' }
+    )
+  }
 
   let recheck: Awaited<ReturnType<typeof runBiome>>
 
   try {
-    recheck = await runBiome({ root, files: suspects.map(({ file }) => file) })
+    recheck = await runBiome({ root, files: names })
   } catch (error) {
     // Without the recheck pawl cannot tell which files the fix broke, so all keep what it wrote.
-    for (const { file, after } of suspects) writeFileSync(join(root, file), after)
-
+    const failures = keepFix()
     const reason = error instanceof Error ? error.message : String(error)
 
     throw new EngineError(
-      `Biome could not recheck ${suspects.map(({ file }) => file).join(', ')}, which do not parse after the fix, so they keep what the fix wrote: ${reason}`,
+      `Biome could not recheck ${names.join(', ')}, which Biome flagged after the fix, so they keep what the fix wrote: ${reason}${unwritten(failures)}`,
       { command: error instanceof EngineError ? error.command : 'biome check', cause: error }
     )
   }
 
   const stillBroken = parseErrors(recheck.findings)
   const rolledBack: string[] = []
+  // It did not parse before the fix either, so the fix broke nothing: keep what it wrote.
+  const keepFailures = writeAll(
+    root,
+    suspects.flatMap(({ file, after }) => (stillBroken.has(file) ? [{ file, bytes: after }] : []))
+  )
 
-  for (const { file, after } of suspects) {
-    // It did not parse before the fix either, so the fix broke nothing: keep what it wrote.
-    if (stillBroken.has(file)) {
-      writeFileSync(join(root, file), after)
-      continue
-    }
+  if (keepFailures.length > 0) {
+    throw new EngineError(
+      `pawl put back files a fix broke, but could not give the others back what the fix wrote: ${keepFailures.join('; ')}. Review them with git diff.`,
+      { command: 'pawl fix' }
+    )
+  }
+
+  for (const { file } of suspects) {
+    if (stillBroken.has(file)) continue
 
     rolledBack.push(file)
     findings.push(

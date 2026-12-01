@@ -46,7 +46,7 @@ describe('guardFix when the recheck fails', () => {
     write(root, { 'src/a.js': 'export const a = \n' })
 
     await expect(guardFix(root, snapshot)).rejects.toThrow(
-      /Biome could not recheck src\/a\.js, which do not parse after the fix, so they keep what the fix wrote: Biome crashed\./
+      /Biome could not recheck src\/a\.js, which Biome flagged after the fix, so they keep what the fix wrote: Biome crashed\./
     )
     expect(readFileSync(join(root, 'src/a.js'), 'utf8')).toBe('export const a = \n')
   })

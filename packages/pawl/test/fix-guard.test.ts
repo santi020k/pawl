@@ -1,9 +1,16 @@
-import { readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { check } from '../src/check/check.ts'
+import { exitCode } from '../src/check/result.ts'
 import { biomeConfig, biomeProjectConfig } from '../src/engines/biome/config.ts'
-import { FIX_ROLLED_BACK, guardFix, type SnapshotEntry, snapshotFiles } from '../src/engines/biome/fix-guard.ts'
+import {
+  FIX_ROLLED_BACK,
+  guardFix,
+  type SnapshotEntry,
+  snapshotFiles,
+  snapshotLimits
+} from '../src/engines/biome/fix-guard.ts'
 import { defaultPolicy, mergeLayers } from '../src/policy/merge.ts'
 import { planInit } from '../src/setup/init.ts'
 import { applyPlan } from '../src/setup/plan.ts'
@@ -162,9 +169,58 @@ describe('guardFix', { timeout: 60_000 }, () => {
         rule: FIX_ROLLED_BACK,
         severity: 'error',
         message: expect.stringMatching(
-          /was not put back\. If it parsed before, restore it with "git restore -- src\/b\.js"/
+          /was not put back\. Review the change with git diff -- "src\/b\.js" and fix it by hand\. Restoring it from git, as with git restore, also discards your own uncommitted changes to it\./
         )
       }
     ])
+  })
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'leaves every file as the fix wrote it, and names the one it could not put back',
+    async () => {
+      const root = await initialized({ 'src/a.js': 'export const a = 1\n', 'src/b.js': 'export const b = 2\n' })
+      const snapshot = snapshotFiles(root, ['src/a.js', 'src/b.js'])
+
+      write(root, { 'src/a.js': 'export const a = \n', 'src/b.js': 'export const b = \n' })
+      chmodSync(join(root, 'src/b.js'), 0o444)
+
+      try {
+        await expect(guardFix(root, snapshot)).rejects.toThrow(
+          /^pawl could not put back src\/b\.js \(.+\), so src\/a\.js, src\/b\.js keep what the fix wrote\. These could not be written back either, so review them with git diff: src\/b\.js \(.+\)\.$/
+        )
+      } finally {
+        chmodSync(join(root, 'src/b.js'), 0o644)
+      }
+
+      expect(readFileSync(join(root, 'src/a.js'), 'utf8')).toBe('export const a = \n')
+      expect(readFileSync(join(root, 'src/b.js'), 'utf8')).toBe('export const b = \n')
+    }
+  )
+})
+
+describe('pawl fix past the snapshot budget, with the real Biome', { timeout: 60_000 }, () => {
+  it('reports a file it could not put back, and fails', async () => {
+    const root = await initialized({ 'src/a.js': NEGATED })
+    const config = JSON.parse(readFileSync(join(root, 'biome.json'), 'utf8')) as Record<string, unknown>
+
+    write(root, {
+      'biome.json': { ...config, linter: { rules: { style: { noNegationElse: { level: 'error', fix: 'safe' } } } } }
+    })
+
+    const budget = snapshotLimits.budget
+
+    snapshotLimits.budget = 0
+
+    try {
+      const result = await check({ root, fix: true })
+
+      expect(readFileSync(join(root, 'src/a.js'), 'utf8')).not.toBe(NEGATED)
+      expect(result.findings.filter(finding => finding.rule === FIX_ROLLED_BACK)).toMatchObject([
+        { file: 'src/a.js', severity: 'error', message: expect.stringContaining('so it was not put back') }
+      ])
+      expect(exitCode(result, false)).not.toBe(0)
+    } finally {
+      snapshotLimits.budget = budget
+    }
   })
 })

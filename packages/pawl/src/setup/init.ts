@@ -10,6 +10,7 @@ import { loadProject } from '../policy/project.ts'
 import { ESLINT_CONFIG_FILES, hasAny } from '../project/config-files.ts'
 import { type Detection, describe, filePacks, needsEslint } from '../project/detect.ts'
 import { LANGUAGE_INFO, type Language, languagesOf } from '../project/languages.ts'
+import { idlePacksIssue } from '../project/toolset.ts'
 import { type EngineName, type Finding, type FormatterName, type Policy, type PolicyInput } from '../types.ts'
 import { writeText } from '../utils/fs.ts'
 import { plural } from '../utils/text.ts'
@@ -17,7 +18,15 @@ import { PACKAGE_NAME } from '../version.ts'
 import { planEngineConfigs } from './engine-configs.ts'
 import { installCommand, listed, missingPlugins } from './install.ts'
 import { planAgents, planEditor, planHook, planScripts, planTurboTasks, planWorkflow } from './integrations.ts'
-import { assertPacks, describeActions, legacyNote, planPolicyFile, type SetupAction, type SetupPlan } from './plan.ts'
+import {
+  assertPacks,
+  describeActions,
+  legacyNote,
+  planBackupsIgnore,
+  planPolicyFile,
+  type SetupAction,
+  type SetupPlan
+} from './plan.ts'
 import { ESLINT_CONFIG } from './templates.ts'
 
 /**
@@ -269,7 +278,8 @@ export const planInit = async (options: InitOptions): Promise<InitPlan> => {
     ...planEngineConfigs(root, policy, detection, choice, notes, {
       updatePrettier: false,
       adding: choice.typeAware ? [TYPE_AWARE_PACKAGE] : []
-    })
+    }),
+    planBackupsIgnore(root, detection.git, notes)
   ]
 
   if (formatter !== 'prettier' && tools.prettier)
@@ -291,6 +301,10 @@ export const planInit = async (options: InitOptions): Promise<InitPlan> => {
   ).filter(name => !needed.includes(name) && !present.has(name))
   const packages = [...needed, ...plugins]
   const suggestion = packSuggestions(detection, policy, requested, present)
+  // A policy pinned to Biome only runs no ESLint, whatever config init writes for it.
+  const idle = policy.engine === 'biome' ? idlePacksIssue(policy, { eslint: false }) : undefined
+
+  if (idle) notes.push(`${idle.message} ${idle.fix ?? ''}`.trim())
 
   if (suggestion) notes.push(suggestion)
 

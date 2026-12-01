@@ -227,6 +227,7 @@ export interface CheckOptions {
   policy?: Policy
   maxWarnings?: number
   progress?: (event: CheckProgress) => void
+  scope?: 'all' | 'root'
 }
 ```
 
@@ -516,6 +517,7 @@ export interface DoctorReport {
     }>
   }[]
   suggestedPacks: string[]
+  inactivePacks: string[]
   guards: string[]
   guardsImportsOnly: boolean
   baseline:
@@ -1683,6 +1685,7 @@ export interface SetupIssue {
     | 'prettier-config-missing'
     | 'prettier-config-stale'
     | 'pack-missing'
+    | 'packs-inactive'
     | 'locked-rule'
     | 'engine-failed'
     | 'language-tool-missing'

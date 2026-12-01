@@ -55,6 +55,7 @@ Convert a legacy `.eslintrc` with `npx @eslint/migrate-config <config-file>` fir
 pawl check              # lint, check formatting, apply the ratchet
 pawl check --changed    # only files changed against HEAD
 pawl check --since origin/main  # only files the branch changed
+pawl check --scope root # only files outside the workspace packages
 pawl fix                # apply safe fixes and format
 pawl baseline           # accept the current findings as the new baseline
 pawl sync               # rewrite biome.json after the policy changed

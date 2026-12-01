@@ -1,7 +1,9 @@
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { loadProject } from '../policy/project.ts'
-import { type Toolset } from '../project/toolset.ts'
+import { idlePacksIssue, type Toolset } from '../project/toolset.ts'
 import { planEngineConfigs } from './engine-configs.ts'
-import { type SetupPlan } from './plan.ts'
+import { BACKUPS_IGNORE, planBackupsIgnore, type SetupPlan } from './plan.ts'
 
 export interface SyncPlan extends SetupPlan {
   /** The tools the config files were planned for. */
@@ -10,12 +12,27 @@ export interface SyncPlan extends SetupPlan {
 
 /**
  * Work out what `pawl sync` rewrites: the engine config files that are missing or out of date
- * with the policy. ESLint reads the policy each time it starts, so it has no file to sync.
+ * with the policy. ESLint reads the policy each time it starts, so it has no file to sync. When
+ * sync keeps backups, the .gitignore gets a line for them.
  */
 export const planSync = async (root: string): Promise<SyncPlan> => {
   const { policy, detection, tools } = await loadProject(root)
   const notes: string[] = []
   const actions = planEngineConfigs(root, policy, detection, tools, notes, { updatePrettier: true })
+  const backups =
+    existsSync(join(root, BACKUPS_IGNORE)) || actions.some(action => action.path.startsWith(BACKUPS_IGNORE))
+  const ignore = backups ? planBackupsIgnore(root, detection.git, notes) : undefined
+  const idle = idlePacksIssue(policy, tools)
 
-  return { detection, actions, notes, install: undefined, packages: [], policy, tools }
+  if (idle) notes.push(`${idle.message} ${idle.fix ?? ''}`.trim())
+
+  return {
+    detection,
+    actions: ignore ? [...actions, ignore] : actions,
+    notes,
+    install: undefined,
+    packages: [],
+    policy,
+    tools
+  }
 }

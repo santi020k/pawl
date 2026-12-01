@@ -107,7 +107,10 @@ removes obsolete generated scopes when the policy no longer requests them.
 
 Before updating owned configuration, Pawl saves its exact previous bytes under
 `.pawl/backups/biome-<content-hash>.json`. These filenames are not nested Biome
-configuration names. Existing backups are never overwritten with different bytes.
+configuration names. Existing backups are never overwritten with different bytes. The backups belong to one
+clone, so `pawl init`, and `pawl sync` once it keeps backups, add `.pawl/backups/`
+to the root `.gitignore`. They append that one line when no line covers it yet,
+and leave the rest of the file as it is. The engines never check `.pawl`.
 Copy the required backup back to the original configuration filename to recover
 it, then review the policy and ownership metadata before syncing again.
 

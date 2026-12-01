@@ -1,9 +1,10 @@
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { getGuard } from '../catalog/guards.ts'
 import { getPack, PACKS } from '../catalog/packs.ts'
 import { findConfigFile } from '../policy/load.ts'
 import { type Detection } from '../project/detect.ts'
+import { gitignoreLists, gitignorePatterns } from '../project/ignores.ts'
 import { type Policy, type PolicyInput } from '../types.ts'
 import { toPosix, writeText } from '../utils/fs.ts'
 import { type JsonRecord, mergeDeep, readJsonc, sameJson, writeJson } from '../utils/json.ts'
@@ -119,4 +120,50 @@ export const legacyNote = (file: string, replaced: boolean, migrated: boolean): 
   return replaced
     ? `${file} is a legacy ESLint config, which ESLint no longer reads now that eslint.config.js is there. Its rules were not carried over: "pawl migrate" does that, before "pawl init" has run.`
     : `${file} is a legacy ESLint config, which pawl does not run. Run "pawl migrate" in place of "pawl init" to carry its rules into the policy, or remove ESLint and the file when you are ready.`
+}
+
+/**
+ * Where setup keeps a copy of a config file before it rewrites one. The copies belong to one clone,
+ * never to the repository. The engines skip them with the rest of `.pawl`.
+ */
+export const BACKUPS_IGNORE = '.pawl/backups/'
+
+/** A file in the backups folder, to ask the .gitignore about. Every backup is JSON. */
+const BACKUP_PROBE = '.pawl/backups/biome.json'
+
+/**
+ * Add `.pawl/backups/` to the root .gitignore when no line there covers it yet. Pawl appends the one
+ * line and leaves every other line as it is. A .gitignore that takes `.pawl` back in with a `!`
+ * line is the user's choice, and is left alone with a note. Outside a git repository, with no
+ * .gitignore, nothing is planned.
+ */
+export const planBackupsIgnore = (root: string, git: boolean, notes: string[]): SetupAction | undefined => {
+  const path = join(root, '.gitignore')
+  const exists = existsSync(path)
+
+  if ((!exists && !git) || gitignoreLists(root, BACKUP_PROBE)) return undefined
+
+  if (gitignorePatterns(root).some(pattern => pattern.startsWith('!') && pattern.includes('.pawl'))) {
+    notes.push(
+      `.gitignore takes .pawl back in, so pawl left it alone. Add ${BACKUPS_IGNORE} to it to keep config backups out of git.`
+    )
+
+    return undefined
+  }
+
+  return {
+    path: '.gitignore',
+    kind: exists ? 'update' : 'create',
+    summary: 'keep config backups out of git',
+    apply: () => {
+      // Read again: the file may have changed since the plan was made.
+      if (gitignoreLists(root, BACKUP_PROBE)) return
+
+      const text = existsSync(path) ? readFileSync(path, 'utf8') : ''
+      const eol = text.includes('\r\n') ? '\r\n' : '\n'
+      const gap = text === '' || text.endsWith('\n') ? '' : eol
+
+      writeText(path, `${text}${gap}${BACKUPS_IGNORE}${eol}`)
+    }
+  }
 }

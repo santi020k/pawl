@@ -24,6 +24,7 @@ import { makeIgnore } from '../project/ignores.ts'
 import { LANGUAGE_INFO, type Language } from '../project/languages.ts'
 import { analyzeLintTraversal, type LintTraversalReport } from '../project/lint-traversal.ts'
 import { analyzeTaskReachability, type TaskReachability } from '../project/task-reachability.ts'
+import { idlePacks, idlePacksIssue } from '../project/toolset.ts'
 import { type EngineName, type FormatterName, type Policy, type Runtime, type SetupIssue } from '../types.ts'
 import { toPosix } from '../utils/fs.ts'
 import { installedVersion, satisfies } from '../utils/semver.ts'
@@ -90,6 +91,8 @@ export interface DoctorReport {
   }[]
   /** Packs the repo's files call for that are not switched on, and the command that adds them. */
   suggestedPacks: string[]
+  /** Packs the policy names that do nothing, because ESLint does not run with these tools. */
+  inactivePacks: string[]
   guards: string[]
   /** Guards whose code patterns cannot run with this setup. */
   guardsImportsOnly: boolean
@@ -215,6 +218,9 @@ export const doctor = async (root: string): Promise<DoctorReport> => {
   const { policy, detection, tools } = project
   const file = findConfigFile(root)
   const problems = lockIssues(policy).map(problem)
+  const packsIssue = idlePacksIssue(policy, tools)
+
+  if (packsIssue) problems.push(problem(packsIssue))
   const engines: DoctorReport['engines'] = {}
   const compat: Compatibility[] = []
   const push = (entry: Compatibility | undefined): void => {
@@ -383,6 +389,7 @@ export const doctor = async (root: string): Promise<DoctorReport> => {
     compatibility: compat,
     languages,
     suggestedPacks: filePacks(detection).filter(pack => !named.has(pack)),
+    inactivePacks: idlePacks(policy, tools),
     guards: guards.map(guard => guard.name),
     // Biome runs the code patterns as rules of pawl's own. ESLint runs them as selectors. Oxlint cannot.
     guardsImportsOnly: guards.some(guard => guard.syntax) && !tools.eslint && tools.linter !== 'biome',
@@ -489,6 +496,10 @@ export const doctorRows = (report: DoctorReport): DoctorRow[] => {
         `available for this project: ${engines.eslint.availablePacks.join(', ')} (pawl add ${engines.eslint.availablePacks.join(' ')})`
       )
     }
+  }
+
+  if (report.inactivePacks.length > 0) {
+    add('tools', 'Packs', `${report.inactivePacks.join(', ')} not run: ESLint does not run with this setup`, 'warn')
   }
 
   const languageState = (checked: boolean, missing: readonly string[]): DoctorState => {

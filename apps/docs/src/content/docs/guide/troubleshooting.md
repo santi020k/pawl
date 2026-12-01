@@ -183,7 +183,9 @@ The policy this repo extends locks the rule. The stricter level is kept. Remove 
 
 ### A pack does not run
 
-A pack needs ESLint and its plugin. `pawl doctor` lists packs that fit the project but are not installed, with the `pawl add` command for them, and rules that are wanted but cannot run, with the package each needs. A rule the installed plugin does not have is left out, so an older plugin does not break the run.
+A pack needs ESLint and its plugin. When the policy names packs and ESLint does not run, the check warns with `packs-inactive`, `pawl sync` notes it, and `pawl doctor` lists the packs on a `Packs` line. ESLint does not run when the policy sets `engine: 'biome'`, which means Biome only, or when the repo has no flat ESLint config. Remove `engine` and keep an `eslint.config.js` to run the packs next to Biome, run `pawl add` with the packs to write the config, or remove the packs. The warning does not change the exit code, except with `--ci`, which fails on any setup drift.
+
+`pawl doctor` lists packs that fit the project but are not installed, with the `pawl add` command for them, and rules that are wanted but cannot run, with the package each needs. A rule the installed plugin does not have is left out, so an older plugin does not break the run.
 
 ### Guards with Oxlint
 

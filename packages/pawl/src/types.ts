@@ -239,6 +239,7 @@ export interface SetupIssue {
     | 'since-unresolved'
     | 'baseline-unreadable'
     | 'pawl-missing'
+    | 'workspace-unbuilt'
   message: string
   fix?: string
 }

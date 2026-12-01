@@ -3,6 +3,9 @@ import { activeGuards } from '../catalog/guards.ts'
 import { getPack } from '../catalog/packs.ts'
 import { readBaseline, unreadableBaseline } from '../check/baseline.ts'
 import { BIOME_PRESET, BIOME_VERSION } from '../engines/biome/config.ts'
+import { DEFAULT_PROJECT_LIMIT, outsideTsconfig, splitDefaultProject } from '../engines/eslint/default-project.ts'
+import { typedLinting } from '../engines/eslint/engine.ts'
+import { crashingRuleWarnings } from '../engines/eslint/known-issues.ts'
 import { eslintPlanFor } from '../engines/eslint/plan.ts'
 import { toolStates } from '../engines/languages/check.ts'
 import {
@@ -16,7 +19,7 @@ import {
 import { activeEngines } from '../engines/registry.ts'
 import { findConfigFile } from '../policy/load.ts'
 import { lockIssues } from '../policy/merge.ts'
-import { loadProject } from '../policy/project.ts'
+import { loadProject, type Project } from '../policy/project.ts'
 import { OXLINT_CONFIG_FILE } from '../project/config-files.ts'
 import { describe, filePacks } from '../project/detect.ts'
 import { listFiles } from '../project/files.ts'
@@ -199,6 +202,29 @@ const globProblems = (root: string, policy: Policy): string[] => {
   })
 }
 
+/**
+ * The root config files no tsconfig includes, such as vitest.config.ts. ESLint gives them
+ * typescript-eslint's default project, which is slower than a tsconfig and takes only a few files.
+ */
+const defaultProjectHints = async (project: Project): Promise<string[]> => {
+  if (!typedLinting(project)) return []
+
+  const { allow, untyped } = splitDefaultProject(await outsideTsconfig(project.root))
+  const hints: string[] = []
+
+  if (allow.length > 0)
+    hints.push(
+      `${allow.join(', ')} ${allow.length === 1 ? 'is' : 'are'} in no tsconfig, so ESLint reads ${allow.length === 1 ? 'it' : 'them'} with typescript-eslint's default project, which is slower. Add ${allow.length === 1 ? 'it' : 'them'} to a tsconfig, such as a tsconfig.node.json the root tsconfig references.`
+    )
+
+  if (untyped.length > 0)
+    hints.push(
+      `${untyped.join(', ')} ${untyped.length === 1 ? 'is' : 'are'} in no tsconfig, past the ${DEFAULT_PROJECT_LIMIT} files typescript-eslint's default project takes, so ESLint lints ${untyped.length === 1 ? 'it' : 'them'} without type-aware rules. Add ${untyped.length === 1 ? 'it' : 'them'} to a tsconfig.`
+    )
+
+  return hints
+}
+
 /** The two setup problems the doctor words as a step to take, where the check says what could not run. */
 const doctorWording = (issue: SetupIssue, config: string | undefined): string | undefined => {
   if (issue.code === 'pawl-missing') {
@@ -235,6 +261,7 @@ export const doctor = async (root: string): Promise<DoctorReport> => {
   })
 
   let activePacks: string[] = []
+  const hints: string[] = []
   let ruleOwners: { enforced: Set<string>; failed: Set<string> } = { enforced: new Set(), failed: new Set() }
 
   for (const engine of activeEngines(tools)) {
@@ -283,6 +310,9 @@ export const doctor = async (root: string): Promise<DoctorReport> => {
 
     problems.push(...notEnforcedProblems(plan.notEnforced))
     ruleOwners = { enforced: eslintEnforces(plan.config), failed: new Set(plan.notEnforced.map(item => item.rule)) }
+    // A rule that can crash ESLint in the installed version of its plugin.
+    problems.push(...crashingRuleWarnings(root, ruleOwners.enforced))
+    hints.push(...(await defaultProjectHints(project)))
   }
 
   if (engines.oxlint) {
@@ -395,7 +425,7 @@ export const doctor = async (root: string): Promise<DoctorReport> => {
     guardsImportsOnly: guards.some(guard => guard.syntax) && !tools.eslint && tools.linter !== 'biome',
     baseline: baseline ? { allowed } : { missing: unreadable ? 'unreadable' : 'none' },
     problems,
-    limitations: frameworkLimitations(project),
+    limitations: [...frameworkLimitations(project), ...hints],
     lintTraversal: analyzeLintTraversal(root, detection.workspace.packages),
     taskReachability:
       detection.workspace.tool === 'turbo'

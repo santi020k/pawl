@@ -23,6 +23,7 @@ import { type Policy, type Runtime } from '../../types.ts'
 import { isRecord } from '../../utils/json.ts'
 import { toList } from '../../utils/list.ts'
 import { oxlintCovers, tsgolintInstalled } from '../oxlint/config.ts'
+import { outsideTsconfig, splitDefaultProject } from './default-project.ts'
 import {
   follow,
   importFromProject,
@@ -301,6 +302,8 @@ interface Build {
   packRules: Map<string, Rules>
   packBlocks: PackBlock[]
   needsTypes: boolean
+  /** Root config files no tsconfig includes, past the default project's limit, linted without types. */
+  untypedRootConfigs: string[]
   coveredByBiome: string[]
   notEnforced: EslintPlan['notEnforced']
   activePacks: string[]
@@ -569,12 +572,19 @@ const baseConfigs = async (build: Build): Promise<FlatConfig[]> => {
   })
 
   if (tseslint) {
+    // Root config files no tsconfig includes go to typescript-eslint's default project, up to its limit.
+    const { allow, untyped } = splitDefaultProject(
+      build.needsTypes ? await outsideTsconfig(root, options.pluginRoots) : []
+    )
+    const projectService = allow.length > 0 ? { allowDefaultProject: allow } : true
+
+    build.untypedRootConfigs = untyped
     config.push({
       name: 'pawl/typescript',
       files: TS_FILES,
       languageOptions: {
         ...(tseslint.parser ? { parser: tseslint.parser } : {}),
-        parserOptions: build.needsTypes ? { projectService: true, tsconfigRootDir: root } : {}
+        parserOptions: build.needsTypes ? { projectService, tsconfigRootDir: root } : {}
       },
       plugins: { [TS_PREFIX]: tseslint.plugin },
       rules: tsRules
@@ -1029,15 +1039,59 @@ const processorPattern = (pattern: string): { files: string; host: string } => {
   return { files: parts.join('/'), host: parts.slice(0, host + 1).join('/') }
 }
 
-/** Reject real host-shaped directories, including ignored or empty ones that could gain physical source later. */
-const processorFiles = (root: string, extra: readonly string[]): string[] => {
+/** The most folders the processor scope check walks: a safety net for a tree pawl does not skip. */
+const PROCESSOR_WALK_LIMIT = 10_000
+
+/**
+ * A test for a folder pawl skips, so the processor scope check does not walk it: one the defaults,
+ * the root .gitignore or the policy ignores, as ESLint's config does, or whose files a pattern such
+ * as `out/**` ignores. A `!` pattern that can reach below the folder, such as `!out/**\/keep.ts`
+ * for `out/a`, keeps it in the walk; one that matches a name at any depth, such as `!.env.example`,
+ * brings back files, not folders, and does not.
+ */
+const skippedFolder = (options: EslintPlanOptions): ((dir: string) => boolean) => {
+  const patterns = allIgnores(options.root, options.policy, options.ignores)
+  const ignored = makeIgnore(patterns)
+  const reopened = patterns.flatMap(pattern =>
+    pattern.startsWith('!') && !pattern.startsWith('!**/') ? [pattern.slice(1).replace(/^\//, '')] : []
+  )
+  // A pattern can reach below the folder when each of the folder's names matches its part there.
+  const reaches = (pattern: string, dir: string): boolean => {
+    const parts = pattern.split('/')
+    const names = dir.split('/')
+
+    for (const [index, name] of names.entries()) {
+      const part = parts[index]
+
+      if (part === undefined) return false
+      if (part === '**') return true
+      if (!/[*?[{]/.test(part) && part !== name) return false
+    }
+
+    return parts.length > names.length
+  }
+  const reopens = (dir: string): boolean => reopened.some(pattern => reaches(pattern, dir))
+
+  return dir => (ignored(dir) || ignored(`${dir}/pawl-walk-probe`)) && !reopens(dir)
+}
+
+/**
+ * Reject real host-shaped directories, including ignored or empty ones that could gain physical
+ * source later. The walk does not go into a folder pawl skips, which can hold tens of thousands of
+ * others, such as build output or agent worktrees; the folder itself is still checked.
+ */
+const processorFiles = (
+  root: string,
+  extra: readonly string[],
+  skipped: (dir: string) => boolean = () => false
+): string[] => {
   const patterns = [...PROCESSOR_FILES, ...extra].map(processorPattern)
   const matchesHost = patterns.map(({ host }) => makeIgnore([host]))
   const visited = new Set<string>()
   let scanned = 0
   const realRoot = realpathSync(root)
   const walk = (dir: string, relative: string, depth = 0): void => {
-    if (depth > 64 || scanned++ >= 10_000)
+    if (depth > 64 || scanned++ >= PROCESSOR_WALK_LIMIT)
       throw new Error(
         'Cannot verify processor output scopes within the directory scan limit. Narrow the project root before enabling this integration.'
       )
@@ -1060,7 +1114,8 @@ const processorFiles = (root: string, extra: readonly string[]): string[] => {
         throw new Error(
           `Processor output scope collides with physical directory "${child}". Rename the directory or remove the ambiguous untypedFiles scope; physical source must retain type-aware rules.`
         )
-      walk(path, child, depth + 1)
+      // ESLint lints nothing in a folder pawl skips, so nothing below it can take a processor's scope.
+      if (!skipped(child)) walk(path, child, depth + 1)
     }
     visited.delete(real)
   }
@@ -1082,9 +1137,15 @@ const needsTypeInformation = (name: string, plugins: Readonly<Record<string, unk
 }
 
 /** Keep the host parser, but never attach a TypeScript project to processor fragments. */
-const integrateConfig = (config: FlatConfig[], options: EslintPlanOptions, plan: EslintPlan): FlatConfig[] => {
-  const virtual = processorFiles(options.root, options.untypedFiles ?? [])
-  const untyped = [...virtual, ...TOOL_CONFIG_FILES]
+const integrateConfig = (
+  config: FlatConfig[],
+  options: EslintPlanOptions,
+  plan: EslintPlan,
+  rootConfigs: readonly string[] = []
+): FlatConfig[] => {
+  const virtual = processorFiles(options.root, options.untypedFiles ?? [], skippedFolder(options))
+  const toolConfigs = [...TOOL_CONFIG_FILES, ...rootConfigs]
+  const untyped = [...virtual, ...toolConfigs]
   const all = [...config, ...configBlocks(options.baseConfig ?? [])]
   const plugins: Record<string, unknown> = Object.assign(
     {},
@@ -1134,7 +1195,7 @@ const integrateConfig = (config: FlatConfig[], options: EslintPlanOptions, plan:
       },
       {
         name: 'pawl/tool-configs',
-        files: TOOL_CONFIG_FILES,
+        files: toolConfigs,
         languageOptions: { parserOptions: { project: null, projectService: false } },
         rules: typeRules
       }
@@ -1304,6 +1365,7 @@ export const eslintPlan = async (given: EslintPlanOptions): Promise<EslintPlan> 
     packRules: new Map(),
     packBlocks: [],
     needsTypes: false,
+    untypedRootConfigs: [],
     coveredByBiome: [],
     notEnforced: [],
     activePacks: [],
@@ -1325,7 +1387,7 @@ export const eslintPlan = async (given: EslintPlanOptions): Promise<EslintPlan> 
 
   const plan = { config, coveredByBiome, notEnforced, activePacks, availablePacks }
 
-  plan.config = scopeRunnerRules(integrateConfig(config, options, plan), options.policy)
+  plan.config = scopeRunnerRules(integrateConfig(config, options, plan, build.untypedRootConfigs), options.policy)
   validateSuppliedRules(plan.config, options, plan)
 
   return plan

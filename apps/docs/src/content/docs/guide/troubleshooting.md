@@ -41,7 +41,11 @@ Then it lists each problem, or `No problems found.` A problem is:
 - a Biome, Oxlint or Prettier config that is missing, out of date, or, for Biome, does not extend the pawl standard;
 - a layer that tried to loosen a locked rule;
 - a `.pawl/baseline.json` that cannot be read;
-- a rule or pack ESLint cannot enforce, with the plugin it needs, or the reason an installed plugin failed to load. One plugin is named once, with the first of the rules that wait on it; `--format json` lists them all.
+- a rule or pack ESLint cannot enforce, with the plugin it needs, or the reason an installed plugin failed to load. One plugin is named once, with the first of the rules that wait on it; `--format json` lists them all;
+- workspace packages whose types are not built yet, when ESLint runs rules that need type information;
+- a rule the policy turns on that can crash ESLint in the installed version of its plugin.
+
+Root config files that no tsconfig includes, such as `vitest.config.ts`, show up as `Coverage` lines: they are not problems.
 
 `pawl doctor` exits with 0 when there are no problems and 2 when there are. `pawl doctor --format json` prints the same report as one JSON document, for CI; `init --workflow` uploads it as an artifact.
 
@@ -106,7 +110,33 @@ The policy names the language in `languages`, so pawl runs its tools, and they a
 The check did not complete. Fix the setup problem above and run it again.
 ```
 
-An engine could not run, an engine is missing, the Biome or Oxlint config file is missing, or the baseline cannot be read. Pawl never reports success when part of the check did not run. Fix the `setup` line above it; `--verbose` shows the engine commands that ran.
+An engine could not run, an engine is missing, the Biome or Oxlint config file is missing, workspace packages ESLint needs the types of are not built, or the baseline cannot be read. Pawl never reports success when part of the check did not run. Fix the `setup` line above it; `--verbose` shows the engine commands that ran.
+
+### ESLint ran out of memory
+
+```txt
+eslint could not run: ESLint ran out of memory with a 8192 MiB heap.
+```
+
+Rules that need type information keep a TypeScript program of the whole project in memory, and a large monorepo needs more than Node's default heap. Pawl starts ESLint with `--max-old-space-size` set to half the machine's memory, from 2 GiB up to 16 GiB, unless `NODE_OPTIONS` already sets it. If that is still not enough, set it yourself, such as `NODE_OPTIONS=--max-old-space-size=12288 pawl check`, or check one part of the repo at a time: `pawl check packages/web`. A process the system stops without a word, such as by the Linux out-of-memory killer, is reported as one that may have run out of memory.
+
+When ESLint fails another way, pawl shows the first lines of what it printed and a few stack frames, and says how many lines it cut. Run the `eslint` command that `--verbose` prints to see all of it.
+
+### ESLint fails with "Maximum call stack size exceeded"
+
+typescript-eslint 8.73.0 added `@typescript-eslint/no-unsafe-class-instance-assignment` to `strictTypeChecked`, and on some code it recurses until the stack overflows, which stops the whole ESLint run. The `typescript` pack turns it off. If your policy turns it back on, `pawl doctor` warns while the installed typescript-eslint has the problem; turn the rule off again or pin typescript-eslint to 8.72.1. For a crash in another rule, the setup problem names the rule.
+
+### Workspace packages are not built
+
+```txt
+ESLint did not run: its type-aware rules need the types of workspace packages that are not built yet, ...
+```
+
+A package's `types`, `typings` or the `types` entries of its `exports` point at declaration files its build writes, such as `dist/index.d.ts`. Until they exist, rules that need type information read everything imported from the package as `any`, and report thousands of `no-unsafe-*` findings that are not real. So when ESLint runs such rules and a workspace package another package depends on is missing them, ESLint does not run: the check reports one setup problem that lists the packages and the missing files, and exits with 2. Biome and pawl's own checks still run. Build those packages, then check again. In CI, build before `pawl check`, as a Turborepo `dependsOn: ["^build"]` does. A package whose `types` point at its source needs no build.
+
+### A root config file is not in any tsconfig
+
+typescript-eslint cannot parse a file that no tsconfig includes, such as a `vitest.config.ts` or `playwright.config.ts` at the root. Pawl gives the root's `*.config.ts`, `*.config.mts` and `*.config.cts` files that the root `tsconfig.json` and the projects it references leave out to typescript-eslint's default project (`allowDefaultProject`), so they keep the rules that need type information. The default project is slower and takes at most 8 files; past that, the rest are linted without those rules. `pawl doctor` lists them as `Coverage` lines. To lint them with your own settings, add them to a tsconfig, such as a `tsconfig.node.json` the root `tsconfig.json` references.
 
 ### Prettier cannot parse a file
 

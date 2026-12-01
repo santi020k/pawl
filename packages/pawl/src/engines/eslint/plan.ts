@@ -7,7 +7,7 @@ import { extraGlobals, ownGlobals, RUNTIME_GLOBALS } from '../../catalog/runtime
 import { effectiveRules, overrideRules } from '../../policy/levels.ts'
 import { findProjectRoot } from '../../policy/load.ts'
 import { loadProject } from '../../policy/project.ts'
-import { testRunnerFiles } from '../../policy/test-runners.ts'
+import { testRunnerExclusions, testRunnerFiles } from '../../policy/test-runners.ts'
 import { ESLINT_CONFIG_FILES, OXLINT_CONFIG_FILES, PAWL_CONFIG_FILES } from '../../project/config-files.ts'
 import { allTechnologies, packageTechnologies, technologies as repoTechnologies } from '../../project/detect.ts'
 import {
@@ -140,6 +140,8 @@ export interface EslintPlanOptions extends EslintIntegrationOptions {
   packages?: Record<string, PackageScope>
   /** The dependencies of the root package.json. A pack the root needs is repo-wide. */
   rootDependencies?: readonly string[]
+  /** Patterns for the test files that import `node:test`. Vitest's and Jest's rules leave them alone. */
+  nodeTestFiles?: readonly string[]
 }
 
 /** What one package of a monorepo uses beyond the rest of the repo. */
@@ -1243,22 +1245,35 @@ const integrateConfig = (config: FlatConfig[], options: EslintPlanOptions, plan:
   return result
 }
 
-const scopeRunnerRules = (config: FlatConfig[], policy: Policy): FlatConfig[] =>
+/**
+ * A test runner's rules keep to its files: those the policy's `testRunners` gives it, or, for Vitest
+ * and Jest when the policy gives them none, every file but the node:test suites. A policy override
+ * keeps the files it names, so a rule it turns on for a node:test file stays on there.
+ */
+const scopeRunnerRules = (config: FlatConfig[], options: EslintPlanOptions): FlatConfig[] =>
   config.flatMap(block => {
     if (!isRecord(block.rules)) return [block]
+    const { policy, nodeTestFiles = [] } = options
+    const override = typeof block.name === 'string' && block.name.startsWith('pawl/override/')
     const kept = { ...block.rules }
     const scoped: FlatConfig[] = []
     for (const [name, value] of Object.entries(block.rules)) {
       const patterns = testRunnerFiles(policy, name)
-      if (!patterns) continue
+      const excluded = patterns || override ? [] : testRunnerExclusions(policy, name, nodeTestFiles)
+      if (!patterns && excluded.length === 0) continue
       delete kept[name]
       const files = Array.isArray(block.files) ? block.files : SCRIPT_FILES
       scoped.push({
         ...block,
         name: `${typeof block.name === 'string' ? block.name : 'pawl/shared'}/runner/${name}`,
-        files: files.flatMap(file =>
-          patterns.map(pattern => [...(Array.isArray(file) ? file : [file]), toEngineGlob(pattern)])
-        ),
+        files: patterns
+          ? files.flatMap(file =>
+              patterns.map(pattern => [...(Array.isArray(file) ? file : [file]), toEngineGlob(pattern)])
+            )
+          : files,
+        ...(excluded.length > 0
+          ? { ignores: [...(Array.isArray(block.ignores) ? block.ignores : []), ...excluded.map(toEngineGlob)] }
+          : {}),
         rules: { [name]: value }
       })
     }
@@ -1330,7 +1345,7 @@ export const eslintPlan = async (given: EslintPlanOptions): Promise<EslintPlan> 
 
   const plan = { config, coveredByBiome, notEnforced, activePacks, availablePacks }
 
-  plan.config = scopeRunnerRules(integrateConfig(config, options, plan), options.policy)
+  plan.config = scopeRunnerRules(integrateConfig(config, options, plan), options)
   validateSuppliedRules(plan.config, options, plan)
 
   return plan
@@ -1379,6 +1394,8 @@ export const eslintPlanFor = async (
       ])
     ),
     rootDependencies: detection.rootDependencies,
+    // Each a path, not a glob: anchored at the root, its brackets matched as they are.
+    nodeTestFiles: detection.nodeTests.map(file => `./${literalBrackets(file)}`),
     dependencies: detection.dependencies,
     runtimes: detection.runtimes,
     ignores: detection.ignores

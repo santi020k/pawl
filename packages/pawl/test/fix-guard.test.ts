@@ -1,0 +1,110 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { check } from '../src/check/check.ts'
+import { biomeConfig, biomeProjectConfig } from '../src/engines/biome/config.ts'
+import { FIX_ROLLED_BACK, guardFix, snapshotFiles } from '../src/engines/biome/fix-guard.ts'
+import { defaultPolicy, mergeLayers } from '../src/policy/merge.ts'
+import { planInit } from '../src/setup/init.ts'
+import { applyPlan } from '../src/setup/plan.ts'
+import { link, project, write } from './helpers.ts'
+
+/** An unbraced if/else without semicolons: Biome's fix for noNegationElse joins it into a line that does not parse. */
+const NEGATED = 'const ready = Math.random() > 0.5\nconst a = () => 1\nconst b = () => 2\n\nif (!ready) a()\nelse b()\n'
+
+const initialized = async (files: Record<string, string | object>): Promise<string> => {
+  const root = project({ 'package.json': { name: 'fixture', private: true, type: 'module' }, ...files })
+
+  link(root)
+  applyPlan(await planInit({ root, install: false, editor: false }))
+
+  return root
+}
+
+describe("noNegationElse's fix", () => {
+  it('is never applied: the standard reports the rule with its fix switched off', () => {
+    const rules = (biomeConfig(defaultPolicy()) as { linter: { rules: { style: Record<string, unknown> } } }).linter
+      .rules.style
+
+    expect(rules.noNegationElse).toEqual({ level: 'warn', fix: 'none' })
+  })
+
+  it('stays off at the level a policy sets, under the neutral name, and is gone with the rule', () => {
+    const at = (level: 'error' | 'off') =>
+      (
+        biomeProjectConfig(
+          mergeLayers([{ source: 'repo', input: { rules: { 'unicorn/no-negated-condition': level } } }])
+        ).linter as { rules: { style: Record<string, unknown> } }
+      ).rules.style.noNegationElse
+
+    expect(at('error')).toEqual({ level: 'error', fix: 'none' })
+    expect(at('off')).toBe('off')
+  })
+})
+
+describe('pawl fix, with the real Biome', { timeout: 60_000 }, () => {
+  it('leaves an unbraced negated if/else as it is, and still reports it', async () => {
+    const root = await initialized({ 'src/a.js': NEGATED })
+    const result = await check({ root, fix: true })
+
+    expect(result.setup).toEqual([])
+    expect(readFileSync(join(root, 'src/a.js'), 'utf8')).toBe(NEGATED)
+    expect(result.findings.map(finding => finding.rule)).toContain('unicorn/no-negated-condition')
+  })
+
+  it('puts back a file a fix left unparsable, and says so', async () => {
+    const root = await initialized({ 'src/a.js': NEGATED, 'src/b.js': 'export const b  =  1\n' })
+
+    // A biome.json pawl did not write: the rule with its fix on, as before pawl switched it off.
+    const config = JSON.parse(readFileSync(join(root, 'biome.json'), 'utf8')) as Record<string, unknown>
+
+    write(root, {
+      'biome.json': { ...config, linter: { rules: { style: { noNegationElse: { level: 'error', fix: 'safe' } } } } }
+    })
+
+    const result = await check({ root, fix: true })
+
+    expect(readFileSync(join(root, 'src/a.js'), 'utf8')).toBe(NEGATED)
+    // The other fixes stay.
+    expect(readFileSync(join(root, 'src/b.js'), 'utf8')).toBe('export const b = 1\n')
+
+    const own = result.findings.filter(finding => finding.file === 'src/a.js')
+
+    expect(own.find(finding => finding.rule === FIX_ROLLED_BACK)).toMatchObject({
+      severity: 'error',
+      line: 1,
+      message: expect.stringMatching(/A fix left this file unparsable \(.+ at line 5\), so pawl put it back/)
+    })
+    // What Biome finds in the file as it is now, not in the broken text.
+    expect(own.some(finding => finding.engineRule === 'parse')).toBe(false)
+    expect(own.map(finding => finding.rule)).toContain('unicorn/no-negated-condition')
+  })
+})
+
+describe('guardFix', { timeout: 60_000 }, () => {
+  it('does nothing when no file changed, and keeps a fix of a file that did not parse before', async () => {
+    const root = await initialized({ 'src/ok.js': 'export const a = 1\n', 'src/broken.js': 'export const = 1\n' })
+    const snapshot = snapshotFiles(root, ['src/ok.js', 'src/broken.js', 'README.md', 'src/missing.js'])
+
+    expect([...snapshot.keys()]).toEqual(['src/ok.js', 'src/broken.js'])
+    expect(await guardFix(root, snapshot)).toEqual({ rolledBack: [], findings: [] })
+
+    // Something changed the broken file, and it still does not parse: the change stays.
+    write(root, { 'src/broken.js': 'export const = 2\n' })
+
+    expect(await guardFix(root, snapshot)).toEqual({ rolledBack: [], findings: [] })
+    expect(readFileSync(join(root, 'src/broken.js'), 'utf8')).toBe('export const = 2\n')
+  })
+
+  it('puts back a changed file that no longer parses', async () => {
+    const root = await initialized({ 'src/ok.js': 'export const a = 1\n' })
+    const snapshot = snapshotFiles(root, ['src/ok.js'])
+
+    write(root, { 'src/ok.js': 'export const a = \n' })
+
+    const guard = await guardFix(root, snapshot)
+
+    expect(guard.rolledBack).toEqual(['src/ok.js'])
+    expect(readFileSync(join(root, 'src/ok.js'), 'utf8')).toBe('export const a = 1\n')
+  })
+})

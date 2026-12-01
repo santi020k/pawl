@@ -359,7 +359,8 @@ export const readMigrationScopes = async (
     )
 
   const overrides: OverrideInput[] = []
-  const inherited = new Map<string, Array<{ files: string[] | undefined; options: unknown[] }>>()
+  /** The options each entry left a rule with, and whether they were a guess, as ESLint keeps them for the next. */
+  const inherited = new Map<string, Array<{ files: string[] | undefined; options: unknown[]; guess: boolean }>>()
   const aliases = new Set<string>()
   const guessed = new Set<string>()
 
@@ -401,9 +402,11 @@ export const readMigrationScopes = async (
       const previous = inherited.get(name) ?? []
       const explicit = Array.isArray(value) && value.length > 1
       let given: unknown[] = explicit && Array.isArray(value) ? (value.slice(1) as unknown[]) : []
+      let guess = false
 
-      // A rule turned off has no options to inherit.
-      if (!explicit && previous.length > 0 && toLevel(value) !== 'off') {
+      // ESLint keeps the earlier options through a rule turned off, so turning it back on with only
+      // a severity runs it with them again. The off entry carries them for the entries after it.
+      if (!explicit && previous.length > 0) {
         const last = previous.at(-1)
 
         if (last) {
@@ -412,18 +415,22 @@ export const readMigrationScopes = async (
           const globalOnly = previous.every(entry => entry.files === undefined)
 
           given = last.options
-
           // Which earlier options a file inherits depends on the file, or an earlier scoped value
           // would reach files outside its scope. The last options are a guess the report names.
-          if ((!identical && !sameScope && !globalOnly) || (!sameScope && !globalOnly && !sameJson(given, [])))
-            guessed.add(raw)
+          guess =
+            last.guess ||
+            (!identical && !sameScope && !globalOnly) ||
+            (!sameScope && !globalOnly && !sameJson(given, []))
+
+          // A rule that stays off runs with no options, so its guess matters only once it is on.
+          if (guess && toLevel(value) !== 'off') guessed.add(raw)
         }
       }
 
       levels[name] = toLevel(value)
       options[name] = given
 
-      const entry = { files: block.files, options: given }
+      const entry = { files: block.files, options: given, guess }
       inherited.set(name, block.files === undefined ? [entry] : [...previous, entry])
     }
 

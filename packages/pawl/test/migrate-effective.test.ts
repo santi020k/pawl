@@ -240,6 +240,38 @@ describe('migrating a config too scoped to replay', { timeout: 120_000 }, () => 
       expect(await level(after, file, 'no-console'), file).toBe(await level(before, file, 'no-console'))
   })
 
+  it('keeps options a rule had before it was turned off and back on with only a severity', async () => {
+    const filler = Array.from({ length: 24 }, () => "{ files: ['**/*.js'], rules: { 'no-debugger': 'error' } }")
+    const root = project({
+      'package.json': { name: 'effective-reenabled', private: true, type: 'module' },
+      'eslint.config.js': `export default [
+  { files: ['scripts/**/*.js'], rules: { eqeqeq: ['error', 'smart'] } },
+  { files: ['scripts/**/*.js'], rules: { eqeqeq: 'off' } },
+  { files: ['scripts/**/*.js'], rules: { eqeqeq: 'error' } },
+  ${filler.join(',\n  ')}
+]\n`,
+      'src/index.js': 'export const value = 1\n',
+      'scripts/build.js': 'export const build = 1\n'
+    })
+
+    link(root, { eslint: true })
+
+    const before = new ESLint({ cwd: root })
+    const migration = await planMigrate({ root })
+    const after = await pawlEngine(root, migration.policy)
+    const resolved = async (engine: ESLint, file: string): Promise<unknown> => {
+      const config: unknown = await engine.calculateConfigForFile(file)
+
+      return isRecord(config) && isRecord(config.rules) ? config.rules.eqeqeq : undefined
+    }
+
+    expect(migration.effective?.entries).toBeGreaterThan(24)
+    expect(await resolved(before, 'scripts/build.js')).toEqual([2, 'smart'])
+
+    for (const file of ['scripts/build.js', 'scripts/future.js'])
+      expect(await resolved(after, file), file).toEqual(await resolved(before, file))
+  })
+
   it('refuses adoptStandard together with a policy to extend', async () => {
     await expect(planMigrate({ root: fixture(), extends: './company.js', adoptStandard: true })).rejects.toThrow(
       /--adopt-standard/

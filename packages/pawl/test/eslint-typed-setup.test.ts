@@ -553,6 +553,43 @@ describe('workspace packages whose types are not built', () => {
       ).toEqual(['@acme/core', '@acme/ui'])
     })
 
+    it("with a consumer's own paths, against the baseUrl it inherits or sets", () => {
+      const target = { paths: { '@acme/core': ['packages/core/src/index.ts'] } }
+      const names = (files: Record<string, string | object>): string[] =>
+        unbuiltWorkspacePackages(workspace(files), dirs).map(entry => entry.name)
+
+      // The root's baseUrl, resolved from the root, carries over to the paths of apps/web.
+      expect(
+        names({
+          'tsconfig.json': { compilerOptions: { baseUrl: '.' } },
+          'apps/web/tsconfig.json': { extends: '../../tsconfig.json', compilerOptions: target }
+        })
+      ).toEqual(['@acme/ui'])
+      // Without a baseUrl, paths resolve from apps/web, where that target is not.
+      expect(
+        names({
+          'tsconfig.json': { compilerOptions: { strict: true } },
+          'apps/web/tsconfig.json': { extends: '../../tsconfig.json', compilerOptions: target }
+        })
+      ).toEqual(['@acme/core', '@acme/ui'])
+      // A baseUrl the child sets itself wins, resolved from the child's folder.
+      expect(
+        names({
+          'tsconfig.json': { compilerOptions: { baseUrl: './apps' } },
+          'apps/web/tsconfig.json': {
+            extends: '../../tsconfig.json',
+            compilerOptions: { baseUrl: '../..', ...target }
+          }
+        })
+      ).toEqual(['@acme/ui'])
+      expect(
+        names({
+          'tsconfig.json': { compilerOptions: { baseUrl: '.' } },
+          'apps/web/tsconfig.json': { extends: '../../tsconfig.json', compilerOptions: { baseUrl: '.', ...target } }
+        })
+      ).toEqual(['@acme/core', '@acme/ui'])
+    })
+
     it('with paths relative to baseUrl', () => {
       expect(
         core({ '.': { types: './dist/index.d.ts' } }, { baseUrl: './packages', paths: { '@acme/core': ['core/src'] } })

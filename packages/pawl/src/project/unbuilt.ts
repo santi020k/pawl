@@ -145,21 +145,28 @@ const configLayers = (
 
 /**
  * A tsconfig's `customConditions`, `paths` and `baseUrl`, with those of every file it extends,
- * by path or by package. `paths` targets are relative to the file that sets `paths`, or to `baseUrl`.
+ * by path or by package. `paths` targets are relative to the effective `baseUrl`, or else to the
+ * file that sets `paths`.
  */
 const configResolution = (file: string, cache: ConfigCache = new Map()): Resolution => {
   let conditions: unknown = []
   let paths: Record<string, unknown> = {}
-  let pathsBase = dirname(file)
+  let pathsDir = dirname(file)
+  let baseUrl: string | undefined
 
+  // As TypeScript does: the last layer to set each option wins, a baseUrl resolves from the folder
+  // of the file that sets it, and paths resolve against that baseUrl when there is one, else
+  // against the folder of the file that sets paths.
   for (const layer of configLayers(file, cache)) {
     if (Array.isArray(layer.options.customConditions)) conditions = layer.options.customConditions
     if (isRecord(layer.options.paths)) {
       paths = layer.options.paths
-      pathsBase = layer.dir
+      pathsDir = layer.dir
     }
-    if (typeof layer.options.baseUrl === 'string') pathsBase = resolve(layer.dir, layer.options.baseUrl)
+    if (typeof layer.options.baseUrl === 'string') baseUrl = resolve(layer.dir, layer.options.baseUrl)
   }
+
+  const pathsBase = baseUrl ?? pathsDir
 
   const custom = Array.isArray(conditions)
     ? conditions.filter((entry): entry is string => typeof entry === 'string')

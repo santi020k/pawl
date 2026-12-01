@@ -394,14 +394,13 @@ export const check = async (options: CheckOptions): Promise<CheckResult> => {
 
     if (guard.issue) setup.push(guard.issue)
 
+    // The findings of a file put back are of the broken text, so only those go. The guard's own
+    // findings always stay: one for a file it could not put back is the only sign the file broke.
     const restored = new Set(guard.rolledBack)
+    const unbroken = findings.filter(finding => !restored.has(finding.file))
 
-    if (restored.size > 0) {
-      const others = findings.filter(finding => !restored.has(finding.file))
-
-      findings.length = 0
-      findings.push(...others, ...guard.findings)
-    }
+    findings.length = 0
+    findings.push(...unbroken, ...guard.findings)
   }
 
   // Pawl's own checks for the files no engine reads.

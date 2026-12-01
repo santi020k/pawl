@@ -17,6 +17,8 @@ export type { CheckReport, CheckReportRead, ReadCheckReportOptions } from './che
 export { CHECK_REPORT_VERSION, readCheckReport } from './check/report-contract.ts'
 export type { CheckResult } from './check/result.ts'
 export { EXIT_FINDINGS, EXIT_OK, EXIT_SETUP, exitCode } from './check/result.ts'
+export type { FormatFileInput, FormatFileOptions } from './engines/biome/format.ts'
+export { formatFile, formatFiles } from './engines/biome/format.ts'
 export type {
   EslintIntegrationOptions,
   EslintOptions,
@@ -38,6 +40,8 @@ export type {
   FormatterChoice,
   FormatterName,
   Framework,
+  GlobalAccess,
+  GlobalsInput,
   Language,
   LanguageEngine,
   LanguagesInput,

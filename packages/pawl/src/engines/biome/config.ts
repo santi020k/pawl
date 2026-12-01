@@ -80,10 +80,29 @@ const toGroups = (entries: readonly [string, Json][]): JsonObject => {
 /** The options the policy gives a rule for Biome, by the rule's neutral name. */
 type OptionsFor = (name: string) => Record<string, unknown> | undefined
 
+/**
+ * A level as Biome takes it. `on` is Biome's own default severity for the rule: what a rule only
+ * Biome has runs at when the policy gives it options but no level.
+ */
+type BiomeLevel = Level | 'on'
+
+/**
+ * Biome rules whose safe fix can break code, so pawl reports them but never applies their fix
+ * (Biome 2.6.8). `style/noNegationElse` joins an unbraced `if (!a) b()` / `else c()` without
+ * semicolons into one line that does not parse. `complexity/noUselessUndefined` deletes the
+ * `undefined` of `return undefined`, which TypeScript's `noImplicitReturns` then refuses (TS7030).
+ * The fix stays off in every project rather than only where a tsconfig sets that option: the
+ * option can come from a tsconfig a project extends, and a fix that breaks a build is not safe.
+ */
+export const UNSAFE_BIOME_FIXES: ReadonlySet<string> = new Set([
+  'style/noNegationElse',
+  'complexity/noUselessUndefined'
+])
+
 /** One rule as Biome takes it, or undefined when Biome has no such rule or it is for another technology. */
 const biomeEntry = (
   name: string,
-  level: Level,
+  level: BiomeLevel,
   include: (tag: RuleTag) => boolean,
   optionsFor: OptionsFor,
   includeScoped = true
@@ -98,13 +117,29 @@ const biomeEntry = (
 
   // The policy's options replace the standard's, as they do for ESLint.
   const options = level === 'off' ? undefined : ((optionsFor(name) ?? def?.options?.biome) as JsonObject | undefined)
+  const noFix = level !== 'off' && UNSAFE_BIOME_FIXES.has(biomeRule)
 
-  return [biomeRule, options ? { level, options } : level]
+  if (!options && !noFix) return [biomeRule, level]
+
+  return [biomeRule, { level, ...(noFix ? { fix: 'none' } : {}), ...(options ? { options } : {}) }]
 }
+
+/**
+ * The rules only Biome has that the policy gives options but no level anywhere: they run at
+ * Biome's own default severity, so the options are not lost.
+ */
+const optionsOnlyLevels = (
+  policy: Policy,
+  biomeOptions: Readonly<Record<string, unknown>>,
+  named: ReadonlySet<string>
+): [string, BiomeLevel][] =>
+  Object.keys(biomeOptions).flatMap((name): [string, BiomeLevel][] =>
+    scopedRule(name, 'biome') !== undefined && !named.has(name) && !(name in policy.rules) ? [[name, 'on']] : []
+  )
 
 /** The Biome entries of a list of rule levels, leaving out what Biome does not have. */
 const biomeEntries = (
-  levels: Iterable<[string, Level]>,
+  levels: Iterable<[string, BiomeLevel]>,
   include: (tag: RuleTag) => boolean,
   optionsFor: OptionsFor,
   includeScoped = true
@@ -115,23 +150,37 @@ const biomeEntries = (
     return entry ? [entry] : []
   })
 
-const lintRules = (policy: Policy, include: (tag: RuleTag) => boolean, includeScoped = true): JsonObject =>
-  toGroups(biomeEntries(effectiveRules(policy), include, name => policy.biomeOptions[name], includeScoped))
+const lintRules = (policy: Policy, include: (tag: RuleTag) => boolean, includeScoped = true): JsonObject => {
+  const levels = effectiveRules(policy)
+  const all = [...levels, ...optionsOnlyLevels(policy, policy.biomeOptions, new Set(levels.keys()))]
 
-/** The policy's overrides as Biome's: one per override that sets a rule Biome has, or gives one options. */
+  return toGroups(biomeEntries(all, include, name => policy.biomeOptions[name], includeScoped))
+}
+
+/** The global variables Biome knows everywhere: those of the runtimes Biome does not know, then the policy's. */
+const rootGlobals = (policy: Policy, runtimes: readonly Runtime[]): string[] => [
+  ...new Set([...extraGlobals(runtimes), ...Object.keys(policy.globals)])
+]
+
+/**
+ * The policy's overrides as Biome's: one per override that sets a rule Biome has, gives one options,
+ * or names globals. Biome replaces the global list for the files of an override rather than adding
+ * to it, so an override's list repeats the ones every file has.
+ */
 const biomeOverrides = (
   policy: Policy,
   include: (tag: RuleTag) => boolean,
-  packages: NonNullable<BiomeContext['packages']> = {}
+  packages: NonNullable<BiomeContext['packages']> = {},
+  runtimes: readonly Runtime[] = []
 ): JsonObject[] =>
   policy.overrides.flatMap(override => {
+    const leveled = overrideRules(override, undefined, policy, override.biomeOptions)
+    const levels: [string, BiomeLevel][] = [
+      ...leveled,
+      ...optionsOnlyLevels(policy, override.biomeOptions, new Set(leveled.map(([name]) => name)))
+    ]
     const entries = (accept: (tag: RuleTag) => boolean, includeScoped = true): [string, Json][] =>
-      biomeEntries(
-        overrideRules(override, undefined, policy, override.biomeOptions),
-        accept,
-        name => override.biomeOptions[name] ?? policy.biomeOptions[name],
-        includeScoped
-      )
+      biomeEntries(levels, accept, name => override.biomeOptions[name] ?? policy.biomeOptions[name], includeScoped)
     const shared = entries(include)
     const scoped = Object.entries(packages).flatMap(([dir, technologies]) => {
       const own = entries(tag => !include(tag) && isGated(tag) && technologies.includes(tag), false)
@@ -147,9 +196,21 @@ const biomeOverrides = (
       ]
     })
 
+    const globals = Object.keys(override.globals)
+    const javascript =
+      globals.length > 0
+        ? { javascript: { globals: [...new Set([...rootGlobals(policy, runtimes), ...globals])] } }
+        : {}
+
     return [
-      ...(shared.length > 0
-        ? [{ includes: override.files.map(toEngineGlob), linter: { rules: toGroups(shared) } }]
+      ...(shared.length > 0 || globals.length > 0
+        ? [
+            {
+              includes: override.files.map(toEngineGlob),
+              ...javascript,
+              ...(shared.length > 0 ? { linter: { rules: toGroups(shared) } } : {})
+            }
+          ]
         : []),
       ...scoped
     ]
@@ -244,6 +305,34 @@ const standardOverrides = (include: (tag: RuleTag) => boolean): JsonObject[] => 
 }
 
 /**
+ * The standard's overrides for component files again, in the project's own biome.json, for the
+ * template-blind rules the policy's root `rules` turn on. A root level the project states, as it
+ * must to give a rule options, would otherwise win over the preset's off for these files, where
+ * Biome cannot see what the template uses: `useImportType` then turns a value import the template
+ * needs into `import type`. They go before the policy's own overrides, so only an override that
+ * names these files can turn the rules back on there.
+ */
+const templateGuard = (delta: JsonObject, include: (tag: RuleTag) => boolean): JsonObject[] => {
+  const linter = delta.linter
+  const rules = isRecord(linter) && isRecord(linter.rules) ? linter.rules : {}
+  const reenabled = (biomeRule: string): boolean => {
+    const [group = '', name = ''] = biomeRule.split('/')
+    const groupRules = rules[group]
+    const value = isRecord(groupRules) ? groupRules[name] : undefined
+    const level = isRecord(value) ? value.level : value
+
+    return value !== undefined && level !== 'off'
+  }
+  const entries = biomeEntries(
+    TEMPLATE_BLIND_RULES.map((name): [string, Level] => [name, 'off']),
+    include,
+    () => undefined
+  ).filter(([biomeRule]) => reenabled(biomeRule))
+
+  return entries.length > 0 ? [{ includes: TEMPLATE_FILES, linter: { rules: toGroups(entries) } }] : []
+}
+
+/**
  * The complete Biome configuration for a policy.
  * Rules for a technology are only included for projects that use it.
  */
@@ -266,9 +355,9 @@ export const biomeConfig = (
   const overrides = [
     ...(lint ? standardOverrides(include) : []),
     ...packageOverrides(policy, packages, lint),
-    ...(lint ? [...biomeOverrides(policy, include, packages), ...testRunnerOverrides(policy)] : [])
+    ...(lint ? [...biomeOverrides(policy, include, packages, runtimes), ...testRunnerOverrides(policy)] : [])
   ]
-  const globals = extraGlobals(runtimes)
+  const globals = rootGlobals(policy, runtimes)
   const restricted = lint ? importRestrictions(policy, dependencies) : undefined
 
   const plugins = lint ? ruleFiles(policy, dependencies).map(({ file }) => `./${file}`) : []
@@ -388,12 +477,17 @@ export const biomeProjectConfig = (
     ...delta
   } = diff(biomeConfig(policy, context), biomeConfig(defaultPolicy(), { technologies: context.technologies ?? [] }))
   const include = (tag: RuleTag): boolean => !isGated(tag) || (context.technologies ?? []).includes(tag)
-  // Biome adds a project's overrides after the preset's, so the standard's own are not repeated here.
+  // Biome adds a project's overrides after the preset's, so the standard's own are not repeated here,
+  // except where the policy's root rules turn a template-blind rule back on: see templateGuard.
   const overrides = [
     ...packageOverrides(policy, context.packages ?? {}, context.lint !== false),
     ...(context.lint === false
       ? []
-      : [...biomeOverrides(policy, include, context.packages), ...testRunnerOverrides(policy)])
+      : [
+          ...templateGuard(delta, include),
+          ...biomeOverrides(policy, include, context.packages, context.runtimes),
+          ...testRunnerOverrides(policy)
+        ])
   ]
   // A later pattern wins in Biome, so the preset's ignores are undone by naming the folders again.
   // The build folders detection found, such as a Rust project's target, are the project's own.

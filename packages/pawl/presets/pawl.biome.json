@@ -92,7 +92,10 @@
         "noUselessReturn": "warn",
         "noUselessStringConcat": "warn",
         "noUselessTernary": "warn",
-        "noUselessUndefined": "warn",
+        "noUselessUndefined": {
+          "level": "warn",
+          "fix": "none"
+        },
         "noUselessUndefinedInitialization": "warn",
         "useArrayFind": "warn",
         "useArraySome": "warn",
@@ -152,7 +155,10 @@
         "noCommonJs": "warn",
         "noInferrableTypes": "warn",
         "noNamespace": "error",
-        "noNegationElse": "warn",
+        "noNegationElse": {
+          "level": "warn",
+          "fix": "none"
+        },
         "noNestedTernary": "warn",
         "noNonNullAssertion": "warn",
         "noParameterAssign": "warn",

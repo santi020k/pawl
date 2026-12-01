@@ -248,11 +248,14 @@ export const oxlintConfig = (policy: Policy, context?: OxlintContext): Record<st
       name => override.options[name] ?? baseOptions(name)
     )
 
-    return Object.keys(overridden).length > 0
+    const globals = Object.keys(override.globals).length > 0 ? { globals: sortKeys(override.globals) } : {}
+
+    return Object.keys(overridden).length > 0 || 'globals' in globals
       ? orderedEngineScopes(override.files).map(({ files, excluded }) => ({
           files,
           ...(excluded.length > 0 ? { excludeFiles: excluded } : {}),
-          rules: sortKeys(overridden)
+          ...globals,
+          ...(Object.keys(overridden).length > 0 ? { rules: sortKeys(overridden) } : {})
         }))
       : []
   })
@@ -283,13 +286,14 @@ export const oxlintConfig = (policy: Policy, context?: OxlintContext): Record<st
     ...runnerOverrides
   ]
   const runtimes = context?.runtimes ?? ['node', 'browser']
-  const globals = extraGlobals(runtimes)
+  // The runtimes' globals Oxlint does not know, then the policy's own.
+  const globals = { ...Object.fromEntries(extraGlobals(runtimes).map(name => [name, 'readonly'])), ...policy.globals }
 
   return {
     $schema: './node_modules/oxlint/configuration_schema.json',
     plugins: [...plugins].sort(),
     env: oxlintEnv(runtimes),
-    ...(globals.length > 0 ? { globals: Object.fromEntries(globals.map(name => [name, 'readonly'])) } : {}),
+    ...(Object.keys(globals).length > 0 ? { globals } : {}),
     // Oxlint skips node_modules only where a .gitignore lists it, so without one "oxlint --fix" would
     // rewrite the project's dependencies. Pawl never checks these folders, and says so to Oxlint itself.
     ignorePatterns: [...new Set([...ALWAYS_IGNORED, ...configIgnores(policy, context?.ignores)])].map(toEngineGlob),

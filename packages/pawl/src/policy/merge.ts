@@ -5,6 +5,8 @@ import { expandBraces, literalBrackets } from '../project/ignores.ts'
 import { type Language } from '../project/languages.ts'
 import { findOwnRule } from '../scans/registry.ts'
 import {
+  type GlobalAccess,
+  type GlobalsInput,
   type LanguageTools,
   type Level,
   type Override,
@@ -46,6 +48,7 @@ const emptyPolicy = (): Policy => ({
   rules: {},
   options: {},
   biomeOptions: {},
+  globals: {},
   overrides: [],
   testRunners: {},
   locked: [],
@@ -98,6 +101,7 @@ export const mergeLayers = (layers: readonly Layer[]): Policy => {
     for (const [given, value] of Object.entries(input.options ?? {})) policy.options[canonicalName(given)] = [...value]
 
     Object.assign(policy.biomeOptions, biomeOptionsOf(input.biomeOptions, source))
+    Object.assign(policy.globals, globalsOf(input.globals, source))
 
     for (const given of input.locked ?? []) {
       const name = canonicalName(given)
@@ -135,8 +139,6 @@ export const mergeLayers = (layers: readonly Layer[]): Policy => {
         `testRunners cannot narrow locked rule "${name}". Keep its existing scope or revise the owning policy explicitly.`
       )
   }
-
-  requireLevels(policy)
 
   return policy
 }
@@ -219,18 +221,28 @@ const biomeOptionsOf = (
   return out
 }
 
-/** A rule only Biome has is off until the policy gives it a level, so options alone would do nothing. */
-const requireLevels = (policy: Policy): void => {
-  const named = [policy.biomeOptions, ...policy.overrides.map(override => override.biomeOptions)].flatMap(Object.keys)
-  const leveled = (name: string): boolean =>
-    name in policy.rules || policy.overrides.some(override => name in override.rules && name in override.biomeOptions)
-  const missing = [...new Set(named)].filter(name => scopedRule(name, 'biome') !== undefined && !leveled(name))
+/** A name a global variable can have: a JavaScript identifier, as the engines read it. */
+const GLOBAL_NAME = /^[\p{ID_Start}$_][\p{ID_Continue}$\u200C\u200D]*$/u
 
-  if (missing.length > 0) {
-    throw new Error(
-      `The policy gives Biome options to ${missing.join(', ')} but no level. Add ${missing.length === 1 ? 'it' : 'them'} to \`rules\`, for example '${missing[0]}': 'error'.`
-    )
+/** The globals a layer names, each mapped to how the code may use it. A bare list is read-only. */
+const globalsOf = (input: GlobalsInput | undefined, source: string): Record<string, GlobalAccess> => {
+  if (input === undefined) return {}
+
+  const entries: [string, GlobalAccess][] = Array.isArray(input)
+    ? (input as readonly string[]).map(name => [name, 'readonly'])
+    : Object.entries(input as Readonly<Record<string, GlobalAccess>>)
+
+  for (const [name, access] of entries) {
+    if (typeof name !== 'string' || !GLOBAL_NAME.test(name)) {
+      throw new Error(`${source} names the global ${JSON.stringify(name)}, which is not a JavaScript identifier.`)
+    }
+
+    if (access !== 'readonly' && access !== 'writable') {
+      throw new Error(`${source} gives the global "${name}" ${JSON.stringify(access)}. Use "readonly" or "writable".`)
+    }
   }
+
+  return Object.fromEntries(entries)
 }
 
 /**
@@ -284,7 +296,8 @@ const mergeOverride = (
     files: override.files.flatMap(expandBraces).map(literalBrackets),
     rules,
     options,
-    biomeOptions: biomeOptionsOf(override.biomeOptions, `${source} (overrides)`)
+    biomeOptions: biomeOptionsOf(override.biomeOptions, `${source} (overrides)`),
+    globals: globalsOf(override.globals, `${source} (overrides)`)
   }
 }
 

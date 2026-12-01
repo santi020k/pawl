@@ -571,7 +571,8 @@ const baseConfigs = async (build: Build): Promise<FlatConfig[]> => {
   ]
   const config: FlatConfig[] = [{ name: 'pawl/ignores', ignores }]
   const tseslint = ts.module
-  const globals = await globalsFor(root, options.runtimes ?? ['node', 'browser'])
+  // The policy's own globals, such as a host application's API, go beside the runtimes'.
+  const globals = { ...(await globalsFor(root, options.runtimes ?? ['node', 'browser'])), ...policy.globals }
   const otherPlugins = Object.fromEntries(
     [...plugins].flatMap(([prefix, loaded]) => (prefix !== TS_PREFIX && loaded.module ? [[prefix, loaded.module]] : []))
   )
@@ -923,6 +924,15 @@ const overrideConfigs = async (build: Build): Promise<FlatConfig[]> => {
     for (const [part, { files, excluded }] of orderedEngineScopes(override.files).entries()) {
       const suffix = part === 0 ? '' : `/${part}`
       const ignores = excluded.length > 0 ? { ignores: excluded } : {}
+      // ESLint adds these to the globals of the blocks before, for the files of the override.
+      if (Object.keys(override.globals).length > 0) {
+        config.push({
+          name: `pawl/override/${index}${suffix}/globals`,
+          files,
+          ...ignores,
+          languageOptions: { globals: { ...override.globals } }
+        })
+      }
       if (Object.keys(rules).length > 0) {
         config.push({
           name: `pawl/override/${index}${suffix}`,

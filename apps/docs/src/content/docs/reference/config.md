@@ -46,26 +46,27 @@ After changing the policy, run `pawl sync` to rewrite the Biome, Oxlint and Pret
 
 ## Options
 
-| Option           | Type                                                            | Default   |
-| ---------------- | --------------------------------------------------------------- | --------- |
-| `extends`        | `string`, a policy, or a list of them                           | none      |
-| `engine`         | `'auto'`, `'biome'`, `'oxlint'` or `'eslint'`                   | `'auto'`  |
-| `formatter`      | `'auto'`, `'biome'` or `'prettier'`                             | `'auto'`  |
-| `packs`          | `string[]`                                                      | `[]`      |
-| `strict`         | `boolean`                                                       | `false`   |
-| `maxWarnings`    | `number`, 0 or more                                             | none      |
-| `style`          | Part of [the style](#style)                                     | See below |
-| `rules`          | `Record<string, 'off' \| 'warn' \| 'error'>`                    | `{}`      |
-| `options`        | `Record<string, unknown[]>`                                     | `{}`      |
-| `biomeOptions`   | `Record<string, Record<string, unknown>>`                       | `{}`      |
-| `overrides`      | `{ files: string[], rules?, options?, biomeOptions? }[]`        | `[]`      |
-| `locked`         | `string[]`                                                      | `[]`      |
-| `ignore`         | `string[]`                                                      | `[]`      |
-| `gitignore`      | `boolean`                                                       | `true`    |
-| `defaultIgnores` | `boolean`                                                       | `true`    |
-| `runtime`        | `'node'`, `'browser'`, `'bun'`, `'deno'`, `'worker'`, or a list | detected  |
-| `detect`         | `boolean` or `{ exclude: string[] }`                            | `true`    |
-| `languages`      | A list of languages, or [their tools](#languages)               | none      |
+| Option           | Type                                                               | Default   |
+| ---------------- | ------------------------------------------------------------------ | --------- |
+| `extends`        | `string`, a policy, or a list of them                              | none      |
+| `engine`         | `'auto'`, `'biome'`, `'oxlint'` or `'eslint'`                      | `'auto'`  |
+| `formatter`      | `'auto'`, `'biome'` or `'prettier'`                                | `'auto'`  |
+| `packs`          | `string[]`                                                         | `[]`      |
+| `strict`         | `boolean`                                                          | `false`   |
+| `maxWarnings`    | `number`, 0 or more                                                | none      |
+| `style`          | Part of [the style](#style)                                        | See below |
+| `rules`          | `Record<string, 'off' \| 'warn' \| 'error'>`                       | `{}`      |
+| `options`        | `Record<string, unknown[]>`                                        | `{}`      |
+| `biomeOptions`   | `Record<string, Record<string, unknown>>`                          | `{}`      |
+| `globals`        | `string[]` or `Record<string, 'readonly' \| 'writable'>`           | `{}`      |
+| `overrides`      | `{ files: string[], rules?, options?, biomeOptions?, globals? }[]` | `[]`      |
+| `locked`         | `string[]`                                                         | `[]`      |
+| `ignore`         | `string[]`                                                         | `[]`      |
+| `gitignore`      | `boolean`                                                          | `true`    |
+| `defaultIgnores` | `boolean`                                                          | `true`    |
+| `runtime`        | `'node'`, `'browser'`, `'bun'`, `'deno'`, `'worker'`, or a list    | detected  |
+| `detect`         | `boolean` or `{ exclude: string[] }`                               | `true`    |
+| `languages`      | A list of languages, or [their tools](#languages)                  | none      |
 
 ### extends
 
@@ -145,13 +146,29 @@ export default definePolicy({
 
 - The options replace the ones the standard gives the rule; they are not merged with them. A later layer replaces an earlier one's in the same way.
 - A rule that is off gets no options.
-- A `biome:group/name` rule is off until `rules` gives it a level, so options without a level are refused.
+- A `biome:group/name` rule that no layer gives a level runs at Biome's own default severity for it (`on` in `biome.json`), as Biome's recommended set or a rule domain would run it. Give it a level in `rules` to choose one. Pawl does not report Biome's `info` diagnostics, so a rule whose default severity is `info` needs a level to show anything.
+- Two of Biome's safe fixes can break code, so the standard reports those rules but never applies their fixes: `style/noNegationElse` (`unicorn/no-negated-condition`) can break an `if`/`else` without braces, and `complexity/noUselessUndefined` (`unicorn/no-useless-undefined`) deletes the `undefined` of `return undefined`, which TypeScript's `noImplicitReturns` needs.
 - A name Biome does not enforce is refused. Use `options` for it.
 - Biome checks the options itself. Options it does not accept stop the check as a setup problem.
 
+### globals
+
+Global variables the code may use that no runtime defines, such as the `figma` and `__html__` a Figma plugin gets from its host. A list of names makes them read-only; a map says `'readonly'` or `'writable'` for each.
+
+```ts
+export default definePolicy({
+  overrides: [{ files: ['apps/figma-plugin/src/**'], globals: ['figma', '__html__'] }]
+})
+```
+
+- Biome gets the names in `javascript.globals`, Oxlint and ESLint the map in their `globals`. Biome does not tell a writable global from a read-only one.
+- In an override they add to the globals of the runtimes and the top level, for those files only. Biome replaces its list for the files of an override, so pawl repeats the top level's names in each one; where two overrides with globals cover the same file, Biome takes the later one's.
+- A later layer adds to the globals of an earlier one, and wins for a name both give.
+- Run `pawl sync` after changing them.
+
 ### overrides
 
-Levels and options for some files only. Each entry has `files`, a list of glob patterns, and `rules`, `options` and `biomeOptions` in the same shape as the top level.
+Levels and options for some files only. Each entry has `files`, a list of glob patterns, and `rules`, `options`, `biomeOptions` and `globals` in the same shape as the top level.
 
 ```ts
 export default definePolicy({
@@ -161,8 +178,9 @@ export default definePolicy({
 
 - Biome gets an entry in its `overrides`, Oxlint one in its `overrides`, and ESLint a config entry after the base and the packs.
 - In TypeScript files, a core rule's typescript-eslint twin follows it, as at the top level.
-- An entry with `options` or `biomeOptions` but no level for a rule gives the options to the rule at the level it has.
+- An entry with `options` or `biomeOptions` but no level for a rule gives the options to the rule at the level it has. A `biome:group/name` rule with no level anywhere runs at Biome's own default severity, for those files only.
 - In Biome, an entry that changes only a rule's level keeps the options the top level gives it.
+- The standard turns off the rules Biome gets wrong in Vue, Svelte and Astro files, where it cannot see what the template uses, such as `useImportType` and `noUnusedVariables`. A level in the top-level `rules`, or `biomeOptions` for one of them, does not turn them back on there; only an override whose `files` name those files does.
 - Rules for a technology the project does not use are left out, as at the top level.
 - A locked rule keeps its stricter level in an override too, and the attempt is reported.
 - Pawl's own Docker and Markdown checks follow an override too: `{ files: ['CHANGELOG.md'], rules: { 'pawl/markdown-no-duplicate-headings': 'off' } }`. A [guard](/guide/guards/) and the ratchet's `pawl/no-new-disable` keep one level for the whole repo.
@@ -233,6 +251,7 @@ The default standard comes first, then each `extends` entry, then the config fil
 | `style`                                  | Keys merge; a later key wins                                          |
 | `rules`                                  | A later level wins, unless the rule is locked and it is looser        |
 | `options`, `biomeOptions`                | A later entry replaces the earlier one for that rule                  |
+| `globals`                                | The names add up; a later access wins for a name                      |
 | `gitignore`, `defaultIgnores`, `runtime` | The later one wins                                                    |
 | `detect`                                 | A later `true` or `false` wins; the exclusions add up                 |
 | `languages`                              | A name adds a language; `false` removes it; an object picks its tools |

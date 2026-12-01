@@ -146,6 +146,43 @@ src/a.ts:1  prettier:parse  SyntaxError: Expression expected. (1:12)
 
 When Prettier is the formatter and a file has a syntax error, the file is a finding with the line and column Prettier names, and the check goes on with the other files. Pawl cannot fix it: correct the syntax. Run `pawl explain prettier:parse` for the rule. A broken Prettier config file, an unknown option or a missing plugin is a different case: it stops the check as a setup problem, with what Prettier said.
 
+### A fix left a file unparsable
+
+```txt
+src/a.js:1  pawl/fix-rolled-back  A fix left this file unparsable (Expected a semicolon ... at line 5), so pawl put it back as it was. Apply the remaining fixes by hand.
+```
+
+An engine's safe fix broke the file, so `pawl fix` put back the text it had before the fix. The other files keep their fixes. Fix the findings listed for the file by hand. Biome's fix for `style/noNegationElse` did this to an `if (!a) b()` / `else c()` without braces or semicolons, so the standard no longer applies that fix, nor the one for `complexity/noUselessUndefined`, which breaks TypeScript's `noImplicitReturns`. If you see this for another rule, report it to the engine, and turn the rule off for the file in an [override](/reference/config/#overrides) meanwhile.
+
+### Biome cannot parse an Astro file
+
+```txt
+src/pages/guide.astro:2  biome:parse  unterminated template literal Line 4 is "---" inside a template literal. Biome ends Astro frontmatter at the first line that is "---", even inside a template literal. Move the text with that line into a .ts module and import it.
+```
+
+Biome ends an Astro file's frontmatter at the first line that is exactly `---`, even when that line is inside a template literal, a string or a comment, such as a Markdown snippet with its own frontmatter. Astro reads the file, but Biome sees a script cut in half. Move the text into a `.ts` module and import it into the page. `pawl doctor` names every Astro file with such a line.
+
+### Biome's accessibility rules misread custom elements
+
+Biome's HTML rules `noInteractiveElementToNoninteractiveRole`, `useSemanticElements` and `useAriaPropsSupportedByRole` read a custom element, such as `<lumen-tabs>`, as an interactive native element, and cannot see the role or ARIA states it sets for itself at runtime. The JSX versions of these rules skip custom elements; the HTML ones have no option for it (Biome 2.6.8). `pawl doctor` notes the HTML files that use custom elements. Where the rules report what the elements' own roles make right, turn them off for those files:
+
+```ts title="pawl.config.ts"
+export default definePolicy({
+  overrides: [
+    {
+      files: ['src/templates/**/*.html'],
+      rules: {
+        'biome:a11y/noInteractiveElementToNoninteractiveRole': 'off',
+        'biome:a11y/useSemanticElements': 'off',
+        'biome:a11y/useAriaPropsSupportedByRole': 'off'
+      }
+    }
+  ]
+})
+```
+
+Keep the `files` narrow: the rules still catch real mistakes on native elements.
+
 ### The baseline cannot be read
 
 ```txt
@@ -254,6 +291,8 @@ In a policy, `[` and `]` in a pattern are the characters themselves, so `ignore:
 ### A global such as `Bun` or `HTMLRewriter` is undeclared
 
 Pawl gives the linters the globals of the runtimes it detects. Name them in the policy when it guesses wrong, for example `runtime: ['node', 'bun']`, then run `pawl sync`. `pawl doctor` shows the runtimes on the `Runtime` line.
+
+A global no runtime defines, such as `figma` in a Figma plugin, goes in [`globals`](/reference/config/#globals), for the whole repo or in an override for some files. Do not turn `no-undef` off for it.
 
 ### pawl explain does not know a rule
 

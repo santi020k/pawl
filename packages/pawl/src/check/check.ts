@@ -1,4 +1,6 @@
 import { join } from 'node:path'
+import { type FixGuardResult, type FixSnapshot, guardFix, snapshotFiles } from '../engines/biome/fix-guard.ts'
+import { biomeInstalled } from '../engines/biome/run.ts'
 import { type Engine, EngineError, type RunOptions } from '../engines/engine.ts'
 import { formatterOwnership } from '../engines/eslint/format-ownership.ts'
 import { checkLanguages } from '../engines/languages/check.ts'
@@ -127,6 +129,31 @@ const runEngine = async (engine: Engine, options: RunOptions): Promise<EngineOut
     const failed: SetupIssue = { code: 'engine-failed', message: `${engine.name} could not run: ${error.message}` }
 
     return { findings: [], setup: [failed], commands: [] }
+  }
+}
+
+/**
+ * Put back each file a fix left unparsable. Biome could not check the fixed files is a setup
+ * problem: the fix cannot be trusted then.
+ */
+const guardFixedFiles = async (
+  root: string,
+  snapshot: FixSnapshot
+): Promise<FixGuardResult & { issue?: SetupIssue }> => {
+  try {
+    return await guardFix(root, snapshot)
+  } catch (error) {
+    if (!(error instanceof EngineError)) throw error
+
+    return {
+      rolledBack: [],
+      findings: [],
+      issue: {
+        code: 'engine-failed',
+        message: `pawl could not check that the fixed files still parse: ${error.message}`,
+        fix: 'Review the changes the fix made, for example with "git diff".'
+      }
+    }
   }
 }
 
@@ -292,6 +319,15 @@ export const check = async (options: CheckOptions): Promise<CheckResult> => {
 
   engines.push(...active.flatMap(engine => (engine.name === 'prettier' ? [] : [engine.name])))
 
+  // A fix that breaks a file must not stay on disk: the text before it is kept to put back.
+  const guarded =
+    run.write === true && !idle && !noTargets && project.tools.biome && biomeInstalled(root)
+      ? snapshotFiles(
+          root,
+          (scoped?.files ?? repoFiles()).filter(file => !ignored(file))
+        )
+      : undefined
+
   // A check only reads, so its engines run at the same time. A fix writes files that the next
   // engine reads, so there each engine waits for the one before it. Either way the outcomes are
   // taken in the order of the registry, so the report does not depend on which engine ends first.
@@ -323,6 +359,22 @@ export const check = async (options: CheckOptions): Promise<CheckResult> => {
     findings.push(...outcome.findings)
     setup.push(...outcome.setup)
     commands.push(...outcome.commands)
+  }
+
+  // Only once Biome ran: a Biome that cannot run on the project cannot check the fixed files either.
+  if (guarded && guarded.size > 0 && commands.some(command => command.startsWith('biome '))) {
+    const guard = await guardFixedFiles(root, guarded)
+
+    if (guard.issue) setup.push(guard.issue)
+
+    const restored = new Set(guard.rolledBack)
+
+    if (restored.size > 0) {
+      const others = findings.filter(finding => !restored.has(finding.file))
+
+      findings.length = 0
+      findings.push(...others, ...guard.findings)
+    }
   }
 
   // Pawl's own checks for the files no engine reads.

@@ -5,7 +5,7 @@ import { oxlintConfig } from '../src/engines/oxlint/config.ts'
 import { runOxlint } from '../src/engines/oxlint/run.ts'
 import { mergeLayers } from '../src/policy/merge.ts'
 import { policyProblems } from '../src/policy/schema.ts'
-import { type EngineName, type PolicyInput } from '../src/types.ts'
+import type { EngineName, PolicyInput } from '../src/types.ts'
 import { project, write } from './helpers.ts'
 
 const resolved = (input: PolicyInput) => mergeLayers([{ input, source: 'test policy' }])

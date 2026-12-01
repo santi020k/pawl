@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { type Finding } from '../../types.ts'
+import type { Finding } from '../../types.ts'
 import { EngineError, findOnPath, type RunResult, runProgram } from '../engine.ts'
 import { commandIn, fromEngine, type LanguageResult, type LanguageRun, onlyFiles, ToolMissingError } from './tool.ts'
 

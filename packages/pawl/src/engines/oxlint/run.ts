@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { scopedName } from '../../catalog/rules.ts'
 import { projectPath } from '../../project/files.ts'
-import { type Finding } from '../../types.ts'
+import type { Finding } from '../../types.ts'
 import { ancestors, toPosix } from '../../utils/fs.ts'
 import { isRecord } from '../../utils/json.ts'
 import {

@@ -13,7 +13,7 @@ import {
   recordInitBaseline
 } from '../../setup/init.ts'
 import { applyPlan, type SetupAction } from '../../setup/plan.ts'
-import { type EngineName, type FormatterName } from '../../types.ts'
+import type { EngineName, FormatterName } from '../../types.ts'
 import { plural } from '../../utils/text.ts'
 import { VERSION } from '../../version.ts'
 import { type Flags, oneOf, packList } from '../args.ts'

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { applyBaseline, BASELINE_FILE, createBaseline, readBaseline } from '../src/check/baseline.ts'
 import { check } from '../src/check/check.ts'
 import { exitCode } from '../src/check/result.ts'
-import { type Finding } from '../src/types.ts'
+import type { Finding } from '../src/types.ts'
 import { link, PACKAGE_ROOT, project, write } from './helpers.ts'
 
 const BROKEN = 'export const broken = (a =>\n'

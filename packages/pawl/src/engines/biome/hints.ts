@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { getRule, scopedRule } from '../../catalog/rules.ts'
 import { makeIgnore } from '../../project/ignores.ts'
-import { type Policy } from '../../types.ts'
+import type { Policy } from '../../types.ts'
 import { EARLY_FRONTMATTER_ADVICE, earlyFrontmatterEnd } from './astro.ts'
 
 /**

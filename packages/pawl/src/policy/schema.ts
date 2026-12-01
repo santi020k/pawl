@@ -2,7 +2,7 @@ import { RUNTIMES } from '../catalog/runtimes.ts'
 import { TEST_RUNNERS } from '../catalog/test-runners.ts'
 import { DETECTABLE } from '../project/detect.ts'
 import { LANGUAGES } from '../project/languages.ts'
-import { type PolicyInput } from '../types.ts'
+import type { PolicyInput } from '../types.ts'
 
 /** The part of JSON Schema the policy schema uses. */
 export interface JsonSchema {

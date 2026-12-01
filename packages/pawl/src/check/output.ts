@@ -1,4 +1,4 @@
-import { type Finding, type SetupIssue } from '../types.ts'
+import type { Finding, SetupIssue } from '../types.ts'
 import { type Style, type Symbols, truncate } from '../utils/terminal.ts'
 import { andList, plural } from '../utils/text.ts'
 import { isParseError } from './baseline.ts'

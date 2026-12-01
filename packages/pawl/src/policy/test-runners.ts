@@ -1,5 +1,5 @@
 import { testRunnerForRule } from '../catalog/test-runners.ts'
-import { type Policy } from '../types.ts'
+import type { Policy } from '../types.ts'
 
 /** Undefined keeps existing enforcement. A named runner is limited to its explicitly declared files. */
 export const testRunnerFiles = (

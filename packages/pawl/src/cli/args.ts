@@ -1,8 +1,8 @@
 /** The command line: the help text, the options, and reading and checking their values. */
 
-import { type parseArgs } from 'node:util'
+import type { parseArgs } from 'node:util'
 import { OUTPUT_FORMATS, type OutputFormat } from '../check/output.ts'
-import { type Style } from '../utils/terminal.ts'
+import type { Style } from '../utils/terminal.ts'
 import { closest } from '../utils/text.ts'
 import { VERSION } from '../version.ts'
 

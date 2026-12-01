@@ -1,5 +1,5 @@
 import { getPack } from '../catalog/packs.ts'
-import { type EngineName, type FormatterName, type Policy, type SetupIssue } from '../types.ts'
+import type { EngineName, FormatterName, Policy, SetupIssue } from '../types.ts'
 import { ESLINT_CONFIG_FILES, hasAny, PRETTIER_CONFIG_FILES } from './config-files.ts'
 
 /** Which tools do what in a project. Every one of them is the project's own choice. */

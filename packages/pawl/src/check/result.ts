@@ -1,4 +1,4 @@
-import { type EngineName, type Finding, type LanguageEngine, type SetupIssue } from '../types.ts'
+import type { EngineName, Finding, LanguageEngine, SetupIssue } from '../types.ts'
 
 export interface CheckResult {
   /** Findings the baseline does not cover, sorted by file and position. */

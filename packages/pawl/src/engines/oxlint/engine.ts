@@ -1,6 +1,6 @@
 import { OXLINT_CONFIG_FILE } from '../../project/config-files.ts'
 import { PEER_RANGES } from '../../version.ts'
-import { type Engine } from '../engine.ts'
+import type { Engine } from '../engine.ts'
 import { checkOxlintConfig, oxlintContextFor, TYPE_AWARE_PACKAGE, tsgolintInstalled } from './config.ts'
 import { oxlintInstalled, oxlintVersion, runOxlint } from './run.ts'
 

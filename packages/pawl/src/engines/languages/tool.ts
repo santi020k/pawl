@@ -1,6 +1,6 @@
 import { realpathSync } from 'node:fs'
 import { isAbsolute, join, relative } from 'node:path'
-import { type Finding, type LanguageEngine } from '../../types.ts'
+import type { Finding, LanguageEngine } from '../../types.ts'
 import { toPosix } from '../../utils/fs.ts'
 import { type RunResult, runProgram } from '../engine.ts'
 

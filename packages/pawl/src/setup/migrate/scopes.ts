@@ -2,7 +2,7 @@
 
 import { pathToFileURL } from 'node:url'
 import { canonicalName, getRule } from '../../catalog/rules.ts'
-import { type OverrideInput } from '../../types.ts'
+import type { OverrideInput } from '../../types.ts'
 import { isRecord, sameJson } from '../../utils/json.ts'
 import { type CoreRules, type EslintConfig, IMPORT_SORTING, isFormatting, rank, type Side, toLevel } from './read.ts'
 

@@ -1,5 +1,5 @@
 import { BIOME_VERSION } from '../engines/biome/config.ts'
-import { type Project } from '../policy/project.ts'
+import type { Project } from '../policy/project.ts'
 import { allTechnologies } from '../project/detect.ts'
 
 /** Known engine boundaries, not evidence that a project's separate framework checks are missing. */

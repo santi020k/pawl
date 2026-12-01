@@ -8,7 +8,7 @@
 import { join } from 'node:path'
 import { getPack } from '../catalog/packs.ts'
 import { loadProject } from '../policy/project.ts'
-import { type Detection } from '../project/detect.ts'
+import type { Detection } from '../project/detect.ts'
 import { doctor } from '../report/doctor.ts'
 import { readJson } from '../utils/json.ts'
 import { installedVersion, satisfies } from '../utils/semver.ts'

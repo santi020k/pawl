@@ -1,9 +1,9 @@
-import { type Project } from '../../policy/project.ts'
+import type { Project } from '../../policy/project.ts'
 import { describeUnbuilt, unbuiltWorkspacePackages } from '../../project/unbuilt.ts'
-import { type SetupIssue } from '../../types.ts'
+import type { SetupIssue } from '../../types.ts'
 import { installedVersion } from '../../utils/semver.ts'
 import { PEER_RANGES } from '../../version.ts'
-import { type Engine, type EngineState } from '../engine.ts'
+import type { Engine, EngineState } from '../engine.ts'
 import { eslintInstalled, eslintVersion, runEslint } from './run.ts'
 
 /**

@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { listFiles } from '../project/files.ts'
 import { levelForFile } from '../scans/scan.ts'
-import { type Finding, type Policy } from '../types.ts'
+import type { Finding, Policy } from '../types.ts'
 import { isFile } from '../utils/fs.ts'
 import { plural } from '../utils/text.ts'
 

@@ -1,7 +1,7 @@
 /** What a migration is asked to do and what it found, shared by the planner and the report. */
 
-import { type Level, type PolicyInput } from '../../types.ts'
-import { type SetupAction } from '../plan.ts'
+import type { Level, PolicyInput } from '../../types.ts'
+import type { SetupAction } from '../plan.ts'
 
 /** Where the full account of a migration is written. */
 export const MIGRATION_REPORT = '.pawl/migration.md'

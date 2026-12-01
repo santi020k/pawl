@@ -8,7 +8,7 @@ import { BIOME_CONFIG_FILES, firstExisting } from '../../project/config-files.ts
 import { type Detection, packageTechnologies, technologies as repoTechnologies } from '../../project/detect.ts'
 import { listFiles } from '../../project/files.ts'
 import { ALWAYS_IGNORED } from '../../project/ignores.ts'
-import { type Policy, type SetupIssue } from '../../types.ts'
+import type { Policy, SetupIssue } from '../../types.ts'
 import { ancestors } from '../../utils/fs.ts'
 import { isRecord, type Json, type JsonObject, type JsonRecord, readJsonc, sameJson } from '../../utils/json.ts'
 import { toList } from '../../utils/list.ts'

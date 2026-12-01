@@ -12,7 +12,7 @@
  * Only for the rich view. Plain output, for agents and pipes, is printed by each command as is.
  */
 
-import { type Terminal } from './audience.ts'
+import type { Terminal } from './audience.ts'
 
 interface Writable {
   write: (text: string) => unknown

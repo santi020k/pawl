@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { eslintPlan } from '../src/engines/eslint/plan.ts'
 import { mergeLayers } from '../src/index.ts'
-import { type PolicyInput } from '../src/types.ts'
+import type { PolicyInput } from '../src/types.ts'
 import { pluginRoot } from './fixtures/eslint/plugins.ts'
 import { project } from './helpers.ts'
 

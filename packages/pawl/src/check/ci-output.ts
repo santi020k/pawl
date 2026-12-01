@@ -5,7 +5,7 @@
 
 import { getRule } from '../catalog/rules.ts'
 import { findOwnRule } from '../scans/registry.ts'
-import { type Finding, type SetupIssue } from '../types.ts'
+import type { Finding, SetupIssue } from '../types.ts'
 import { plural } from '../utils/text.ts'
 import { VERSION } from '../version.ts'
 import { adviceFor, oneLine, scopedLabel } from './finding-text.ts'

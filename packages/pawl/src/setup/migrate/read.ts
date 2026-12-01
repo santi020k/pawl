@@ -3,12 +3,12 @@
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { type Pack } from '../../catalog/packs.ts'
+import type { Pack } from '../../catalog/packs.ts'
 import { importVia, packPreset, pluginPreset } from '../../engines/eslint/load.ts'
 import { ESLINT_LEGACY_CONFIG_FILES, firstExisting } from '../../project/config-files.ts'
 import { listFiles } from '../../project/files.ts'
 import { ALWAYS_IGNORED, DEFAULT_IGNORES, literalBrackets, makeIgnore, WALK_SKIP } from '../../project/ignores.ts'
-import { type Level } from '../../types.ts'
+import type { Level } from '../../types.ts'
 import { readJson } from '../../utils/json.ts'
 
 /** Patterns pawl skips by default, so a migrated config need not list them. */

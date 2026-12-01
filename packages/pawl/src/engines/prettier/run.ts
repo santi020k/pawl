@@ -1,6 +1,6 @@
 import { listFiles } from '../../project/files.ts'
 import { makeIgnore, toEslintIgnores } from '../../project/ignores.ts'
-import { type Finding } from '../../types.ts'
+import type { Finding } from '../../types.ts'
 import { toPosix } from '../../utils/fs.ts'
 import { binVersion, EngineError, type EngineRun, type RunOptions, resolveBin, runChunked, runNode } from '../engine.ts'
 

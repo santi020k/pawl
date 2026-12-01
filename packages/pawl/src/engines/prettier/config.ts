@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { firstExisting, PRETTIER_CONFIG_FILES } from '../../project/config-files.ts'
-import { type Policy, type SetupIssue } from '../../types.ts'
+import type { Policy, SetupIssue } from '../../types.ts'
 import { readJson, readJsonc } from '../../utils/json.ts'
 
 /** The Prettier options that express the standard's style. */

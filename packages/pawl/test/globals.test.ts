@@ -7,7 +7,7 @@ import { loadPolicy } from '../src/policy/load.ts'
 import { mergeLayers } from '../src/policy/merge.ts'
 import { planInit } from '../src/setup/init.ts'
 import { applyPlan } from '../src/setup/plan.ts'
-import { type PolicyInput } from '../src/types.ts'
+import type { PolicyInput } from '../src/types.ts'
 import { link, PACKAGE_ROOT, project } from './helpers.ts'
 
 const policyWith = (...inputs: PolicyInput[]) =>

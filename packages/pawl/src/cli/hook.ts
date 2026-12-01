@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
-import { type Readable } from 'node:stream'
+import type { Readable } from 'node:stream'
 import { formatAgent } from '../check/output.ts'
 import { BLOCKING, type CheckResult, tooManyWarnings } from '../check/result.ts'
 import { projectPath } from '../project/files.ts'
@@ -18,7 +18,7 @@ import { PAWL } from '../setup/templates.ts'
 import { isDirectory } from '../utils/fs.ts'
 import { isRecord } from '../utils/json.ts'
 import { plural } from '../utils/text.ts'
-import { type StopState } from './hook-state.ts'
+import type { StopState } from './hook-state.ts'
 
 /**
  * How an agent hears what is left after its edit:

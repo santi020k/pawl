@@ -2,9 +2,9 @@ import { spawn } from 'node:child_process'
 import { accessSync, constants, existsSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { delimiter, dirname, join, resolve } from 'node:path'
-import { type Project } from '../policy/project.ts'
-import { type Toolset } from '../project/toolset.ts'
-import { type EngineName, type Finding, type SetupIssue } from '../types.ts'
+import type { Project } from '../policy/project.ts'
+import type { Toolset } from '../project/toolset.ts'
+import type { EngineName, Finding, SetupIssue } from '../types.ts'
 import { readJson } from '../utils/json.ts'
 
 /** What every engine run takes. */

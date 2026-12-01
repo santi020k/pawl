@@ -11,7 +11,7 @@ import { checkMarkdown } from '../src/scans/markdown.ts'
 import { levelForFile } from '../src/scans/scan.ts'
 import { planInit } from '../src/setup/init.ts'
 import { applyPlan } from '../src/setup/plan.ts'
-import { type PolicyInput } from '../src/types.ts'
+import type { PolicyInput } from '../src/types.ts'
 import { link, PACKAGE_ROOT, project } from './helpers.ts'
 
 const TESTS = { files: ['*.test.js', '*.test.ts'], rules: { 'no-debugger': 'off' as const } }

@@ -1,7 +1,7 @@
 import { ESLint, type Linter } from 'eslint'
 import { describe, expect, it } from 'vitest'
 import { check, eslintPlan, mergeLayers } from '../src/index.ts'
-import { type PolicyInput } from '../src/types.ts'
+import type { PolicyInput } from '../src/types.ts'
 import { pluginRoot } from './fixtures/eslint/plugins.ts'
 import { link, project } from './helpers.ts'
 

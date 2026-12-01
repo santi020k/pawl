@@ -2,19 +2,19 @@ import { getGuard } from '../catalog/guards.ts'
 import { canonicalName, defaultLevel, getRule, scopedRule } from '../catalog/rules.ts'
 import { TEST_RUNNERS } from '../catalog/test-runners.ts'
 import { expandBraces, literalBrackets } from '../project/ignores.ts'
-import { type Language } from '../project/languages.ts'
+import type { Language } from '../project/languages.ts'
 import { findOwnRule } from '../scans/registry.ts'
-import {
-  type GlobalAccess,
-  type GlobalsInput,
-  type LanguageTools,
-  type Level,
-  type Override,
-  type Policy,
-  type PolicyInput,
-  type SetupIssue,
-  type StyleOptions,
-  type TestRunner
+import type {
+  GlobalAccess,
+  GlobalsInput,
+  LanguageTools,
+  Level,
+  Override,
+  Policy,
+  PolicyInput,
+  SetupIssue,
+  StyleOptions,
+  TestRunner
 } from '../types.ts'
 import { isRecord } from '../utils/json.ts'
 import { toList } from '../utils/list.ts'

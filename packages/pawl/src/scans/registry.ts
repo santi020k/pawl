@@ -1,5 +1,5 @@
 import { listFiles } from '../project/files.ts'
-import { type Finding } from '../types.ts'
+import type { Finding } from '../types.ts'
 import { docker } from './docker.ts'
 import { hiddenScan } from './hidden.ts'
 import { markdown } from './markdown.ts'

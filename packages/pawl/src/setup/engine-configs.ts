@@ -17,13 +17,13 @@ import {
 import { checkOxlintConfig, mergeOxlintConfig, oxlintConfig, oxlintContextFor } from '../engines/oxlint/config.ts'
 import { checkPrettierConfig, prettierConfig } from '../engines/prettier/config.ts'
 import { OXLINT_CONFIG_FILE } from '../project/config-files.ts'
-import { type Detection } from '../project/detect.ts'
-import { type Toolset } from '../project/toolset.ts'
-import { type Policy } from '../types.ts'
+import type { Detection } from '../project/detect.ts'
+import type { Toolset } from '../project/toolset.ts'
+import type { Policy } from '../types.ts'
 import { writeText } from '../utils/fs.ts'
 import { isRecord, type JsonRecord, mergeDeep, readJsonc, sameJson, writeJson } from '../utils/json.ts'
 import { toList } from '../utils/list.ts'
-import { type SetupAction } from './plan.ts'
+import type { SetupAction } from './plan.ts'
 
 /** Join two `extends` lists, keeping the order and dropping repeats. */
 const mergeExtends = (first: unknown, second: unknown): unknown[] => [...new Set([...toList(first), ...toList(second)])]

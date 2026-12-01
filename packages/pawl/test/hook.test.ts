@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { describe, expect, it } from 'vitest'
-import { type CheckResult } from '../src/check/result.ts'
+import type { CheckResult } from '../src/check/result.ts'
 import { assertHookFlags, type Flags } from '../src/cli/args.ts'
 import {
   handOffMessage,
@@ -19,7 +19,7 @@ import {
   stopVerdict
 } from '../src/cli/hook.ts'
 import { clearSession, editedFiles, readStopState, recordEdits, writeStopState } from '../src/cli/hook-state.ts'
-import { type Finding } from '../src/types.ts'
+import type { Finding } from '../src/types.ts'
 import { project } from './helpers.ts'
 
 const result = (findings: Finding[], extra: Partial<CheckResult> = {}): CheckResult => ({

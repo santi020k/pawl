@@ -1,6 +1,6 @@
 import { readFileSync, statSync, writeFileSync } from 'node:fs'
 import { extname, join } from 'node:path'
-import { type Finding } from '../../types.ts'
+import type { Finding } from '../../types.ts'
 import { runBiome } from './run.ts'
 
 /** The extensions of the files Biome parses, and so can tell broke under a fix. */

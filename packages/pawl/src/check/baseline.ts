@@ -1,10 +1,10 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { listFiles } from '../project/files.ts'
-import { type Finding, type SetupIssue } from '../types.ts'
+import type { Finding, SetupIssue } from '../types.ts'
 import { isFile } from '../utils/fs.ts'
 import { isRecord, readJson, sortKeys, writeJson } from '../utils/json.ts'
-import { type TestCounts } from './tests.ts'
+import type { TestCounts } from './tests.ts'
 
 export const BASELINE_FILE = '.pawl/baseline.json'
 

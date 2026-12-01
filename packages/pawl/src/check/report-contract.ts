@@ -1,5 +1,5 @@
 /** Versioned JSON check output and validation at a consumer's process boundary. */
-import { type Finding, type SetupIssue } from '../types.ts'
+import type { Finding, SetupIssue } from '../types.ts'
 import { isRecord } from '../utils/json.ts'
 import { type CheckResult, exitCode, isBlocked } from './result.ts'
 

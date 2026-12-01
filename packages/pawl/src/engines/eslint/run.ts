@@ -1,6 +1,6 @@
 import { scopedName } from '../../catalog/rules.ts'
 import { projectPath } from '../../project/files.ts'
-import { type Finding } from '../../types.ts'
+import type { Finding } from '../../types.ts'
 import { toPosix } from '../../utils/fs.ts'
 import { isRecord } from '../../utils/json.ts'
 import {

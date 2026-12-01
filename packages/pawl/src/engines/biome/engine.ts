@@ -1,5 +1,5 @@
 import { PACKAGE_NAME } from '../../version.ts'
-import { type Engine } from '../engine.ts'
+import type { Engine } from '../engine.ts'
 import { BIOME_PRESET, BIOME_VERSION } from './config.ts'
 import { biomeInstalled, biomeVersion, runBiome } from './run.ts'
 import {

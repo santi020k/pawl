@@ -5,7 +5,7 @@ import { effectiveRules, overrideRules } from '../../policy/levels.ts'
 import { defaultPolicy } from '../../policy/merge.ts'
 import { testRunnerFiles } from '../../policy/test-runners.ts'
 import { configIgnores, DEFAULT_IGNORES, literalBrackets, toBiomeIgnore, toEngineGlob } from '../../project/ignores.ts'
-import { type Level, type Policy, type Runtime } from '../../types.ts'
+import type { Level, Policy, Runtime } from '../../types.ts'
 import { isRecord, type Json, type JsonObject, sameJson, sortKeys } from '../../utils/json.ts'
 import { nestedPackageExclusions, packagePatterns } from './scopes.ts'
 

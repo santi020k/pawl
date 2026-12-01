@@ -1,7 +1,7 @@
 import { type Dirent, existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { GATED_TAGS, type Technology } from '../catalog/rules.ts'
-import { type Detectable, type Framework, type Policy, type Runtime } from '../types.ts'
+import type { Detectable, Framework, Policy, Runtime } from '../types.ts'
 import { toPosix } from '../utils/fs.ts'
 import { readJson } from '../utils/json.ts'
 import { plural } from '../utils/text.ts'

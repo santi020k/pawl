@@ -1,5 +1,5 @@
 import { defaultLevel, getRule, isGated, RULES, type Technology } from '../catalog/rules.ts'
-import { type Level, type Override, type Policy } from '../types.ts'
+import type { Level, Override, Policy } from '../types.ts'
 
 export interface RuleContext {
   typescript?: boolean

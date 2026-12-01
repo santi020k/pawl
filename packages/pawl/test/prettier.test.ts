@@ -10,7 +10,7 @@ import { parsePrettierErrors, prettierExclusions, runPrettier } from '../src/eng
 import { loadPolicy } from '../src/policy/load.ts'
 import { defaultPolicy } from '../src/policy/merge.ts'
 import { configIgnores } from '../src/project/ignores.ts'
-import { type Finding } from '../src/types.ts'
+import type { Finding } from '../src/types.ts'
 import { link, PACKAGE_ROOT, project, write } from './helpers.ts'
 
 // What Prettier 3 printed on stderr, recorded from the real binary.

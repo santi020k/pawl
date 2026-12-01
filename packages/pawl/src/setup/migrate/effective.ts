@@ -67,8 +67,9 @@ export interface Sample {
 const SPECIAL = /^(scripts?|bin|fixtures?|__fixtures__|tests?|__tests__|e2e|examples?|docs)$/
 
 /**
- * One file of each kind in each folder: every project folder, and the rest of the repo. Files git
- * does not see, and folders nothing is checked in, are not sampled.
+ * One file of each kind in each folder: every project folder, and the rest of the repo, with the
+ * special folders inside each sampled apart. Files git does not see, and folders nothing is checked
+ * in, are not sampled.
  */
 export const pickGroupSamples = (root: string, dirs: readonly string[]): Sample[] => {
   const deepest = [...new Set(dirs)].filter(dir => dir !== '').sort((a, b) => b.length - a.length)
@@ -90,15 +91,15 @@ export const pickGroupSamples = (root: string, dirs: readonly string[]): Sample[
     if (kind === -1) continue
 
     const dir = deepest.find(candidate => file.startsWith(`${candidate}/`)) ?? ''
-    const key = `${dir}\0${kind}`
+    const inside = (dir === '' ? file : file.slice(dir.length + 1)).split('/').slice(0, -1)
+    const special = inside.find(part => SPECIAL.test(part))
+    // A special folder is sampled on its own, or its files would share the folder's sample and
+    // the exceptions a config makes for them would never be compared.
+    const key = `${dir}\0${kind}\0${special ?? ''}`
 
     if (seen.has(key)) continue
 
     seen.add(key)
-
-    const inside = (dir === '' ? file : file.slice(dir.length + 1)).split('/').slice(0, -1)
-    const special = inside.find(part => SPECIAL.test(part))
-
     samples.push({ file, dir, kind, ...(special ? { special } : {}) })
   }
 

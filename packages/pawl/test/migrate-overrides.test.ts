@@ -149,6 +149,53 @@ describe('migration preserves ESLint file scopes', { timeout: 60_000 }, () => {
     await expectSame(before, after, ['src/index.js', 'scripts/future.js'], ['eqeqeq'])
   })
 
+  it('keeps options through a scoped rule turned off and back on with only a severity', async () => {
+    expect.hasAssertions()
+
+    const { before, after, migration } = await migrate(
+      fixture(
+        `export default [
+  { files: ['scripts/**/*.js'], rules: { eqeqeq: ['error', 'smart'] } },
+  { files: ['scripts/**/*.js'], rules: { eqeqeq: 'off' } },
+  { files: ['scripts/**/*.js'], rules: { eqeqeq: 'error' } }
+]\n`,
+        { 'scripts/build.js': 'export const build = 1\n' }
+      )
+    )
+
+    expect(await resolvedRule(before, 'scripts/future.js', 'eqeqeq')).toEqual([2, 'smart'])
+    await expectSame(before, after, ['src/index.js', 'scripts/future.js'], ['eqeqeq'])
+    expect(migration.leftOut.join('\n')).not.toContain('changed only their level')
+  })
+
+  it('keeps global options through a scoped off and a scoped severity after it', async () => {
+    expect.hasAssertions()
+
+    const { before, after } = await migrate(
+      fixture(`export default [
+  { rules: { eqeqeq: ['error', 'smart'] } },
+  { files: ['scripts/**/*.js'], rules: { eqeqeq: 'off' } },
+  { files: ['scripts/**/*.js'], rules: { eqeqeq: 'warn' } }
+]\n`)
+    )
+
+    expect(await resolvedRule(before, 'scripts/future.js', 'eqeqeq')).toEqual([1, 'smart'])
+    await expectSame(before, after, ['src/index.js', 'scripts/future.js'], ['eqeqeq'])
+  })
+
+  it('still names options guessed before a scoped off once the rule is back on', async () => {
+    const { migration } = await migrate(
+      fixture(`export default [
+  { rules: { eqeqeq: ['error', 'always'] } },
+  { files: ['src/**/*.js'], rules: { eqeqeq: ['error', 'smart'] } },
+  { files: ['**/*.js'], rules: { eqeqeq: 'off' } },
+  { files: ['**/*.js'], rules: { eqeqeq: 'error' } }
+]\n`)
+    )
+
+    expect(migration.leftOut.join('\n')).toContain('changed only their level')
+  })
+
   it('inherits options when successive overrides use the same file scope', async () => {
     expect.hasAssertions()
 

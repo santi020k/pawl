@@ -297,7 +297,11 @@ process.stdout.write('[]', () => process.kill(process.pid, 'SIGTERM'))
 `
     })
 
-    await expect(runEslint({ root, eslintCache: true })).rejects.toThrow('terminated')
+    // Windows has no signals: a killed process exits with code 1, as ESLint does when it finds
+    // problems, and the empty report that disagrees with that code stops the run instead.
+    await expect(runEslint({ root, eslintCache: true })).rejects.toThrow(
+      process.platform === 'win32' ? 'exit status disagrees with its JSON diagnostics' : 'terminated'
+    )
     expect(existsSync(saved(root))).toBe(false)
     expect(readdirSync(join(root, '.pawl/cache/eslint')).filter(file => file.startsWith('run-'))).toEqual([])
   })
@@ -305,7 +309,11 @@ process.stdout.write('[]', () => process.kill(process.pid, 'SIGTERM'))
   it('treats a process killed after printing a valid empty report as a setup failure', async () => {
     const root = project({ 'kill.cjs': "process.stdout.write('[]', () => process.kill(process.pid, 'SIGTERM'))\n" })
 
-    await expect(runNode(join(root, 'kill.cjs'), [], root, 'eslint')).rejects.toThrow('terminated')
+    const run = runNode(join(root, 'kill.cjs'), [], root, 'eslint')
+
+    // Windows ends a killed process with exit code 1 and no signal, so only the code tells.
+    if (process.platform === 'win32') await expect(run).resolves.toMatchObject({ code: 1, stdout: '[]' })
+    else await expect(run).rejects.toThrow('terminated')
   })
 })
 

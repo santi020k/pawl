@@ -115,6 +115,9 @@ export const runNode = (
   env?: Record<string, string>
 ): Promise<RunResult> => runProgram(process.execPath, [script, ...args], cwd, [label, ...shown].join(' '), env)
 
+/** The exit code of a Node process that aborted on Windows: 128 plus SIGABRT, as a shell reports it. */
+const NODE_ABORT_CODE = 134
+
 /**
  * Run a program and collect its output, as `runNode` does for a Node script. `command` is the
  * command as a person would type it. With `timeoutMs`, a program that is still running after that
@@ -168,10 +171,14 @@ export const runProgram = (
         clearTimeout(timer)
         notStarted(cause)
       })
-      child.on('close', (code, signal) => {
+      child.on('close', (code, exitSignal) => {
         clearTimeout(timer)
 
-        if (code === null) {
+        // Windows has no signals: there Node aborts, as when the heap runs out, with exit code 134.
+        const nodeAborted = process.platform === 'win32' && program === process.execPath && code === NODE_ABORT_CODE
+        const signal = nodeAborted ? 'SIGABRT' : exitSignal
+
+        if (code === null || signal) {
           // What it printed before it died says why, such as Node's report that the heap ran out.
           reject(
             new EngineError(`The process was terminated${signal ? ` by ${signal}` : ''}.`, {

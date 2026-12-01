@@ -87,11 +87,17 @@ type OptionsFor = (name: string) => Record<string, unknown> | undefined
 type BiomeLevel = Level | 'on'
 
 /**
- * Biome rules whose safe fix can break code, so pawl reports them but never applies their fix.
- * `style/noNegationElse` joins an unbraced `if (!a) b()` / `else c()` without semicolons into one
- * line that does not parse (Biome 2.6.8).
+ * Biome rules whose safe fix can break code, so pawl reports them but never applies their fix
+ * (Biome 2.6.8). `style/noNegationElse` joins an unbraced `if (!a) b()` / `else c()` without
+ * semicolons into one line that does not parse. `complexity/noUselessUndefined` deletes the
+ * `undefined` of `return undefined`, which TypeScript's `noImplicitReturns` then refuses (TS7030).
+ * The fix stays off in every project rather than only where a tsconfig sets that option: the
+ * option can come from a tsconfig a project extends, and a fix that breaks a build is not safe.
  */
-export const UNSAFE_BIOME_FIXES: ReadonlySet<string> = new Set(['style/noNegationElse'])
+export const UNSAFE_BIOME_FIXES: ReadonlySet<string> = new Set([
+  'style/noNegationElse',
+  'complexity/noUselessUndefined'
+])
 
 /** One rule as Biome takes it, or undefined when Biome has no such rule or it is for another technology. */
 const biomeEntry = (
@@ -299,6 +305,34 @@ const standardOverrides = (include: (tag: RuleTag) => boolean): JsonObject[] => 
 }
 
 /**
+ * The standard's overrides for component files again, in the project's own biome.json, for the
+ * template-blind rules the policy's root `rules` turn on. A root level the project states, as it
+ * must to give a rule options, would otherwise win over the preset's off for these files, where
+ * Biome cannot see what the template uses: `useImportType` then turns a value import the template
+ * needs into `import type`. They go before the policy's own overrides, so only an override that
+ * names these files can turn the rules back on there.
+ */
+const templateGuard = (delta: JsonObject, include: (tag: RuleTag) => boolean): JsonObject[] => {
+  const linter = delta.linter
+  const rules = isRecord(linter) && isRecord(linter.rules) ? linter.rules : {}
+  const reenabled = (biomeRule: string): boolean => {
+    const [group = '', name = ''] = biomeRule.split('/')
+    const groupRules = rules[group]
+    const value = isRecord(groupRules) ? groupRules[name] : undefined
+    const level = isRecord(value) ? value.level : value
+
+    return value !== undefined && level !== 'off'
+  }
+  const entries = biomeEntries(
+    TEMPLATE_BLIND_RULES.map((name): [string, Level] => [name, 'off']),
+    include,
+    () => undefined
+  ).filter(([biomeRule]) => reenabled(biomeRule))
+
+  return entries.length > 0 ? [{ includes: TEMPLATE_FILES, linter: { rules: toGroups(entries) } }] : []
+}
+
+/**
  * The complete Biome configuration for a policy.
  * Rules for a technology are only included for projects that use it.
  */
@@ -443,12 +477,17 @@ export const biomeProjectConfig = (
     ...delta
   } = diff(biomeConfig(policy, context), biomeConfig(defaultPolicy(), { technologies: context.technologies ?? [] }))
   const include = (tag: RuleTag): boolean => !isGated(tag) || (context.technologies ?? []).includes(tag)
-  // Biome adds a project's overrides after the preset's, so the standard's own are not repeated here.
+  // Biome adds a project's overrides after the preset's, so the standard's own are not repeated here,
+  // except where the policy's root rules turn a template-blind rule back on: see templateGuard.
   const overrides = [
     ...packageOverrides(policy, context.packages ?? {}, context.lint !== false),
     ...(context.lint === false
       ? []
-      : [...biomeOverrides(policy, include, context.packages, context.runtimes), ...testRunnerOverrides(policy)])
+      : [
+          ...templateGuard(delta, include),
+          ...biomeOverrides(policy, include, context.packages, context.runtimes),
+          ...testRunnerOverrides(policy)
+        ])
   ]
   // A later pattern wins in Biome, so the preset's ignores are undone by naming the folders again.
   // The build folders detection found, such as a Rust project's target, are the project's own.

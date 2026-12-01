@@ -29,6 +29,13 @@ describe("noNegationElse's fix", () => {
     expect(rules.noNegationElse).toEqual({ level: 'warn', fix: 'none' })
   })
 
+  it("is never applied for noUselessUndefined either, whose fix breaks TypeScript's noImplicitReturns", () => {
+    const rules = (biomeConfig(defaultPolicy()) as { linter: { rules: { complexity: Record<string, unknown> } } })
+      .linter.rules.complexity
+
+    expect(rules.noUselessUndefined).toEqual({ level: 'warn', fix: 'none' })
+  })
+
   it('stays off at the level a policy sets, under the neutral name, and is gone with the rule', () => {
     const at = (level: 'error' | 'off') =>
       (
@@ -50,6 +57,20 @@ describe('pawl fix, with the real Biome', { timeout: 60_000 }, () => {
     expect(result.setup).toEqual([])
     expect(readFileSync(join(root, 'src/a.js'), 'utf8')).toBe(NEGATED)
     expect(result.findings.map(finding => finding.rule)).toContain('unicorn/no-negated-condition')
+  })
+
+  it('leaves `return undefined` for noImplicitReturns, and still reports it', async () => {
+    const source =
+      'export const first = (items: string[]) => {\n  if (items.length > 0) return items\n\n  return undefined\n}\n'
+    const root = await initialized({
+      'tsconfig.json': { compilerOptions: { strict: true, noImplicitReturns: true } },
+      'src/a.ts': source
+    })
+    const result = await check({ root, fix: true })
+
+    expect(result.setup).toEqual([])
+    expect(readFileSync(join(root, 'src/a.ts'), 'utf8')).toBe(source)
+    expect(result.findings.map(finding => finding.rule)).toContain('unicorn/no-useless-undefined')
   })
 
   it('puts back a file a fix left unparsable, and says so', async () => {

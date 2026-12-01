@@ -147,7 +147,7 @@ export default definePolicy({
 - The options replace the ones the standard gives the rule; they are not merged with them. A later layer replaces an earlier one's in the same way.
 - A rule that is off gets no options.
 - A `biome:group/name` rule that no layer gives a level runs at Biome's own default severity for it (`on` in `biome.json`), as Biome's recommended set or a rule domain would run it. Give it a level in `rules` to choose one. Pawl does not report Biome's `info` diagnostics, so a rule whose default severity is `info` needs a level to show anything.
-- Biome's fix for `style/noNegationElse` (`unicorn/no-negated-condition`) can break an `if`/`else` without braces, so the standard reports the rule but never applies its fix.
+- Two of Biome's safe fixes can break code, so the standard reports those rules but never applies their fixes: `style/noNegationElse` (`unicorn/no-negated-condition`) can break an `if`/`else` without braces, and `complexity/noUselessUndefined` (`unicorn/no-useless-undefined`) deletes the `undefined` of `return undefined`, which TypeScript's `noImplicitReturns` needs.
 - A name Biome does not enforce is refused. Use `options` for it.
 - Biome checks the options itself. Options it does not accept stop the check as a setup problem.
 
@@ -180,6 +180,7 @@ export default definePolicy({
 - In TypeScript files, a core rule's typescript-eslint twin follows it, as at the top level.
 - An entry with `options` or `biomeOptions` but no level for a rule gives the options to the rule at the level it has. A `biome:group/name` rule with no level anywhere runs at Biome's own default severity, for those files only.
 - In Biome, an entry that changes only a rule's level keeps the options the top level gives it.
+- The standard turns off the rules Biome gets wrong in Vue, Svelte and Astro files, where it cannot see what the template uses, such as `useImportType` and `noUnusedVariables`. A level in the top-level `rules`, or `biomeOptions` for one of them, does not turn them back on there; only an override whose `files` name those files does.
 - Rules for a technology the project does not use are left out, as at the top level.
 - A locked rule keeps its stricter level in an override too, and the attempt is reported.
 - Pawl's own Docker and Markdown checks follow an override too: `{ files: ['CHANGELOG.md'], rules: { 'pawl/markdown-no-duplicate-headings': 'off' } }`. A [guard](/guide/guards/) and the ratchet's `pawl/no-new-disable` keep one level for the whole repo.

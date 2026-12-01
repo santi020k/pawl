@@ -92,7 +92,10 @@
         "noUselessReturn": "warn",
         "noUselessStringConcat": "warn",
         "noUselessTernary": "warn",
-        "noUselessUndefined": "warn",
+        "noUselessUndefined": {
+          "level": "warn",
+          "fix": "none"
+        },
         "noUselessUndefinedInitialization": "warn",
         "noVoid": "warn",
         "useArrayFind": "warn",

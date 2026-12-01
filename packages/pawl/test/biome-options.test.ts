@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { check } from '../src/check/check.ts'
-import { BIOME_PRESET, biomeConfig, biomeProjectConfig, biomeTechConfig } from '../src/engines/biome/config.ts'
+import {
+  BIOME_PRESET,
+  biomeConfig,
+  biomeProjectConfig,
+  biomeTechConfig,
+  TEMPLATE_FILES
+} from '../src/engines/biome/config.ts'
 import { eslintPlan } from '../src/engines/eslint/plan.ts'
 import { oxlintConfig } from '../src/engines/oxlint/config.ts'
 import { loadPolicy } from '../src/policy/load.ts'
@@ -24,7 +30,9 @@ describe('Biome options in the policy', () => {
       extends: [BIOME_PRESET],
       linter: {
         rules: { correctness: { noUnusedVariables: { level: 'error', options: { ignoreRestSiblings: false } } } }
-      }
+      },
+      // The rule stated at the root stays off for component files, as the preset has it.
+      overrides: [{ includes: TEMPLATE_FILES, linter: { rules: { correctness: { noUnusedVariables: 'off' } } } }]
     })
   })
 

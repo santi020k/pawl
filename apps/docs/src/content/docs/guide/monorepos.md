@@ -27,7 +27,7 @@ A monorepo often mixes stacks: a React app, a Vue admin, a Node API. A rule for 
 }
 ```
 
-**ESLint.** The flat config holds a block for each such package with the rules for its technologies. A pack that only some packages depend on, such as `react-hooks`, runs in those packages only. A pack the policy names, a pack the root depends on, and a pack for a file type of its own, such as `vue` for `.vue` files, run repo-wide.
+**ESLint.** The flat config holds a block for each such package with the rules for its technologies. A pack that only some packages depend on, such as `react-hooks` or `next`, runs in those packages only, whether the policy names it in `packs` or it switched on by itself: naming `next` does not make its rules check a React library beside the Next.js app. A pack the root depends on, a pack no package depends on, a pack given its own files through `packFiles`, and a pack for a file type of its own, such as `vue` for `.vue` files, run repo-wide.
 
 So React rules apply in the React app and nowhere else. The same goes for Next.js, React Native, Qwik, Solid, Vue, Svelte, Astro, Tailwind CSS, TanStack Query, Drizzle, Playwright and Turborepo. `pawl check` reports a package that starts using a new technology until `pawl sync` has been run. The policy's own [`overrides`](/reference/config/#overrides) come after the packages', so they win.
 

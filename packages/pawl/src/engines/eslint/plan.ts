@@ -168,8 +168,11 @@ const within = (files: readonly unknown[], dir: string, dirs: readonly string[] 
   })
 
 /**
- * The packages a pack is for, when only some packages of a monorepo depend on what it is for.
- * Undefined means the whole repo: the policy named it, the root depends on it, or it has its own files.
+ * The packages a pack is for, when only some packages of a monorepo depend on what it is for. That
+ * holds for a pack the policy names too: naming `next` switches the pack on, it does not make Next's
+ * rules judge a React library beside the app. Undefined means the whole repo: the pack switched on
+ * because ESLint is the linter, the root depends on it, no package does, the integration gave it its
+ * own files, or its preset brings its own.
  */
 const packDirs = (
   pack: Pack,
@@ -178,7 +181,9 @@ const packDirs = (
 ): string[] | undefined => {
   const packages = Object.entries(options.packages ?? {})
 
-  if (reason !== 'suggested' || pack.spread || packages.length === 0) return undefined
+  if (reason === 'auto' || pack.spread || packages.length === 0) return undefined
+
+  if (options.packFiles?.[pack.name]) return undefined
 
   if (pack.when.some(name => (options.rootDependencies ?? []).includes(name))) return undefined
 

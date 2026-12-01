@@ -19,7 +19,7 @@ import {
   toEngineGlob,
   toEslintIgnores
 } from '../../project/ignores.ts'
-import { type Policy, type Runtime } from '../../types.ts'
+import type { Policy, Runtime } from '../../types.ts'
 import { isRecord } from '../../utils/json.ts'
 import { toList } from '../../utils/list.ts'
 import { oxlintCovers, tsgolintInstalled } from '../oxlint/config.ts'
@@ -524,6 +524,9 @@ const applyGuards = ({ options, coreRules, coveredByBiome }: Build): void => {
   if (syntax) coreRules[SYNTAX_RULE] = [syntax.level, ...syntax.options]
 }
 
+/** A bare level that switches a rule on, with no options of its own. */
+const isOnLevel = (value: RuleValue): boolean => value === 'warn' || value === 'error' || value === 1 || value === 2
+
 /** Options the policy sets for rules whose level comes from a pack or a preset. */
 const applyOptions = ({ options, coreRules, pluginRules, tsRules, packRules }: Build): void => {
   const { policy } = options
@@ -538,6 +541,15 @@ const applyOptions = ({ options, coreRules, pluginRules, tsRules, packRules }: B
       const severity: unknown = Array.isArray(current) ? current[0] : current
 
       if (current !== undefined && severity !== 'off' && severity !== 0) rules[name] = [severity, ...ruleOptions]
+    }
+
+    // A rule a pack's preset turns on, at a level only, takes the standard's options for it: the
+    // typescript pack's prefer-nullish-coalescing keeps the standard's ignorePrimitives.
+    for (const [name, current] of Object.entries(rules)) {
+      const standard = getRule(name)?.options?.eslint
+
+      if (standard && getRule(name)?.name === name && !(name in remainingOptions) && isOnLevel(current))
+        rules[name] = [current, ...standard]
     }
   }
 }

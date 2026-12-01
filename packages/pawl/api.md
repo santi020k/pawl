@@ -432,6 +432,7 @@ export interface Detection {
   runtimes: Runtime[]
   formats: FileFormat[]
   excluded: Detectable[]
+  nodeTests: string[]
   typescript: boolean
   dependencies: string[]
   frameworks: Framework[]
@@ -647,6 +648,7 @@ export interface EslintPlanOptions extends EslintIntegrationOptions {
   sharedTechnologies?: readonly Technology[]
   packages?: Record<string, PackageScope>
   rootDependencies?: readonly string[]
+  nodeTestFiles?: readonly string[]
 }
 ```
 

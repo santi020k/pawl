@@ -94,7 +94,6 @@
         "noUselessTernary": "warn",
         "noUselessUndefined": "warn",
         "noUselessUndefinedInitialization": "warn",
-        "noVoid": "warn",
         "useArrayFind": "warn",
         "useArraySome": "warn",
         "useArrowFunction": "warn",
@@ -181,7 +180,7 @@
         "useImportType": {
           "level": "warn",
           "options": {
-            "style": "inlineType"
+            "style": "auto"
           }
         },
         "useNumberNamespace": "warn",

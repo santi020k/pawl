@@ -444,7 +444,8 @@ describe('eslintPlan', () => {
         '@typescript-eslint/consistent-type-definitions': 'error',
         // The standard's own levels come last.
         '@typescript-eslint/no-unnecessary-condition': 'off',
-        '@typescript-eslint/prefer-nullish-coalescing': 'warn'
+        // With the standard's options: an empty string falls back with `||` on purpose.
+        '@typescript-eslint/prefer-nullish-coalescing': ['warn', { ignorePrimitives: { string: true } }]
       })
       expect(typescript.languageOptions.parserOptions).toMatchObject({ projectService: true })
     })

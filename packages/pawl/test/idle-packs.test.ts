@@ -81,11 +81,13 @@ describe('a check with packs and Biome only, with the real Biome', { timeout: 60
 })
 
 describe('the setup commands and the doctor', () => {
-  it('doctor lists the packs that do not run, as a problem and a row', async () => {
+  it('doctor lists the packs that do not run, as a warning and a row', async () => {
     const report = await doctor(withPacks({ engine: 'biome', packs: ['react-hooks'] }))
 
     expect(report.inactivePacks).toEqual(['react-hooks'])
-    expect(report.problems.some(line => line.includes('Biome only'))).toBe(true)
+    // A warning on a Coverage line: the doctor does not fail for it.
+    expect(report.limitations.some(line => line.includes('Biome only'))).toBe(true)
+    expect(report.problems.some(line => line.includes('Biome only'))).toBe(false)
     expect(doctorRows(report)).toContainEqual(
       expect.objectContaining({ label: 'Packs', state: 'warn', value: expect.stringContaining('react-hooks not run') })
     )
@@ -96,6 +98,7 @@ describe('the setup commands and the doctor', () => {
 
     expect(report.inactivePacks).toEqual([])
     expect(report.problems.some(line => line.includes('packs do nothing'))).toBe(false)
+    expect(report.limitations.some(line => line.includes('Biome only'))).toBe(false)
   })
 
   it('sync notes it', async () => {

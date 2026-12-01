@@ -42,10 +42,9 @@ Then it lists each problem, or `No problems found.` A problem is:
 - a layer that tried to loosen a locked rule;
 - a `.pawl/baseline.json` that cannot be read;
 - a rule or pack ESLint cannot enforce, with the plugin it needs, or the reason an installed plugin failed to load. One plugin is named once, with the first of the rules that wait on it; `--format json` lists them all;
-- workspace packages whose types are not built yet, when ESLint runs rules that need type information;
-- a rule the policy turns on that can crash ESLint in the installed version of its plugin.
+- workspace packages whose types are not built yet, when ESLint runs rules that need type information.
 
-Root config files that no tsconfig includes, such as `vitest.config.ts`, show up as `Coverage` lines: they are not problems.
+Some lines are warnings, not problems: they show up as `Coverage` lines and do not change the exit code. Those are root config files that no tsconfig includes, such as `vitest.config.ts`; packs the policy names that do not run because ESLint does not; and a rule the policy turns on that can crash ESLint in the installed version of its plugin.
 
 `pawl doctor` exits with 0 when there are no problems and 2 when there are. `pawl doctor --format json` prints the same report as one JSON document, for CI; `init --workflow` uploads it as an artifact.
 
@@ -118,13 +117,13 @@ An engine could not run, an engine is missing, the Biome or Oxlint config file i
 eslint could not run: ESLint ran out of memory with a 8192 MiB heap.
 ```
 
-Rules that need type information keep a TypeScript program of the whole project in memory, and a large monorepo needs more than Node's default heap. Pawl starts ESLint with `--max-old-space-size` set to half the machine's memory, from 2 GiB up to 16 GiB, unless `NODE_OPTIONS` already sets it. If that is still not enough, set it yourself, such as `NODE_OPTIONS=--max-old-space-size=12288 pawl check`, or check one part of the repo at a time: `pawl check packages/web`. A process the system stops without a word, such as by the Linux out-of-memory killer, is reported as one that may have run out of memory.
+Rules that need type information keep a TypeScript program of the whole project in memory, and a large monorepo needs more than Node's default heap. Pawl starts ESLint with `--max-old-space-size` set to half the memory it can use, from 2 GiB up to 16 GiB but never more than three quarters of that memory, unless `NODE_OPTIONS` already sets it. In a container, the memory it can use is the container's limit, as `process.constrainedMemory()` reports it, not the host's. If that is still not enough, set it yourself, such as `NODE_OPTIONS=--max-old-space-size=12288 pawl check`, or check one part of the repo at a time: `pawl check packages/web`. A process the system stops without a word, such as by the Linux out-of-memory killer, is reported as one that may have run out of memory.
 
 When ESLint fails another way, pawl shows the first lines of what it printed and a few stack frames, and says how many lines it cut. Run the `eslint` command that `--verbose` prints to see all of it.
 
 ### ESLint fails with "Maximum call stack size exceeded"
 
-typescript-eslint 8.73.0 added `@typescript-eslint/no-unsafe-class-instance-assignment` to `strictTypeChecked`, and on some code it recurses until the stack overflows, which stops the whole ESLint run. The `typescript` pack turns it off. If your policy turns it back on, `pawl doctor` warns while the installed typescript-eslint has the problem; turn the rule off again or pin typescript-eslint to 8.72.1. For a crash in another rule, the setup problem names the rule.
+typescript-eslint 8.73.0 added `@typescript-eslint/no-unsafe-class-instance-assignment` to `strictTypeChecked`, and on some code it recurses until the stack overflows, which stops the whole ESLint run. The `typescript` pack turns it off. If your policy turns it back on, `pawl doctor` warns on a `Coverage` line while the installed typescript-eslint has the problem, without failing; turn the rule off again or pin typescript-eslint to 8.72.1. For a crash in another rule, the setup problem names the rule.
 
 ### Workspace packages are not built
 
@@ -132,7 +131,9 @@ typescript-eslint 8.73.0 added `@typescript-eslint/no-unsafe-class-instance-assi
 ESLint did not run: its type-aware rules need the types of workspace packages that are not built yet, ...
 ```
 
-A package's `types`, `typings` or the `types` entries of its `exports` point at declaration files its build writes, such as `dist/index.d.ts`. Until they exist, rules that need type information read everything imported from the package as `any`, and report thousands of `no-unsafe-*` findings that are not real. So when ESLint runs such rules and a workspace package another package depends on is missing them, ESLint does not run: the check reports one setup problem that lists the packages and the missing files, and exits with 2. Biome and pawl's own checks still run. Build those packages, then check again. In CI, build before `pawl check`, as a Turborepo `dependsOn: ["^build"]` does. A package whose `types` point at its source needs no build.
+A package's `types`, `typings` or the `types` entries of its `exports` point at declaration files its build writes, such as `dist/index.d.ts`. Until they exist, rules that need type information read everything imported from the package as `any`, and report thousands of `no-unsafe-*` findings that are not real. So when ESLint runs such rules and a workspace package another package depends on is missing them, ESLint does not run: the check reports one setup problem that lists the packages and the missing files, and exits with 2. Biome and pawl's own checks still run. Oxlint with `oxlint-tsgolint` stops the same way, since its type-aware rules read types too. Build those packages, then check again. In CI, build before `pawl check`, as a Turborepo `dependsOn: ["^build"]` does.
+
+A whole-repo check always stops. A narrowed check, such as `--scope root`, `--changed`, `--since`, named files or the Git hook, only stops when a file it checks imports an unbuilt package by name. A package TypeScript can read from its source needs no build: one whose `types` point at its source, whose `exports` has a condition other than `types`, such as `development` or `source`, that points at an existing `.ts` file, or that the root `tsconfig.json` maps in `compilerOptions.paths` by its name or `name/*`.
 
 ### A root config file is not in any tsconfig
 
@@ -250,7 +251,7 @@ The policy this repo extends locks the rule. The stricter level is kept. Remove 
 
 ### A pack does not run
 
-A pack needs ESLint and its plugin. When the policy names packs and ESLint does not run, the check warns with `packs-inactive`, `pawl sync` notes it, and `pawl doctor` lists the packs on a `Packs` line. ESLint does not run when the policy sets `engine: 'biome'`, which means Biome only, or when the repo has no flat ESLint config. Remove `engine` and keep an `eslint.config.js` to run the packs next to Biome, run `pawl add` with the packs to write the config, or remove the packs. The warning does not change the exit code, except with `--ci`, which fails on any setup drift.
+A pack needs ESLint and its plugin. When the policy names packs and ESLint does not run, the check warns with `packs-inactive`, `pawl sync` notes it, and `pawl doctor` lists the packs on a `Packs` line and the reason on a `Coverage` line, without failing. ESLint does not run when the policy sets `engine: 'biome'`, which means Biome only, or when the repo has no flat ESLint config. Remove `engine` and keep an `eslint.config.js` to run the packs next to Biome, run `pawl add` with the packs to write the config, or remove the packs. The warning does not change the exit code, except with `--ci`, which fails on any setup drift.
 
 `pawl doctor` lists packs that fit the project but are not installed, with the `pawl add` command for them, and rules that are wanted but cannot run, with the package each needs. A rule the installed plugin does not have is left out, so an older plugin does not break the run.
 

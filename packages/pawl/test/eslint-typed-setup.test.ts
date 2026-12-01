@@ -8,6 +8,7 @@ import { outsideTsconfig, rootConfigFiles } from '../src/engines/eslint/default-
 import { eslint as eslintEngine } from '../src/engines/eslint/engine.ts'
 import { crashingRuleWarnings } from '../src/engines/eslint/known-issues.ts'
 import { eslintPlan } from '../src/engines/eslint/plan.ts'
+import { oxlint as oxlintEngine } from '../src/engines/oxlint/engine.ts'
 import { mergeLayers } from '../src/index.ts'
 import { loadProject } from '../src/policy/project.ts'
 import { declaredTypes, importedBy, unbuiltWorkspacePackages } from '../src/project/unbuilt.ts'
@@ -127,7 +128,7 @@ describe('the rule that overflows the stack in typescript-eslint 8.73 and later'
     expect(crashingRuleWarnings(project(), new Set([CRASHING]))).toEqual([])
   })
 
-  it('is a problem the doctor reports when the policy turns it on', async () => {
+  it('is a warning the doctor lists, without failing, when the policy turns it on', async () => {
     const root = project({
       'package.json': { name: 'crashing-doctor', private: true, type: 'module' },
       'tsconfig.json': { compilerOptions: { strict: true, noEmit: true }, include: ['src'] },
@@ -140,13 +141,15 @@ describe('the rule that overflows the stack in typescript-eslint 8.73 and later'
 
     const report = await doctor(root)
 
-    expect(report.problems.some(line => line.startsWith(`${CRASHING} is on, and in typescript-eslint 8.74.0`))).toBe(
+    expect(report.limitations.some(line => line.startsWith(`${CRASHING} is on, and in typescript-eslint 8.74.0`))).toBe(
       true
     )
+    // A warning, not a problem: the doctor does not fail for it.
+    expect(report.problems.some(line => line.includes(CRASHING))).toBe(false)
 
     write(root, { 'pawl.config.json': { engine: 'eslint' } })
 
-    expect((await doctor(root)).problems.some(line => line.includes(CRASHING))).toBe(false)
+    expect((await doctor(root)).limitations.some(line => line.includes(CRASHING))).toBe(false)
   }, 60_000)
 })
 
@@ -309,6 +312,97 @@ describe('workspace packages whose types are not built', () => {
     expect(result.setup.filter(issue => issue.code === 'workspace-unbuilt')).toHaveLength(1)
     expect(exitCode(result)).toBe(2)
   }, 60_000)
+
+  it('do not stop a check of named files or changed files that import none of them', async () => {
+    const root = workspace()
+
+    link(root, { eslint: true })
+    linkTypescript(root)
+    commitAll(root)
+
+    const commit = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'init'], {
+      cwd: root,
+      encoding: 'utf8'
+    })
+
+    expect(commit.status, commit.stderr).toBe(0)
+    write(root, { 'packages/core/src/index.ts': 'export const core = 2\n' })
+
+    for (const options of [{ files: ['packages/source/src/index.ts'] }, { changed: true }]) {
+      const result = await check({ root, ...options })
+
+      expect(
+        result.setup.filter(issue => issue.code === 'workspace-unbuilt'),
+        JSON.stringify(options)
+      ).toEqual([])
+    }
+  }, 60_000)
+
+  it('still stop a check of a named folder with a file that imports one of them', async () => {
+    const root = workspace()
+
+    link(root, { eslint: true })
+    linkTypescript(root)
+    commitAll(root)
+
+    const result = await check({ root, files: ['apps/web'] })
+
+    expect(result.setup.filter(issue => issue.code === 'workspace-unbuilt')).toHaveLength(1)
+    expect(exitCode(result)).toBe(2)
+  }, 60_000)
+
+  it('leave out a package TypeScript can read from its source', () => {
+    const dirs = ['apps/web', 'packages/core', 'packages/ui', 'packages/source']
+    const conditions = workspace({
+      'packages/core/package.json': {
+        name: '@acme/core',
+        types: './dist/index.d.ts',
+        exports: { '.': { development: './src/index.ts', types: './dist/index.d.ts', import: './dist/index.js' } }
+      }
+    })
+
+    expect(unbuiltWorkspacePackages(conditions, dirs).map(entry => entry.name)).toEqual(['@acme/ui'])
+
+    // A condition that points at a source file that is not there resolves nothing.
+    write(conditions, {
+      'packages/core/package.json': {
+        name: '@acme/core',
+        exports: { '.': { source: './src/missing.ts', types: './dist/index.d.ts' } }
+      }
+    })
+
+    expect(unbuiltWorkspacePackages(conditions, dirs).map(entry => entry.name)).toEqual(['@acme/core', '@acme/ui'])
+
+    const paths = workspace({
+      'tsconfig.json': {
+        compilerOptions: { paths: { '@acme/core': ['./packages/core/src'], '@acme/ui/*': ['./packages/ui/src/*'] } }
+      }
+    })
+
+    expect(unbuiltWorkspacePackages(paths, dirs)).toEqual([])
+  })
+
+  it('stop Oxlint too when it runs type-aware rules with oxlint-tsgolint', async () => {
+    const root = workspace({ 'pawl.config.json': { engine: 'oxlint' } })
+
+    link(root, { tsgolint: true })
+
+    const state = oxlintEngine.inspect(await loadProject(root))
+
+    expect(state.runnable).toBe(false)
+    expect(state.issues.find(issue => issue.code === 'workspace-unbuilt')?.message).toMatch(
+      /^Oxlint did not run: its type-aware rules need the types of workspace packages/
+    )
+
+    // Without oxlint-tsgolint, Oxlint reads no types, so unbuilt packages do not stop it.
+    const plain = workspace({ 'pawl.config.json': { engine: 'oxlint' } })
+
+    link(plain)
+
+    expect(
+      oxlintEngine.inspect(await loadProject(plain)).issues.filter(issue => issue.code === 'workspace-unbuilt')
+    ).toEqual([])
+  })
 
   it('are imported by a file that names one in quotes, with or without a subpath', () => {
     const root = workspace({

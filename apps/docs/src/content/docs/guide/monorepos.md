@@ -35,6 +35,8 @@ So React rules apply in the React app and nowhere else. The same goes for Next.j
 
 When ESLint runs rules that need type information, the packages other packages import from must have their types on disk. A package whose `types` or `exports` point at `dist/*.d.ts` that does not exist yet stops ESLint with one setup problem that lists what to build, rather than thousands of findings about `any`. Build the packages first, in CI too. See [Troubleshooting](/guide/troubleshooting/#workspace-packages-are-not-built).
 
+A whole-repo check always stops. A narrowed check, such as `--scope root`, `--changed`, `--since`, named files or the Git hook, only stops when a file it checks imports an unbuilt package by name, so a pre-commit hook still runs before the build for commits that do not touch such imports. A package TypeScript can read from its source needs no build: one whose `exports` has a condition other than `types`, such as `development` or `source`, pointing at an existing `.ts` file, or one the root `tsconfig.json` maps in `compilerOptions.paths` by its name or `name/*`.
+
 ## Other languages in the repo
 
 A monorepo can hold more than JavaScript: a Cargo workspace, an iOS app, an Android app. Pawl finds them, keeps Biome, Oxlint and ESLint out of the files their tools write, such as Cargo's `target` folder and Xcode's asset catalogs, and can check them with Clippy, rustfmt, SwiftLint, SwiftFormat and ktlint under the same baseline. See [Rust, Swift and Kotlin](/guide/languages/).
@@ -51,7 +53,7 @@ pawl check                # the whole repo
 
 The packages are the ones pawl finds in `pnpm-workspace.yaml` and the `workspaces` of the root `package.json`. The scope narrows `--changed`, `--since` and a list of files too: `pawl check --scope root --changed` checks the root files that changed.
 
-Workspace packages that are not built yet stop type-aware ESLint with `workspace-unbuilt` (see [Packages that are built first](#packages-that-are-built-first)). A root-scope check is the exception: it only stops when one of the root files imports such a package by name.
+Workspace packages that are not built yet stop type-aware ESLint with `workspace-unbuilt` (see [Packages that are built first](#packages-that-are-built-first)). A root-scope check only stops when one of the root files imports such a package by name, as any narrowed check does.
 
 ## Turborepo
 

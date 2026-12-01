@@ -5,8 +5,9 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join, normalize } from 'node:path'
+import type { SetupIssue } from '../types.ts'
 import { toPosix } from '../utils/fs.ts'
-import { isRecord, readJson } from '../utils/json.ts'
+import { isRecord, readJson, readJsonc } from '../utils/json.ts'
 
 /** A workspace package whose declared types are missing. */
 export interface UnbuiltPackage {
@@ -50,6 +51,53 @@ export const declaredTypes = (manifest: unknown): string[] => {
   return [...new Set([...own, ...exportTypes(manifest.exports)].map(entry => toPosix(normalize(entry))))]
 }
 
+/** An entry point that stays inside the package folder. One that leaves it is not the package's to build. */
+const inside = (entry: string): boolean => !entry.startsWith('../') && entry !== '..' && !entry.startsWith('/')
+
+/** A TypeScript source file, which TypeScript reads without a build: not a declaration file. */
+const SOURCE = /\.(?:[cm]?ts|tsx)$/
+
+/**
+ * The source files an `exports` map points at under a condition other than `types`, such as
+ * `development` or `source`, which a project's `customConditions` can resolve without a build.
+ */
+const exportSources = (value: unknown, depth = 0): string[] => {
+  if (depth > MAX_EXPORTS_DEPTH) return []
+
+  if (typeof value === 'string')
+    return SOURCE.test(value) && !DECLARATION.test(value) && !value.includes('*') ? [value] : []
+
+  if (Array.isArray(value)) return value.flatMap(entry => exportSources(entry, depth + 1))
+
+  if (!isRecord(value)) return []
+
+  return Object.entries(value).flatMap(([key, entry]) =>
+    key === 'types' || key.startsWith('types@') ? [] : exportSources(entry, depth + 1)
+  )
+}
+
+/**
+ * The package names the root tsconfig maps with `compilerOptions.paths`, alone or with `/*`.
+ * TypeScript resolves them to wherever the paths point, without the package's build.
+ */
+const mappedNames = (root: string): Set<string> => {
+  const { value } = readJsonc<unknown>(join(root, 'tsconfig.json'))
+  const options = isRecord(value) ? value.compilerOptions : undefined
+  const paths = isRecord(options) && isRecord(options.paths) ? Object.keys(options.paths) : []
+
+  return new Set(paths.map(key => key.replace(/\/\*$/, '')))
+}
+
+/** TypeScript can read the package from its source: an export condition or a tsconfig path leads there. */
+const resolvesToSource = (root: string, dir: string, name: string, manifest: unknown, mapped: Set<string>): boolean =>
+  mapped.has(name) ||
+  (isRecord(manifest) &&
+    exportSources(manifest.exports).some(entry => {
+      const path = toPosix(normalize(entry))
+
+      return inside(path) && existsSync(join(root, dir, path))
+    }))
+
 /** Every dependency a package.json names, of every kind. */
 const dependencyNames = (manifest: unknown): string[] => {
   if (!isRecord(manifest)) return []
@@ -61,12 +109,11 @@ const dependencyNames = (manifest: unknown): string[] => {
   })
 }
 
-/** An entry point that stays inside the package folder. One that leaves it is not the package's to build. */
-const inside = (entry: string): boolean => !entry.startsWith('../') && entry !== '..' && !entry.startsWith('/')
-
 /**
  * The workspace packages that the root or another workspace package depends on, whose declared type
- * entry points do not all exist. `packages` are the package folders relative to the root.
+ * entry points do not all exist. `packages` are the package folders relative to the root. A package
+ * TypeScript can read from its source, through an export condition such as `development` that
+ * points at an existing `.ts` file or a root tsconfig `paths` entry for its name, needs no build.
  */
 export const unbuiltWorkspacePackages = (root: string, packages: readonly string[]): UnbuiltPackage[] => {
   const manifests = new Map(packages.map(dir => [dir, readJson<unknown>(join(root, dir, 'package.json'))]))
@@ -85,8 +132,13 @@ export const unbuiltWorkspacePackages = (root: string, packages: readonly string
     ].filter(name => byName.has(name))
   )
 
+  const mapped = mappedNames(root)
+
   return [...depended].sort().flatMap(name => {
     const dir = byName.get(name) ?? ''
+
+    if (resolvesToSource(root, dir, name, manifests.get(dir), mapped)) return []
+
     const missing = declaredTypes(manifests.get(dir)).filter(
       entry => inside(entry) && !existsSync(join(root, dir, entry))
     )
@@ -94,6 +146,22 @@ export const unbuiltWorkspacePackages = (root: string, packages: readonly string
     return missing.length > 0 ? [{ name, dir, missing }] : []
   })
 }
+
+/**
+ * The setup problem for workspace packages whose types are not built, for the engine whose
+ * type-aware rules would read each of them as `any`. Undefined when there are none.
+ */
+export const unbuiltIssue = (
+  engine: 'ESLint' | 'Oxlint',
+  unbuilt: readonly UnbuiltPackage[]
+): SetupIssue | undefined =>
+  unbuilt.length === 0
+    ? undefined
+    : {
+        code: 'workspace-unbuilt',
+        message: `${engine} did not run: its type-aware rules need the types of workspace packages that are not built yet, and would report every use of them as \`any\`. Missing: ${describeUnbuilt(unbuilt)}.`,
+        fix: `Build these packages first (${unbuilt.map(({ name }) => name).join(', ')}), then check again.`
+      }
 
 /** One line per package, for a setup problem: `@acme/core (packages/core: dist/index.d.ts)`. */
 export const describeUnbuilt = (unbuilt: readonly UnbuiltPackage[]): string =>

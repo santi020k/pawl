@@ -13,13 +13,40 @@ const MIB = 1024 * 1024
 /** The option that sets the heap, as Node spells it with dashes or underscores. */
 const HEAP_OPTION = /(?:^|\s)--max[-_]old[-_]space[-_]size(?:=|\s|$)/
 
+/** The most of the memory ESLint may take for its heap, so the rest of the process still fits. */
+const MAX_SHARE = 0.75
+
+/** Reads the memory a process may use, in bytes. A test passes its own. */
+export interface MemoryReader {
+  /** The machine's memory. */
+  total: () => number
+  /** A container's limit, such as a cgroup's, or 0 when there is none. */
+  constrained: () => number
+}
+
+const SYSTEM_MEMORY: MemoryReader = { total: totalmem, constrained: () => process.constrainedMemory() }
+
 /**
- * The heap ESLint gets, in MiB: half the machine's memory, at least 2 GiB and at most 16 GiB.
- * Type-aware rules keep a TypeScript program of the whole project in memory, which on a large
- * monorepo is more than Node's default heap holds.
+ * The memory ESLint can use, in bytes: a container's limit when there is one below the machine's
+ * memory, else the machine's memory. `os.totalmem()` reports the host's memory inside a container.
  */
-export const heapSize = (memory: number = totalmem()): number =>
-  Math.min(MAX_HEAP_MB, Math.max(MIN_HEAP_MB, Math.floor(memory / MIB / 2)))
+export const availableMemory = (reader: MemoryReader = SYSTEM_MEMORY): number => {
+  const total = reader.total()
+  const constrained = reader.constrained()
+
+  return constrained > 0 && constrained < total ? constrained : total
+}
+
+/**
+ * The heap ESLint gets, in MiB: half the memory it can use, at least 2 GiB and at most 16 GiB, but
+ * never more than three quarters of that memory. Type-aware rules keep a TypeScript program of the
+ * whole project in memory, which on a large monorepo is more than Node's default heap holds.
+ */
+export const heapSize = (memory: number = availableMemory()): number => {
+  const mib = memory / MIB
+
+  return Math.min(MAX_HEAP_MB, Math.floor(mib * MAX_SHARE), Math.max(MIN_HEAP_MB, Math.floor(mib / 2)))
+}
 
 /**
  * The NODE_OPTIONS ESLint runs with: the user's own, with a larger heap unless they already set
@@ -27,7 +54,7 @@ export const heapSize = (memory: number = totalmem()): number =>
  */
 export const eslintNodeOptions = (
   current: string | undefined = process.env.NODE_OPTIONS,
-  memory: number = totalmem()
+  memory: number = availableMemory()
 ): string | undefined => {
   if (current !== undefined && HEAP_OPTION.test(current)) return undefined
 
@@ -105,7 +132,7 @@ export const outOfMemoryMessage = (heap: number | undefined, sure = true): strin
   [
     `ESLint ${sure ? 'ran' : 'may have run'} out of memory${heap === undefined ? '' : ` with a ${heap} MiB heap`}.`,
     'Type-aware rules hold a TypeScript program of the whole project in memory.',
-    `Give it more with NODE_OPTIONS=--max-old-space-size=<MiB> (pawl uses half the machine's memory, up to ${MAX_HEAP_MB} MiB, unless NODE_OPTIONS sets it),`,
+    `Give it more with NODE_OPTIONS=--max-old-space-size=<MiB> (pawl uses half the memory it can use, up to ${MAX_HEAP_MB} MiB, unless NODE_OPTIONS sets it),`,
     'or check one part of the repo at a time, such as "pawl check packages/web".'
   ].join(' ')
 

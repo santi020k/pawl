@@ -5,7 +5,6 @@ import { readBaseline, unreadableBaseline } from '../check/baseline.ts'
 import { BIOME_PRESET, BIOME_VERSION } from '../engines/biome/config.ts'
 import { biomeFileHints } from '../engines/biome/hints.ts'
 import { DEFAULT_PROJECT_LIMIT, outsideTsconfig, splitDefaultProject } from '../engines/eslint/default-project.ts'
-import { typedLinting } from '../engines/eslint/engine.ts'
 import { crashingRuleWarnings } from '../engines/eslint/known-issues.ts'
 import { eslintPlanFor } from '../engines/eslint/plan.ts'
 import { toolStates } from '../engines/languages/check.ts'
@@ -32,6 +31,7 @@ import { analyzeTaskReachability, type TaskReachability } from '../project/task-
 import { idlePacks, idlePacksIssue } from '../project/toolset.ts'
 import type { EngineName, FormatterName, Policy, Runtime, SetupIssue } from '../types.ts'
 import { toPosix } from '../utils/fs.ts'
+import { isRecord } from '../utils/json.ts'
 import { installedVersion, satisfies } from '../utils/semver.ts'
 import { plural } from '../utils/text.ts'
 import { NODE_RANGE, PACKAGE_NAME, PACKAGE_ROOT, PEER_RANGES, VERSION } from '../version.ts'
@@ -205,11 +205,23 @@ const globProblems = (root: string, policy: Policy): string[] => {
 }
 
 /**
+ * True when the plan's TypeScript block reads type information, as it does when a rule needs it:
+ * the same choice that hands root config files to the default project.
+ */
+const readsTypes = (config: readonly Record<string, unknown>[]): boolean => {
+  const block = config.find(entry => entry.name === 'pawl/typescript')
+  const language = block?.languageOptions
+  const parser = isRecord(language) ? language.parserOptions : undefined
+
+  return isRecord(parser) && parser.projectService !== undefined && parser.projectService !== false
+}
+
+/**
  * The root config files no tsconfig includes, such as vitest.config.ts. ESLint gives them
  * typescript-eslint's default project, which is slower than a tsconfig and takes only a few files.
  */
-const defaultProjectHints = async (project: Project): Promise<string[]> => {
-  if (!typedLinting(project)) return []
+const defaultProjectHints = async (project: Project, typed: boolean): Promise<string[]> => {
+  if (!typed) return []
 
   const { allow, untyped } = splitDefaultProject(await outsideTsconfig(project.root))
   const hints: string[] = []
@@ -247,8 +259,8 @@ export const doctor = async (root: string): Promise<DoctorReport> => {
   const file = findConfigFile(root)
   const problems = lockIssues(policy).map(problem)
   const packsIssue = idlePacksIssue(policy, tools)
-
-  if (packsIssue) problems.push(problem(packsIssue))
+  // Warnings: the doctor lists them, but they are not problems and do not fail it.
+  const warnings: string[] = packsIssue ? [problem(packsIssue)] : []
   const engines: DoctorReport['engines'] = {}
   const compat: Compatibility[] = []
   const push = (entry: Compatibility | undefined): void => {
@@ -313,8 +325,8 @@ export const doctor = async (root: string): Promise<DoctorReport> => {
     problems.push(...notEnforcedProblems(plan.notEnforced))
     ruleOwners = { enforced: eslintEnforces(plan.config), failed: new Set(plan.notEnforced.map(item => item.rule)) }
     // A rule that can crash ESLint in the installed version of its plugin.
-    problems.push(...crashingRuleWarnings(root, ruleOwners.enforced))
-    hints.push(...(await defaultProjectHints(project)))
+    warnings.push(...crashingRuleWarnings(root, ruleOwners.enforced))
+    hints.push(...(await defaultProjectHints(project, readsTypes(plan.config))))
   }
 
   if (engines.oxlint) {
@@ -444,7 +456,7 @@ export const doctor = async (root: string): Promise<DoctorReport> => {
     guardsImportsOnly: guards.some(guard => guard.syntax) && !tools.eslint && tools.linter !== 'biome',
     baseline: baseline ? { allowed } : { missing: unreadable ? 'unreadable' : 'none' },
     problems,
-    limitations: [...frameworkLimitations(project), ...hints, ...fileHints.limitations],
+    limitations: [...frameworkLimitations(project), ...warnings, ...hints, ...fileHints.limitations],
     lintTraversal: analyzeLintTraversal(root, detection.workspace.packages),
     taskReachability:
       detection.workspace.tool === 'turbo'

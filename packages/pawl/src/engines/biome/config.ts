@@ -200,7 +200,8 @@ const biomeOverrides = (
     const files = override.files.map(toEngineGlob)
     // ESLint and Oxlint add up the globals of every override that matches a file. Biome takes the
     // last list, so this one also repeats the names of each earlier override whose files may be the
-    // same. Those names then reach only files this override covers, where both may apply.
+    // same. Those names reach every file this override covers, also ones the earlier override does
+    // not match, which can only let more names through, never report one that should pass.
     const earlier = policy.overrides
       .slice(0, index)
       .filter(other => mayOverlap(other.files.map(toEngineGlob), files))

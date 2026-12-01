@@ -49,10 +49,9 @@ export const tsgolintProgram = (entry: string): string => {
   try {
     // From the launcher's real folder, as Node resolves it: package managers link packages in.
     return createRequire(realpathSync(entry)).resolve(binary)
-  } catch (error) {
-    if (isRecord(error) && (error.code === 'MODULE_NOT_FOUND' || error.code === 'ENOENT')) return entry
-
-    throw error
+  } catch {
+    // Not installed, not exported or not readable: the launcher still runs where scripts can.
+    return entry
   }
 }
 

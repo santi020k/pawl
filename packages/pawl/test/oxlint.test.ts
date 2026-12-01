@@ -268,7 +268,10 @@ describe('the rules that need type information', { timeout: 120_000 }, () => {
 
     link(root, { tsgolint: true })
 
-    const launcher = resolveTsgolint(root) as string
+    const launcher = resolveTsgolint(root)
+
+    if (launcher === undefined) throw new Error('tsgolint is not linked in the fixture')
+
     const program = tsgolintProgram(launcher)
 
     expect(launcher.endsWith('tsgolint.js')).toBe(true)

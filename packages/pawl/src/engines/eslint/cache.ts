@@ -102,14 +102,14 @@ const lstatOptional = (path: string): Stats | undefined => {
  * Windows, refuse a link before opening and a file swapped in between by its identity after.
  */
 const openWithoutFollowing = (path: string): number => {
-  const before = constants.O_NOFOLLOW === undefined ? lstatSync(path) : undefined
+  const before = constants.O_NOFOLLOW === undefined ? lstatSync(path, { bigint: true }) : undefined
 
   if (before?.isSymbolicLink()) throw new Error(FILE_CHANGED)
 
   const fd = openSync(path, READ_FILE_FLAGS)
 
   if (before) {
-    const after = fstatSync(fd)
+    const after = fstatSync(fd, { bigint: true })
 
     if (after.dev !== before.dev || after.ino !== before.ino) {
       closeSync(fd)

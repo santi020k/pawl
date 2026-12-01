@@ -232,6 +232,7 @@ export interface SetupIssue {
     | 'prettier-config-missing'
     | 'prettier-config-stale'
     | 'pack-missing'
+    | 'packs-inactive'
     | 'locked-rule'
     | 'engine-failed'
     | 'language-tool-missing'

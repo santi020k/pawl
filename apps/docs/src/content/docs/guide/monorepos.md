@@ -35,6 +35,18 @@ So React rules apply in the React app and nowhere else. The same goes for Next.j
 
 A monorepo can hold more than JavaScript: a Cargo workspace, an iOS app, an Android app. Pawl finds them, keeps Biome, Oxlint and ESLint out of the files their tools write, such as Cargo's `target` folder and Xcode's asset catalogs, and can check them with Clippy, rustfmt, SwiftLint, SwiftFormat and ktlint under the same baseline. See [Rust, Swift and Kotlin](/guide/languages/).
 
+## Root files before the build
+
+Some root files can be checked before any package is built: the repository's own scripts and config. Packs that read types or a package's build output may need the build first. `pawl check --scope root` checks only the files outside every workspace package, and `pawl fix --scope root` fixes only those, so a root check can run first:
+
+```sh
+pawl check --scope root   # root scripts and config, before the build
+pnpm build
+pawl check                # the whole repo
+```
+
+The packages are the ones pawl finds in `pnpm-workspace.yaml` and the `workspaces` of the root `package.json`. The scope narrows `--changed`, `--since` and a list of files too: `pawl check --scope root --changed` checks the root files that changed.
+
 ## Turborepo
 
 In a Turborepo, `init` also adds `check` and `fix` to `turbo.json` as root tasks, uncached, so `turbo run check` runs pawl with the rest. Pawl checks the whole repo in one run, and a cached result would hide new findings.

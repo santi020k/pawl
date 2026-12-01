@@ -77,7 +77,7 @@ A policy package must have a default export that is a policy, and must ship Java
 
 The linter. On `auto`, Biome lints, and ESLint runs next to it when the repo has a flat ESLint config (`eslint.config.js`, `.mjs`, `.ts`, `.mts` or `.cjs`).
 
-`'biome'` means Biome only: ESLint does not run, even with a flat config. With `'oxlint'`, ESLint still runs next to Oxlint for the packs when the repo has a flat config. `'eslint'` makes ESLint the linter.
+`'biome'` means Biome only: ESLint does not run, even with a flat config, so `packs` do nothing; the check warns when the policy names them. With `'oxlint'`, ESLint still runs next to Oxlint for the packs when the repo has a flat config. `'eslint'` makes ESLint the linter.
 
 ### formatter
 

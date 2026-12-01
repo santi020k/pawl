@@ -16,7 +16,16 @@ import {
 import { projectPath } from '../../project/files.ts'
 import { ancestors } from '../../utils/fs.ts'
 import { plural } from '../../utils/text.ts'
-import { assertHookFlags, type Flags, formatFromEnv, inCi, maxWarnings, outputFormat, sinceRef } from '../args.ts'
+import {
+  assertHookFlags,
+  checkScope,
+  type Flags,
+  formatFromEnv,
+  inCi,
+  maxWarnings,
+  outputFormat,
+  sinceRef
+} from '../args.ts'
 import { type Terminal, terminal } from '../audience.ts'
 import { guardFinding, guardReply, readGuardPayload } from '../guard.ts'
 import {
@@ -291,6 +300,7 @@ export const runCheck = async (cwd: string, named: string[], flags: Flags, fix: 
   const kind = outputFormat(flags, fallback ?? defaultFormat(term.agent, process.env))
   const limit = maxWarnings(flags)
   const since = sinceRef(flags, files)
+  const scope = checkScope(flags)
   const options: CheckOptions = {
     root,
     fix,
@@ -298,6 +308,7 @@ export const runCheck = async (cwd: string, named: string[], flags: Flags, fix: 
     changed: flags.changed === true,
     ...(files.length > 0 ? { files } : {}),
     ...(since === undefined ? {} : { since }),
+    ...(scope === undefined ? {} : { scope }),
     ...(limit === undefined ? {} : { maxWarnings: limit })
   }
   const rich = kind === 'pretty' && term.rich

@@ -16,6 +16,7 @@ import {
   trailersSince
 } from '../project/files.ts'
 import { configIgnores, ignoreMatcher } from '../project/ignores.ts'
+import { idlePacksIssue } from '../project/toolset.ts'
 import { runScans, scansReadIgnored } from '../scans/registry.ts'
 import { levelForFile, scanIgnores } from '../scans/scan.ts'
 import { type Finding, type Policy, type SetupIssue } from '../types.ts'
@@ -66,6 +67,12 @@ export interface CheckOptions {
   maxWarnings?: number
   /** Told when each engine starts and ends, for a person watching. */
   progress?: (event: CheckProgress) => void
+  /**
+   * `root` looks only at the files outside every workspace package, such as the repository's own
+   * scripts and config, which can be checked before any package is built. It narrows `changed`,
+   * `since` and `files` too. `all`, the default, looks at every file.
+   */
+  scope?: 'all' | 'root'
 }
 
 /** An engine of a check that started, or ended. */
@@ -171,6 +178,24 @@ const namedScope = (root: string, named: readonly string[], repoFiles: () => str
   return { targets, files: [...new Set([...targets.filter(target => !folders.includes(target)), ...inFolders])] }
 }
 
+/** True for a file inside one of the workspace's package folders. */
+const inPackage = (packages: readonly string[]): ((file: string) => boolean) => {
+  const folders = packages.map(dir => `${dir}/`)
+
+  return file => folders.some(folder => file.startsWith(folder))
+}
+
+/**
+ * The part of a scope outside every workspace package: each file by name, since a folder the
+ * engines walk could hold a package. Every file of the repository when nothing narrowed it yet.
+ */
+const rootScope = (scope: Scope | undefined, repoFiles: () => string[], packages: readonly string[]): Scope => {
+  const inside = inPackage(packages)
+  const files = (scope?.files ?? repoFiles()).filter(file => !inside(file))
+
+  return { targets: files, files }
+}
+
 /**
  * The baseline compared with the one where the branch left `ref`: a finding when it allows more,
  * unless a commit on the branch accepts it with a `Pawl-Baseline: accept` trailer.
@@ -217,7 +242,8 @@ export const check = async (options: CheckOptions): Promise<CheckResult> => {
   const ownIgnored = scanIgnores(root, policy, detection.ignores, scansReadIgnored)
   let cachedFiles: string[] | undefined
   const repoFiles = (): string[] => (cachedFiles ??= listFiles(root))
-  const asked = options.files ? namedScope(root, options.files, repoFiles) : gitScope(root, options, setup)
+  const named = options.files ? namedScope(root, options.files, repoFiles) : gitScope(root, options, setup)
+  const asked = options.scope === 'root' ? rootScope(named, repoFiles, detection.workspace.packages) : named
   const scoped = asked && {
     targets: asked.targets.filter(file => !ignored(file)),
     files: asked.files.filter(file => !ownIgnored(file))
@@ -232,6 +258,10 @@ export const check = async (options: CheckOptions): Promise<CheckResult> => {
   if (unreadable) setup.push(unreadable)
 
   setup.push(...lockIssues(policy))
+
+  const packsIssue = idlePacksIssue(policy, project.tools)
+
+  if (packsIssue) setup.push(packsIssue)
 
   const active = activeEngines(project.tools)
   // An engine that is too old cannot read the config pawl gives it, so nothing asks it anything.

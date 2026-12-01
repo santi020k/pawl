@@ -17,7 +17,24 @@ For flat configs, migration also reads the ordered config entries, including ent
 
 The migration report lists the ordered scopes. Review them alongside the rule differences before accepting the migration. Options under `overrides` still use ESLint's shape; Biome needs its own `biomeOptions`.
 
-Pawl cannot represent every ESLint scope. Migration stops before writing files for unsupported patterns or scope features, including AND-pattern arrays, local `ignores`, `basePath`, scoped parser or processor settings, scoped formatting or import-sorting rules, and option inheritance that cannot be carried safely. The error identifies what needs manual attention. Simplify or convert those entries before trying again; `--keep-config` does not bypass this check.
+An entry with a `basePath` is read from that folder: its `files` are written from the root, as in `apps/web/**/*.ts`, and an entry without `files` covers `apps/web/**`. When a later entry repeats what an earlier one already set for the same files, it is left out, so a workspace keeps only what it changes.
+
+## Workspace projects
+
+Configs built with `defineConfig({ projects })` from `@santi020k/eslint-config-basic` migrate too. Each project's entries become overrides for its folder, and its ignores, including the `.gitignore` of a project folder, become `ignore` patterns written from the root, such as `apps/web/generated.js`. The root `.gitignore` is left out: pawl reads it itself.
+
+## Partial migrations
+
+Some parts of an ESLint config have no place in the policy. Migration carries everything else, lists each part it left out under "Left out" in `.pawl/migration.md`, and says what to do about it:
+
+- Parser, globals, plugin settings, `language` and processors set for some files only. Pawl sets these from what it detects and from its packs. Set `runtime`, `packs` or `technologies` if a folder needs something else.
+- Local `ignores` in an entry with other settings. An override can't skip files, so the entry's stricter levels cover the skipped files too, and its looser levels are left out. No file ends up looser than before. Add an override for the files that should be looser. Ignores that only name code blocks inside other files, such as `**/*.md/*.ts`, need nothing: pawl lints those blocks with its own packs.
+- Formatting and import-ordering rules set for some files only. The formatter and import sorting apply one style everywhere; set `style` if the code follows another.
+- A rule set under two names in one entry, such as `no-unused-vars` and `@typescript-eslint/no-unused-vars`. Pawl has one rule for both and keeps the stricter level.
+- A rule whose level changes in an entry whose files had different options before it. The override takes the options set last; check them.
+- A `basePath` outside the project.
+
+Migration still stops before writing files for what it can't carry safely: AND-pattern arrays, patterns that differ across engines, scoped `linterOptions`, and severity-only rules that would inherit options from a pawl preset or a parent policy. The error says what needs manual attention. `--keep-config` doesn't bypass this check.
 
 ## What it writes
 

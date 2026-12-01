@@ -1,14 +1,22 @@
 /** Reading an ESLint config the way ESLint resolves it: the rules it turns on for sample files, and its ignores. */
 
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { type Pack } from '../../catalog/packs.ts'
 import { importVia, packPreset, pluginPreset } from '../../engines/eslint/load.ts'
 import { ESLINT_LEGACY_CONFIG_FILES, firstExisting } from '../../project/config-files.ts'
 import { listFiles } from '../../project/files.ts'
-import { ALWAYS_IGNORED, DEFAULT_IGNORES, literalBrackets, makeIgnore, WALK_SKIP } from '../../project/ignores.ts'
+import {
+  ALWAYS_IGNORED,
+  DEFAULT_IGNORES,
+  gitignorePatterns,
+  literalBrackets,
+  makeIgnore,
+  WALK_SKIP
+} from '../../project/ignores.ts'
 import { type Level } from '../../types.ts'
+import { toPosix } from '../../utils/fs.ts'
 import { readJson } from '../../utils/json.ts'
 
 /** Patterns pawl skips by default, so a migrated config need not list them. */
@@ -231,7 +239,38 @@ export const keptIgnores = (patterns: readonly string[]): string[] => {
 }
 
 /**
- * The folders the old config skips everywhere, read from its global `ignores`. Node imports a
+ * The folder a config entry's `basePath` names, relative to the root and with forward slashes: ''
+ * for the root itself. Undefined for a value that is not a path or a folder outside the root.
+ */
+export const basePathOf = (root: string, value: unknown): string | undefined => {
+  if (typeof value !== 'string') return undefined
+
+  const path = relative(root, resolve(root, value))
+
+  if (path === '..' || path.startsWith(`..${sep}`) || isAbsolute(path)) return undefined
+
+  return toPosix(path)
+}
+
+/** A pattern written from the root for one written from a `basePath` folder. */
+export const fromBase = (base: string, pattern: string): string => {
+  if (base === '') return pattern
+
+  const negated = pattern.startsWith('!')
+  const body = (negated ? pattern.slice(1) : pattern).replace(/^\.?\//, '')
+
+  return `${negated ? '!' : ''}${base}/${body}`
+}
+
+const IGNORE_KEYS = new Set(['ignores', 'name', 'basePath'])
+
+/** A pattern without the slashes that make no difference when two ignore lists are compared. */
+const bare = (pattern: string): string => pattern.replace(/^\//, '').replace(/\/$/, '')
+
+/**
+ * The folders the old config skips everywhere, read from its global `ignores`. An entry with a
+ * `basePath`, such as a .gitignore that `includeIgnoreFile` brings in, has its patterns written from
+ * the root. Those of the root .gitignore are left out: pawl reads that file itself. Node imports a
  * TypeScript config by itself as long as its syntax is erasable; one it cannot import is not read.
  */
 export const readIgnores = async (file: string): Promise<string[] | undefined> => {
@@ -243,12 +282,33 @@ export const readIgnores = async (file: string): Promise<string[] | undefined> =
 
     if (!Array.isArray(entries)) return undefined
 
-    const patterns = (entries as Record<string, unknown>[])
+    const root = dirname(file)
+    let rootGitignore: Set<string> | undefined
+    const patterns = (entries.flat(Number.POSITIVE_INFINITY) as unknown[])
       .filter(
-        entry => Array.isArray(entry.ignores) && Object.keys(entry).every(key => key === 'ignores' || key === 'name')
+        (entry): entry is Record<string, unknown> =>
+          typeof entry === 'object' &&
+          entry !== null &&
+          Array.isArray((entry as Record<string, unknown>).ignores) &&
+          Object.keys(entry).every(key => IGNORE_KEYS.has(key))
       )
-      .flatMap(entry => entry.ignores as unknown[])
-      .filter((pattern): pattern is string => typeof pattern === 'string' && !pattern.startsWith('!'))
+      .flatMap(entry => {
+        const own = (entry.ignores as unknown[]).filter(
+          (pattern): pattern is string => typeof pattern === 'string' && !pattern.startsWith('!')
+        )
+
+        if (!('basePath' in entry)) return own
+
+        const base = basePathOf(root, entry.basePath)
+
+        if (base === undefined) return []
+
+        if (base !== '') return own.map(pattern => fromBase(base, pattern))
+
+        rootGitignore ??= new Set(gitignorePatterns(root).map(bare))
+
+        return own.filter(pattern => !rootGitignore?.has(bare(pattern)))
+      })
 
     return keptIgnores(patterns)
   } catch {

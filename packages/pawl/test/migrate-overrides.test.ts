@@ -307,24 +307,23 @@ export default plugin
     expect(existsSync(join(root, MIGRATION_REPORT))).toBe(false)
   })
 
-  it('refuses ambiguous option inheritance across overlapping scopes before writing', async () => {
+  it('names options that depend on the file across overlapping scopes instead of stopping', async () => {
     const config = `export default [
   { files: ['scripts/**/*.js'], rules: { 'no-console': ['error', { allow: ['log'] }] } },
   { files: ['**/*.js'], rules: { 'no-console': 'warn' } }
 ]\n`
     const root = fixture(config)
+    const migration = await planMigrate({ root })
 
-    await expect(planMigrate({ root })).rejects.toThrow(/options|scope|inherit/i)
+    expect(migration.policy.overrides?.map(override => override.files)).toEqual([['/scripts/**/*.js'], ['/**/*.js']])
+    expect(migration.leftOut.some(item => item.includes('no-console') && item.includes('options'))).toBe(true)
+    expect(migration.notes.some(note => note.includes('partial'))).toBe(true)
     expect(readFileSync(join(root, 'eslint.config.js'), 'utf8')).toBe(config)
-    expect(existsSync(join(root, 'pawl.config.ts'))).toBe(false)
-    expect(existsSync(join(root, MIGRATION_REPORT))).toBe(false)
   })
 
   it.each([
     "{ files: [['src/**', '**/*.js']], rules: { 'no-debugger': 'off' } }",
-    "{ files: ['src/{1..3}.js'], rules: { 'no-debugger': 'off' } }",
-    "{ files: ['src/**/*.js'], ignores: ['src/private/**'], rules: { 'no-debugger': 'off' } }",
-    "{ files: ['src/**/*.js'], languageOptions: { globals: { customGlobal: 'readonly' } } }"
+    "{ files: ['src/{1..3}.js'], rules: { 'no-debugger': 'off' } }"
   ])('refuses an unrepresentable scope before replacing any files: %s', async scope => {
     const config = `export default [{ rules: { 'no-debugger': 'error' } }, ${scope}]\n`
     const root = fixture(config)

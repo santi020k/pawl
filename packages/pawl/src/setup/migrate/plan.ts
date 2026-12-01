@@ -553,7 +553,8 @@ export const planMigrate = async ({
 
     for (const override of scopes.overrides) {
       for (const [name, values] of Object.entries(override.options ?? {})) {
-        if (values.length === 0 && presetOptions.has(name))
+        // A rule turned off runs with no options at all.
+        if (values.length === 0 && presetOptions.has(name) && override.rules?.[name] !== 'off')
           throw new Error(
             `Cannot preserve ESLint file scopes: ${name} would inherit options from a pawl preset. Set explicit options in the source config before migrating; no files were written.`
           )
@@ -609,7 +610,8 @@ export const planMigrate = async ({
     importSorting,
     packs,
     biomeOptions,
-    notEnforced
+    notEnforced,
+    leftOut: scopes.leftOut
   }
   const carried = [
     parent === undefined ? '' : `extends ${parent}`,
@@ -648,6 +650,11 @@ export const planMigrate = async ({
 
   if (notEnforced.length > 0)
     notes.push(`${plural(notEnforced.length, 'rule or pack')} cannot run yet. See ${MIGRATION_REPORT}.`)
+
+  if (scopes.leftOut.length > 0)
+    notes.push(
+      `The migration is partial: ${plural(scopes.leftOut.length, 'part')} of ${source.name} could not be carried. See "Left out" in ${MIGRATION_REPORT} for each one and what to do.`
+    )
 
   return { ...summary, actions }
 }

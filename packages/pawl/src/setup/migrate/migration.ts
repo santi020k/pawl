@@ -55,4 +55,9 @@ export interface MigratePlan {
   biomeOptions: string[]
   /** Rules the policy names that cannot run, and what each one needs. */
   notEnforced: Array<{ rule: string; needs: string }>
+  /**
+   * Parts of the old config the policy cannot say, each with what to do about it. The migration
+   * carries the rest, so it is partial when this is not empty.
+   */
+  leftOut: string[]
 }

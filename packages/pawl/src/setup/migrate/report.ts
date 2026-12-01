@@ -63,6 +63,16 @@ export const reportFile = (plan: Omit<MigratePlan, 'actions'>, backup: string | 
           ''
         ]
       : []),
+    ...(plan.leftOut.length > 0
+      ? [
+          '## Left out',
+          '',
+          'The policy cannot say these parts of the old config, so the migration carried everything else. Each one says what to do.',
+          '',
+          ...plan.leftOut.map(item => `- ${item}`),
+          ''
+        ]
+      : []),
     '## Options Biome does not take',
     '',
     'The policy carries the options of these rules for ESLint and Oxlint. Where Biome is the linter, it enforces them with its own options.',
@@ -111,6 +121,7 @@ export const describeMigration = (plan: MigratePlan): string[] => {
     [plan.added.length, 'rules the standard adds (their existing findings go to the baseline)']
   ]
   if (plan.policy.overrides?.length) rows.push([plan.policy.overrides.length, 'ordered rule scopes kept in overrides'])
+  if (plan.leftOut.length > 0) rows.push([plan.leftOut.length, 'parts left out (see the migration report)'])
   const width = Math.max(...rows.map(([count]) => String(count).length))
   const style = Object.entries(plan.policy.style ?? {}).map(([key, value]) => `${key}: ${String(value)}`)
 

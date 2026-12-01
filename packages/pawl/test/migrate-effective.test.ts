@@ -240,6 +240,40 @@ describe('migrating a config too scoped to replay', { timeout: 120_000 }, () => 
       expect(await level(after, file, 'no-console'), file).toBe(await level(before, file, 'no-console'))
   })
 
+  it('samples special folders of the same name at different paths apart', async () => {
+    const filler = Array.from({ length: 24 }, () => "{ files: ['**/*.js'], rules: { 'no-debugger': 'error' } }")
+    const root = project({
+      'package.json': { name: 'effective-nested-scripts', private: true, type: 'module' },
+      'eslint.config.js': `export default [
+  { files: ['**/*.js'], rules: { 'no-console': 'off' } },
+  { files: ['tools/scripts/**/*.js'], rules: { 'no-console': 'error' } },
+  ${filler.join(',\n  ')}
+]\n`,
+      'src/index.js': 'export const value = 1\n',
+      'scripts/b.js': 'export const b = 1\n',
+      'tools/scripts/a.js': 'export const a = 1\n'
+    })
+
+    link(root, { eslint: true })
+
+    const before = new ESLint({ cwd: root })
+    const migration = await planMigrate({ root })
+    const after = await pawlEngine(root, migration.policy)
+
+    expect(migration.effective?.entries).toBeGreaterThan(24)
+    expect(migration.samples).toEqual(expect.arrayContaining(['scripts/b.js', 'tools/scripts/a.js']))
+    expect(migration.leftOut.join('\n')).not.toContain('stayed looser')
+
+    for (const file of [
+      'src/index.js',
+      'scripts/b.js',
+      'scripts/future.js',
+      'tools/scripts/a.js',
+      'tools/scripts/future.js'
+    ])
+      expect(await level(after, file, 'no-console'), file).toBe(await level(before, file, 'no-console'))
+  })
+
   it('keeps options a rule had before it was turned off and back on with only a severity', async () => {
     const filler = Array.from({ length: 24 }, () => "{ files: ['**/*.js'], rules: { 'no-debugger': 'error' } }")
     const root = project({

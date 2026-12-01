@@ -748,6 +748,7 @@ export interface SetupIssue {
     | 'prettier-missing'
     | 'prettier-config-missing'
     | 'prettier-config-stale'
+    | 'config-outdated'
     | 'pack-missing'
     | 'packs-inactive'
     | 'locked-rule'
@@ -829,7 +830,7 @@ interface Layer {
 
 ## `@santi020k/pawl/internal`
 
-105 exports that semantic versioning does not cover: any release may change them. Only their names are listed, so moving a name to or from `@santi020k/pawl` shows here.
+107 exports that semantic versioning does not cover: any release may change them. Only their names are listed, so moving a name to or from `@santi020k/pawl` shows here.
 
 - `src/catalog/packs.ts`: `getPack`, `Pack` (type), `PACKS`, `suggestedPacks`
 - `src/catalog/runtimes.ts`: `RUNTIMES`
@@ -855,10 +856,11 @@ interface Layer {
 - `src/report/doctor.ts`: `Compatibility` (type), `doctor`, `DoctorReport` (type), `formatDoctor`
 - `src/report/explain.ts`: `explainRule`
 - `src/setup/add.ts`: `planAdd`
+- `src/setup/generated.ts`: `recordGenerated`
 - `src/setup/init.ts`: `formatWritten`, `InitMode` (type), `InitOptions` (type), `InitPlan` (type), `planInit`, `recordBaseline`
 - `src/setup/migrate/migration.ts`: `EffectiveSummary` (type), `MigrateOptions` (type), `MigratePlan` (type), `MIGRATION_REPORT`, `RuleChange` (type)
 - `src/setup/migrate/plan.ts`: `planMigrate`
 - `src/setup/migrate/report.ts`: `describeMigration`
-- `src/setup/plan.ts`: `applyPlan`, `SetupAction` (type), `SetupPlan` (type)
+- `src/setup/plan.ts`: `applyPlan`, `PlannedWrite` (type), `SetupAction` (type), `SetupPlan` (type)
 - `src/setup/sync.ts`: `planSync`, `SyncPlan` (type)
 - `src/utils/semver.ts`: `satisfies`

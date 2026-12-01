@@ -1,6 +1,8 @@
 /** `pawl sync`: rewrite the engine config files after the policy changed. */
 
 import { EXIT_OK } from '../../check/result.ts'
+import { GENERATED_FILE } from '../../engines/generated.ts'
+import { recordGenerated } from '../../setup/generated.ts'
 import { formatWritten } from '../../setup/init.ts'
 import { describeActions } from '../../setup/plan.ts'
 import { planSync } from '../../setup/sync.ts'
@@ -9,7 +11,7 @@ import { terminal } from '../audience.ts'
 import { endDryRun, out } from '../io.ts'
 
 export const runSync = async (root: string, flags: Pick<Flags, 'dry-run'> = {}): Promise<number> => {
-  const { actions, notes, tools } = await planSync(root)
+  const { actions, notes, tools, record } = await planSync(root)
   const { rich, style, sym } = terminal()
   const done = (text: string): string => (rich ? `${style.accent(sym.tick)} ${text}` : text)
   const upToDate =
@@ -18,11 +20,14 @@ export const runSync = async (root: string, flags: Pick<Flags, 'dry-run'> = {}):
       : 'ESLint reads the policy live, so there is nothing to sync.'
 
   if (flags['dry-run']) {
-    for (const line of describeActions(actions)) out(line)
+    // The record comes last, as sync writes it after the files it describes.
+    const writes = record ? [...actions, record] : actions
 
-    if (actions.length === 0 && notes.length === 0) out(done(upToDate))
+    for (const line of describeActions(writes)) out(line)
 
-    endDryRun(notes, actions.length > 0 || notes.length === 0)
+    if (writes.length === 0 && notes.length === 0) out(done(upToDate))
+
+    endDryRun(notes, writes.length > 0 || notes.length === 0)
 
     return EXIT_OK
   }
@@ -38,6 +43,10 @@ export const runSync = async (root: string, flags: Pick<Flags, 'dry-run'> = {}):
       actions.map(action => action.path)
     )
   }
+
+  const recorded = await recordGenerated(root)
+
+  if (recorded) out(done(`${recorded === 'create' ? 'Wrote' : 'Updated'} ${GENERATED_FILE}`))
 
   if (actions.length === 0 && notes.length === 0) out(done(upToDate))
 

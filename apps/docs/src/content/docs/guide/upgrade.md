@@ -42,11 +42,13 @@ Read the release's notes in the [changelog](/changelog/) first. Until 1.0, a min
    npm install -D --save-exact @biomejs/biome@2.6.8
    ```
 
-3. Run `pawl sync`. It rewrites the files pawl writes from the policy where the new release writes them differently: the root `biome.json`, the rules in `.pawl/rules/`, `.oxlintrc.json` and the Prettier config. ESLint reads the policy live, so it has nothing to sync. Until these files match, `pawl check` in CI exits with code 2.
+3. Run `pawl sync`. It rewrites the files pawl writes from the policy where the new release writes them differently: the root `biome.json`, the rules in `.pawl/rules/`, `.oxlintrc.json` and the Prettier config. ESLint reads the policy live, so it has nothing to sync. It also records in `.pawl/generated.json` which pawl wrote the files, a hash of each, and a fingerprint of the policy and the project they were written from.
+
+   Until you sync, the check runs with the files as the earlier release wrote them, and reports each one the new release writes differently as `config-outdated`: a warning, which does not fail the check, in CI either. That needs `.pawl/generated.json` in the repo, saying an earlier release wrote the file, from the same policy and project. A file someone edited since, or one a change to the policy or the project has not been synced into, is out of date with the policy instead, and `pawl check` in CI exits with code 2 for it, as it does without the record. A repo last synced by a release before 0.8 has no record yet: run `pawl sync` once and commit `.pawl/generated.json` so the next update can tell.
 
 4. Run `pawl check`. A release that adds a rule, or makes one stricter, can report findings the baseline does not cover, and they fail like any new finding. Fix them, or run `pawl baseline` to accept them; the change to `.pawl/baseline.json` shows in review.
 
-5. Commit `package.json`, the lockfile, the files `sync` rewrote and the baseline together.
+5. Commit `package.json`, the lockfile, the files `sync` rewrote, `.pawl/generated.json` and the baseline together.
 
 ## Keep Biome exact
 

@@ -49,16 +49,28 @@ export const BLOCKING: readonly SetupIssue['code'][] = [
 /** True when the setup problems mean part of the check did not run. */
 export const isBlocked = (setup: readonly SetupIssue[]): boolean => setup.some(issue => BLOCKING.includes(issue.code))
 
+/**
+ * Setup problems that never fail the check, in CI either: a config file a pawl update made stale,
+ * which the check still runs with as an older pawl wrote it, until `pawl sync` brings it up to date.
+ */
+export const ADVISORY: readonly SetupIssue['code'][] = ['config-outdated']
+
+/** True when a CI run fails on the setup problems: any one that is not advisory is drift CI must not pass. */
+const drifted = (setup: readonly SetupIssue[]): boolean => setup.some(issue => !ADVISORY.includes(issue.code))
+
 /** True when the result has more new warnings than its limit allows. */
 export const tooManyWarnings = (result: CheckResult): boolean =>
   result.maxWarnings !== undefined &&
   result.findings.filter(finding => finding.severity === 'warn').length > result.maxWarnings
 
-/** Exit code for a result. Setup problems only fail the run in CI, where drift must not pass. */
+/**
+ * Exit code for a result. Setup problems only fail the run in CI, where drift must not pass, and
+ * an advisory one, which pawl's own update caused, does not fail it there either.
+ */
 export const exitCode = (result: CheckResult, ci = false): number => {
   if (isBlocked(result.setup)) return EXIT_SETUP
 
-  if (ci && result.setup.length > 0) return EXIT_SETUP
+  if (ci && drifted(result.setup)) return EXIT_SETUP
 
   if (tooManyWarnings(result)) return EXIT_FINDINGS
 

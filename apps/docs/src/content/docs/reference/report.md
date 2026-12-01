@@ -32,15 +32,15 @@ if (outcome.status === 'setup') {
 }
 ```
 
-The consumer must pass the same CI mode as the invocation: `--ci` or an enabled `CI` environment makes all setup drift fatal. An engine failure is always fatal, in either mode. Capture standard error separately for errors that happen before Pawl can create a report, such as invalid options or policy syntax. A signal, launch failure, empty output, truncated JSON, unsupported report version or exit-code mismatch produces `status: 'invalid'`; treat it as an operational failure, never a clean check.
+The consumer must pass the same CI mode as the invocation: `--ci` or an enabled `CI` environment makes setup drift fatal, every setup problem but `config-outdated`, a config file only a pawl update made stale. An engine failure is always fatal, in either mode. Capture standard error separately for errors that happen before Pawl can create a report, such as invalid options or policy syntax. A signal, launch failure, empty output, truncated JSON, unsupported report version or exit-code mismatch produces `status: 'invalid'`; treat it as an operational failure, never a clean check.
 
-| Process exit | Meaning                                                                                                                              |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `0`          | The run completed without new errors or excess warnings. Warnings and advisory setup drift can still be present outside CI.          |
-| `1`          | New errors exist, or the number of new warnings exceeds `maxWarnings`.                                                               |
-| `2`          | A blocking setup problem prevented a complete check, or CI rejected setup drift. Pre-report failures can also exit `2` without JSON. |
+| Process exit | Meaning                                                                                                                                         |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0`          | The run completed without new errors or excess warnings. Warnings and setup drift can still be present outside CI, `config-outdated` in CI too. |
+| `1`          | New errors exist, or the number of new warnings exceeds `maxWarnings`.                                                                          |
+| `2`          | A blocking setup problem prevented a complete check, or CI rejected setup drift. Pre-report failures can also exit `2` without JSON.            |
 
-`readCheckReport` returns `ok`, `findings` or `setup` with a typed `CheckReport`, or `invalid` with a diagnostic. `ok` means the process met its configured exit policy; it does not mean that the findings and setup arrays are empty. The parser validates the complete report and rejects contradictory baseline/completion state. It ignores additional fields within version 1, but refuses unknown versions and setup codes instead of guessing whether they are safe.
+`readCheckReport` returns `ok`, `findings` or `setup` with a typed `CheckReport`, or `invalid` with a diagnostic. `ok` means the process met its configured exit policy; it does not mean that the findings and setup arrays are empty. The parser validates the complete report and rejects contradictory baseline/completion state. It ignores additional fields within version 1, but refuses unknown versions and setup codes instead of guessing whether they are safe. A reader from an older pawl therefore refuses a report with a setup code that pawl added later, such as `config-outdated` from 0.8: read reports with a `@santi020k/pawl` at least as new as the CLI that wrote them.
 
 ## Version 1 fields
 

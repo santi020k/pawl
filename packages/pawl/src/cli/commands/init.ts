@@ -4,15 +4,17 @@ import { BASELINE_FILE } from '../../check/baseline.ts'
 import { unparsedNote } from '../../check/output.ts'
 import { EXIT_OK, EXIT_SETUP } from '../../check/result.ts'
 import { describe, detect } from '../../project/detect.ts'
+import { recordGenerated } from '../../setup/generated.ts'
 import {
   describePlan,
   formatWritten,
   type InitMode,
   type InitPlan,
   planInit,
+  plannedWrites,
   recordInitBaseline
 } from '../../setup/init.ts'
-import { applyPlan, type SetupAction } from '../../setup/plan.ts'
+import { applyPlan, type PlannedWrite } from '../../setup/plan.ts'
 import type { EngineName, FormatterName } from '../../types.ts'
 import { plural } from '../../utils/text.ts'
 import { VERSION } from '../../version.ts'
@@ -143,10 +145,11 @@ const chooseExtras = async (flags: Flags, asked: boolean): Promise<Extras> => {
 /** The plan on the rail: the tools, then a line per file with + for new and ~ for changed. */
 const showPlan = (plan: InitPlan, ui: Rail, term: Terminal): void => {
   const { style } = term
-  const width = Math.max(0, ...plan.actions.map(action => action.path.length))
+  const writes = plannedWrites(plan)
+  const width = Math.max(0, ...writes.map(action => action.path.length))
   // A long summary goes on under itself, so the rail stays straight.
   const room = Math.max(20, term.width - width - 9)
-  const line = (action: SetupAction): string[] => {
+  const line = (action: PlannedWrite): string[] => {
     const [first = '', ...rest] = wrap(action.summary, room)
     const mark = action.kind === 'create' ? style.accent('+') : style.yellow('~')
 
@@ -161,9 +164,7 @@ const showPlan = (plan: InitPlan, ui: Rail, term: Terminal): void => {
     `${style.dim('Lint  ')}  ${style.bold(linters)}`,
     `${style.dim('Format')}  ${style.bold(plan.formatter === 'biome' ? 'Biome' : 'Prettier')}`,
     '',
-    ...(plan.actions.length > 0
-      ? plan.actions.flatMap(line)
-      : [style.dim('Nothing to change. This repo is already set up.')]),
+    ...(writes.length > 0 ? writes.flatMap(line) : [style.dim('Nothing to change. This repo is already set up.')]),
     ...(plan.install ? ['', `${style.dim('$')} ${plan.install}`] : [])
   ])
 }
@@ -280,6 +281,9 @@ export const runInit = async (
       root,
       plan.actions.map(action => action.path)
     )
+
+  // What a later check compares the config files with, to tell a pawl update from an edit.
+  await recordGenerated(root)
 
   // With --no-baseline there is nothing to record, and the plan's notes already said so.
   const status = plan.baseline === false ? undefined : ui?.spinner(`Recording the baseline${term.sym.ellipsis}`)

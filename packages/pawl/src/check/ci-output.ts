@@ -9,10 +9,10 @@ import type { Finding, SetupIssue } from '../types.ts'
 import { plural } from '../utils/text.ts'
 import { VERSION } from '../version.ts'
 import { adviceFor, oneLine, scopedLabel } from './finding-text.ts'
-import { BLOCKING, type CheckResult, isBlocked, tooManyWarnings } from './result.ts'
+import { ADVISORY, BLOCKING, type CheckResult, isBlocked, tooManyWarnings } from './result.ts'
 
 export interface CiOutputOptions {
-  /** A CI run, where every setup problem fails the check, so it is reported as an error. */
+  /** A CI run, where every setup problem but an advisory one fails the check, so it is reported as an error. */
   ci?: boolean
   /**
    * The folder pawl ran in, relative to the root of the repository, with forward slashes. Findings
@@ -70,8 +70,9 @@ export const neutralizeGithubCommands = (text: string): string =>
 
 const findingLevel = (finding: Finding): Level => (finding.severity === 'error' ? 'error' : 'warning')
 
+/** An error when the problem fails the check: always when it is blocking, and in CI unless it is advisory. */
 const setupLevel = (issue: SetupIssue, ci: boolean): Level =>
-  ci || BLOCKING.includes(issue.code) ? 'error' : 'warning'
+  BLOCKING.includes(issue.code) || (ci && !ADVISORY.includes(issue.code)) ? 'error' : 'warning'
 
 const warningLimit = (result: CheckResult): string =>
   `The limit is ${plural(result.maxWarnings ?? 0, 'warning')}, so the warnings fail the check.`

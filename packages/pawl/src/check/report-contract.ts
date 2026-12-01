@@ -51,6 +51,7 @@ const SETUP_CODES: Record<SetupIssue['code'], true> = {
   'prettier-missing': true,
   'prettier-config-missing': true,
   'prettier-config-stale': true,
+  'config-outdated': true,
   'pack-missing': true,
   'packs-inactive': true,
   'locked-rule': true,

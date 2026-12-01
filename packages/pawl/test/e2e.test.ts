@@ -11,6 +11,7 @@ import { exitCode } from '../src/check/result.ts'
 import { BIOME_PRESET, biomeTechPreset } from '../src/engines/biome/config.ts'
 import { doctor } from '../src/report/doctor.ts'
 import { planAdd } from '../src/setup/add.ts'
+import { recordGenerated } from '../src/setup/generated.ts'
 import { describePlan, formatWritten, planInit, recordBaseline } from '../src/setup/init.ts'
 import { applyPlan } from '../src/setup/plan.ts'
 import { VERSION } from '../src/version.ts'
@@ -1092,6 +1093,8 @@ describe('dry runs', () => {
 
     link(root)
     applyPlan(await planInit({ root, install: false, editor: false, baseline: false }))
+    // As `pawl init` leaves it: with the record of what it wrote.
+    await recordGenerated(root)
 
     const sync = cli(root, 'sync', '--dry-run')
 

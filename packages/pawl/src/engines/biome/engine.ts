@@ -1,5 +1,6 @@
 import { PACKAGE_NAME } from '../../version.ts'
 import type { Engine } from '../engine.ts'
+import { outdatedIssue } from '../generated.ts'
 import { BIOME_PRESET, BIOME_VERSION } from './config.ts'
 import { biomeInstalled, biomeVersion, runBiome } from './run.ts'
 import {
@@ -26,11 +27,15 @@ export const biome: Engine = {
     message: 'This project uses Biome, but Biome is not installed.',
     fix: `Add @biomejs/biome@${BIOME_VERSION} to devDependencies.`
   },
-  inspect: ({ root, policy, detection, tools }) => {
+  inspect: project => {
+    const { root, policy, detection, tools } = project
     const context = biomeContextFor(root, policy, detection, tools)
     const config = checkBiomeConfig(root, policy, context)
     const nested = nestedBiomeConfigs(root, policy.gitignore && policy.defaultIgnores && detection.git)
     const issues = config.issue ? [config.issue] : []
+
+    if (config.file && config.issue?.code === 'biome-config-stale')
+      issues[0] = outdatedIssue(project, config.file, config.issue)
 
     for (const file of nested) {
       issues.push({
@@ -43,11 +48,13 @@ export const biome: Engine = {
     for (const state of checkRuleFiles(root, policy, context)) {
       if (state.status === 'ok') continue
 
-      issues.push({
-        code: 'biome-config-stale',
-        message: `${stale(`${state.file}, one of pawl's own rules for Biome,`, state.status === 'missing')}.`,
-        fix: 'Run "pawl sync".'
-      })
+      issues.push(
+        outdatedIssue(project, state.file, {
+          code: 'biome-config-stale',
+          message: `${stale(`${state.file}, one of pawl's own rules for Biome,`, state.status === 'missing')}.`,
+          fix: 'Run "pawl sync".'
+        })
+      )
     }
 
     // Biome loads the standard from the package biome.json names, and fails in its own words without it.

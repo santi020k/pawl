@@ -20,6 +20,9 @@ export interface SetupAction {
   apply: () => void
 }
 
+/** A write as a plan lists it for people, before anything is written. */
+export type PlannedWrite = Pick<SetupAction, 'path' | 'kind' | 'summary'>
+
 /** What a setup command (`init`, `add`, `sync`, `migrate`) would do. Nothing is written until it is applied. */
 export interface SetupPlan {
   detection: Detection
@@ -40,7 +43,7 @@ export const applyPlan = (plan: Pick<SetupPlan, 'actions'>): void => {
 }
 
 /** One line per action, for people. */
-export const describeActions = (actions: readonly SetupAction[]): string[] =>
+export const describeActions = (actions: readonly PlannedWrite[]): string[] =>
   actions.map(action => `${action.kind === 'create' ? 'Write ' : 'Update'} ${action.path}  (${action.summary})`)
 
 /** Refuse names that are neither a pack nor an opt-in guard, which are asked for the same way. */

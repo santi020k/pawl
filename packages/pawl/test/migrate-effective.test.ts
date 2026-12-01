@@ -274,6 +274,34 @@ describe('migrating a config too scoped to replay', { timeout: 120_000 }, () => 
       expect(await level(after, file, 'no-console'), file).toBe(await level(before, file, 'no-console'))
   })
 
+  it('samples a file the old config reads, not one it ignores', async () => {
+    const filler = Array.from({ length: 24 }, () => "{ files: ['**/*.js'], rules: { 'no-debugger': 'error' } }")
+    const root = project({
+      'package.json': { name: 'effective-ignored', private: true, type: 'module' },
+      'eslint.config.js': `export default [
+  { ignores: ['src/a-generated.js'] },
+  { files: ['**/*.js'], rules: { 'no-console': 'error' } },
+  ${filler.join(',\n  ')}
+]\n`,
+      'src/a-generated.js': 'export const generated = 1\n',
+      'src/main.js': 'export const main = 1\n'
+    })
+
+    link(root, { eslint: true })
+
+    const before = new ESLint({ cwd: root })
+    const migration = await planMigrate({ root })
+    const after = await pawlEngine(root, migration.policy)
+
+    expect(migration.effective?.entries).toBeGreaterThan(24)
+    expect(await before.isPathIgnored(join(root, 'src/a-generated.js'))).toBe(true)
+    expect(migration.samples).toContain('src/main.js')
+    expect(migration.samples).not.toContain('src/a-generated.js')
+
+    for (const file of ['src/main.js', 'src/future.js'])
+      expect(await level(after, file, 'no-console'), file).toBe(await level(before, file, 'no-console'))
+  })
+
   it('keeps options a rule had before it was turned off and back on with only a severity', async () => {
     const filler = Array.from({ length: 24 }, () => "{ files: ['**/*.js'], rules: { 'no-debugger': 'error' } }")
     const root = project({

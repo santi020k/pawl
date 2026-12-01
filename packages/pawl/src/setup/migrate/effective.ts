@@ -69,12 +69,22 @@ export interface Sample {
 /** Folders whose files a config often treats apart from the rest of their project. */
 const SPECIAL = /^(scripts?|bin|fixtures?|__fixtures__|tests?|__tests__|e2e|examples?|docs)$/
 
+/** Whether the old config sets rules for a file: one it ignores, or sets nothing for, says nothing about it. */
+export const readsFile =
+  (old: EslintApi) =>
+  async (file: string): Promise<boolean> =>
+    (await old.calculateConfigForFile(file))?.rules !== undefined
+
 /**
  * One file of each kind in each folder: every project folder, and the rest of the repo, with the
- * special folders inside each sampled apart. Files git does not see, and folders nothing is checked
- * in, are not sampled.
+ * special folders inside each sampled apart. Files git does not see, folders nothing is checked in,
+ * and files the old config ignores are not sampled.
  */
-export const pickGroupSamples = (root: string, dirs: readonly string[]): Sample[] => {
+export const pickGroupSamples = async (
+  root: string,
+  dirs: readonly string[],
+  reads: (file: string) => Promise<boolean>
+): Promise<Sample[]> => {
   const deepest = [...new Set(dirs)].filter(dir => dir !== '').sort((a, b) => b.length - a.length)
   // Source files speak for a folder best; scripts and fixtures often have exceptions of their own.
   const typical = (file: string): number => {
@@ -102,7 +112,8 @@ export const pickGroupSamples = (root: string, dirs: readonly string[]): Sample[
     // the exceptions a config makes for them would never be compared.
     const key = `${dir}\0${kind}\0${special ?? ''}`
 
-    if (seen.has(key)) continue
+    // An ignored file cannot speak for its group, so the next file of the group is tried.
+    if (seen.has(key) || !(await reads(file))) continue
 
     seen.add(key)
     samples.push({ file, dir, kind, ...(special ? { special } : {}) })

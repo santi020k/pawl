@@ -15,7 +15,7 @@ import { plural } from '../../utils/text.ts'
 import { PACKAGE_NAME, PEER_RANGES } from '../../version.ts'
 import type { SetupAction } from '../plan.ts'
 import { ESLINT_CONFIG, policyFile } from '../templates.ts'
-import { compareEffective, pickGroupSamples } from './effective.ts'
+import { compareEffective, pickGroupSamples, readsFile } from './effective.ts'
 import {
   type EffectiveSummary,
   MIGRATION_REPORT,
@@ -579,10 +579,11 @@ export const planMigrate = async ({
     // What the old config does is compared with pawl alone, not with the levels a sampled comparison kept.
     delete policy.rules
 
+    const reader = new eslint.Reader({ cwd: root })
     const result = await compareEffective({
       adoptStandard,
-      samples: pickGroupSamples(root, projectFolders(root, detection, files)),
-      old: new eslint.Reader({ cwd: root }),
+      samples: await pickGroupSamples(root, projectFolders(root, detection, files), readsFile(reader)),
+      old: reader,
       engineFor,
       core: eslint.core
     })

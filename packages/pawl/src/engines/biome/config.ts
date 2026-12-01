@@ -7,7 +7,7 @@ import { testRunnerFiles } from '../../policy/test-runners.ts'
 import { configIgnores, DEFAULT_IGNORES, literalBrackets, toBiomeIgnore, toEngineGlob } from '../../project/ignores.ts'
 import type { Level, Policy, Runtime } from '../../types.ts'
 import { isRecord, type Json, type JsonObject, sameJson, sortKeys } from '../../utils/json.ts'
-import { nestedPackageExclusions, packagePatterns } from './scopes.ts'
+import { mayOverlap, nestedPackageExclusions, packagePatterns } from './scopes.ts'
 
 /** The Biome version this release of pawl is tested with. Kept in step with package.json by a test. */
 export const BIOME_VERSION = '2.6.8'
@@ -165,7 +165,7 @@ const rootGlobals = (policy: Policy, runtimes: readonly Runtime[]): string[] => 
 /**
  * The policy's overrides as Biome's: one per override that sets a rule Biome has, gives one options,
  * or names globals. Biome replaces the global list for the files of an override rather than adding
- * to it, so an override's list repeats the ones every file has.
+ * to it, so an override's list repeats the ones every file has and those of earlier overrides it may share files with.
  */
 const biomeOverrides = (
   policy: Policy,
@@ -173,7 +173,7 @@ const biomeOverrides = (
   packages: NonNullable<BiomeContext['packages']> = {},
   runtimes: readonly Runtime[] = []
 ): JsonObject[] =>
-  policy.overrides.flatMap(override => {
+  policy.overrides.flatMap((override, index) => {
     const leveled = overrideRules(override, undefined, policy, override.biomeOptions)
     const levels: [string, BiomeLevel][] = [
       ...leveled,
@@ -197,16 +197,24 @@ const biomeOverrides = (
     })
 
     const globals = Object.keys(override.globals)
+    const files = override.files.map(toEngineGlob)
+    // ESLint and Oxlint add up the globals of every override that matches a file. Biome takes the
+    // last list, so this one also repeats the names of each earlier override whose files may be the
+    // same. Those names then reach only files this override covers, where both may apply.
+    const earlier = policy.overrides
+      .slice(0, index)
+      .filter(other => mayOverlap(other.files.map(toEngineGlob), files))
+      .flatMap(other => Object.keys(other.globals))
     const javascript =
       globals.length > 0
-        ? { javascript: { globals: [...new Set([...rootGlobals(policy, runtimes), ...globals])] } }
+        ? { javascript: { globals: [...new Set([...rootGlobals(policy, runtimes), ...earlier, ...globals])] } }
         : {}
 
     return [
       ...(shared.length > 0 || globals.length > 0
         ? [
             {
-              includes: override.files.map(toEngineGlob),
+              includes: files,
               ...javascript,
               ...(shared.length > 0 ? { linter: { rules: toGroups(shared) } } : {})
             }

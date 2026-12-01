@@ -162,7 +162,7 @@ export default definePolicy({
 ```
 
 - Biome gets the names in `javascript.globals`, Oxlint and ESLint the map in their `globals`. Biome does not tell a writable global from a read-only one.
-- In an override they add to the globals of the runtimes and the top level, for those files only. Biome replaces its list for the files of an override, so pawl repeats the top level's names in each one; where two overrides with globals cover the same file, Biome takes only the later one's list and drops the earlier override's names, while ESLint and Oxlint add the two up. Put names two overrides share in both, or at the top level.
+- In an override they add to the globals of the runtimes and the top level, for those files only. Where two overrides cover the same file, its globals add up, as in ESLint and Oxlint. Biome replaces its list for the files of an override, so pawl repeats in each one the top level's names and those of every earlier override that may share files with it. Pawl tells that from the start of the patterns, so an override such as `*.worker.js`, which matches at any depth, also gets the names of earlier overrides for its own files when no file is in both.
 - A later layer adds to the globals of an earlier one, and wins for a name both give.
 - Run `pawl sync` after changing them.
 

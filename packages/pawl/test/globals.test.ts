@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { check } from '../src/check/check.ts'
 import { biomeConfig, biomeProjectConfig } from '../src/engines/biome/config.ts'
+import { mayOverlap } from '../src/engines/biome/scopes.ts'
 import { eslintPlan } from '../src/engines/eslint/plan.ts'
 import { oxlintConfig } from '../src/engines/oxlint/config.ts'
 import { loadPolicy } from '../src/policy/load.ts'
@@ -65,6 +66,38 @@ describe('globals in the policy', () => {
     ])
   })
 
+  it('add up under Biome where overrides may share files, as ESLint and Oxlint add them up', () => {
+    const policy = policyWith({
+      overrides: [
+        { files: ['plugin/**'], globals: ['figma'] },
+        { files: ['web/**'], globals: ['document2'] },
+        { files: ['plugin/ui/**'], globals: ['__html__'] },
+        { files: ['*.worker.js'], globals: ['task'] }
+      ]
+    })
+
+    expect(biomeProjectConfig(policy).overrides).toEqual([
+      { includes: ['plugin/**'], javascript: { globals: ['figma'] } },
+      { includes: ['web/**'], javascript: { globals: ['document2'] } },
+      // plugin/ui/main.js matches both: Biome takes this list, so it carries figma too. web/** shares no file.
+      { includes: ['plugin/ui/**'], javascript: { globals: ['figma', '__html__'] } },
+      // A pattern without a slash matches at any depth, so it may share a file with each earlier one.
+      { includes: ['**/*.worker.js'], javascript: { globals: ['figma', 'document2', '__html__', 'task'] } }
+    ])
+  })
+
+  it('tell overrides that may share files from those that cannot', () => {
+    expect(mayOverlap(['plugin/**'], ['plugin/ui/**'])).toBe(true)
+    expect(mayOverlap(['plugin/ui/**'], ['plugin/**'])).toBe(true)
+    expect(mayOverlap(['src/*.ts'], ['src/a.ts'])).toBe(true)
+    expect(mayOverlap(['**/*.test.ts'], ['web/**'])).toBe(true)
+    expect(mayOverlap(['plugin/**'], ['web/**'])).toBe(false)
+    expect(mayOverlap(['app/\\[slug\\]/**'], ['app/\\[id\\]/**'])).toBe(false)
+    // An exclusion adds no file.
+    expect(mayOverlap(['!plugin/**', 'web/**'], ['plugin/ui/**'])).toBe(false)
+    expect(mayOverlap([], ['**'])).toBe(false)
+  })
+
   it('go to Oxlint, with their access', () => {
     const config = oxlintConfig(policyWith({ globals: { counter: 'writable' }, overrides: [FIGMA] }))
 
@@ -110,5 +143,30 @@ describe('globals, with the real Biome', { timeout: 60_000 }, () => {
     expect(result.findings.filter(finding => finding.rule === 'no-undef').map(finding => finding.file)).toEqual([
       'web/main.js'
     ])
+  })
+
+  it('give a file the globals of every override that covers it, and no others', async () => {
+    const root = project({
+      'package.json': { name: 'fixture', private: true, type: 'module' },
+      'plugin/main.js': 'export const page = figma.currentPage\n',
+      'plugin/ui/main.js': 'export const ui = [figma.currentPage, __html__]\n',
+      'plugin/other.js': 'export const html = __html__\n',
+      'pawl.config.json': {
+        overrides: [
+          { files: ['plugin/**'], globals: ['figma'] },
+          { files: ['plugin/ui/**'], globals: ['__html__'] }
+        ]
+      }
+    })
+
+    link(root)
+    applyPlan(await planInit({ root, install: false, editor: false }))
+
+    const result = await check({ root })
+
+    expect(result.setup).toEqual([])
+    expect(
+      result.findings.filter(finding => finding.rule === 'no-undef').map(finding => [finding.file, finding.message])
+    ).toEqual([['plugin/other.js', expect.stringContaining('__html__')]])
   })
 })

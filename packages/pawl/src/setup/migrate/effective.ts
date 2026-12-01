@@ -69,6 +69,12 @@ export interface Sample {
 /** Folders whose files a config often treats apart from the rest of their project. */
 const SPECIAL = /^(scripts?|bin|fixtures?|__fixtures__|tests?|__tests__|e2e|examples?|docs)$/
 
+/**
+ * How many files of one folder and kind to try before treating the group as ignored. The old config
+ * enforces nothing on the files tried, and trying every file of a large ignored folder is slow.
+ */
+export const SAMPLE_TRIES = 50
+
 /** Whether the old config sets rules for a file: one it ignores, or sets nothing for, says nothing about it. */
 export const readsFile =
   (old: EslintApi) =>
@@ -96,6 +102,7 @@ export const pickGroupSamples = async (
     .filter(file => !file.split('/').some(part => WALK_SKIP.has(part)))
     .sort((a, b) => typical(a) - typical(b))
   const seen = new Set<string>()
+  const tries = new Map<string, number>()
   const samples: Sample[] = []
 
   for (const file of files) {
@@ -112,8 +119,14 @@ export const pickGroupSamples = async (
     // the exceptions a config makes for them would never be compared.
     const key = `${dir}\0${kind}\0${special ?? ''}`
 
+    const tried = tries.get(key) ?? 0
+
+    if (seen.has(key) || tried >= SAMPLE_TRIES) continue
+
+    tries.set(key, tried + 1)
+
     // An ignored file cannot speak for its group, so the next file of the group is tried.
-    if (seen.has(key) || !(await reads(file))) continue
+    if (!(await reads(file))) continue
 
     seen.add(key)
     samples.push({ file, dir, kind, ...(special ? { special } : {}) })

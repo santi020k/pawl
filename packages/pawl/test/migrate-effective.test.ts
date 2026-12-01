@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { eslintPlan } from '../src/engines/eslint/plan.ts'
 import { resolvePolicy } from '../src/policy/load.ts'
 import { allTechnologies, detect, packageTechnologies, technologies } from '../src/project/detect.ts'
+import { pickGroupSamples, SAMPLE_TRIES } from '../src/setup/migrate/effective.ts'
 import { MIGRATION_REPORT } from '../src/setup/migrate/migration.ts'
 import { planMigrate } from '../src/setup/migrate/plan.ts'
 import { applyPlan } from '../src/setup/plan.ts'
@@ -300,6 +301,27 @@ describe('migrating a config too scoped to replay', { timeout: 120_000 }, () => 
 
     for (const file of ['src/main.js', 'src/future.js'])
       expect(await level(after, file, 'no-console'), file).toBe(await level(before, file, 'no-console'))
+  })
+
+  it('gives up on a group after trying a bounded number of ignored files', async () => {
+    const files: Record<string, string | object> = {
+      'package.json': { name: 'effective-ignored-folder', private: true, type: 'module' },
+      'src/main.js': 'export const main = 1\n'
+    }
+
+    for (let index = 0; index <= SAMPLE_TRIES; index++) files[`scripts/gen-${index}.js`] = 'export const value = 1\n'
+
+    const root = project(files)
+    const tried: string[] = []
+    const samples = await pickGroupSamples(root, [], async file => {
+      tried.push(file)
+
+      return !file.startsWith('scripts/')
+    })
+
+    expect(samples.map(sample => sample.file)).toContain('src/main.js')
+    expect(samples.filter(sample => sample.file.startsWith('scripts/'))).toEqual([])
+    expect(tried.filter(file => file.startsWith('scripts/'))).toHaveLength(SAMPLE_TRIES)
   })
 
   it('keeps options a rule had before it was turned off and back on with only a severity', async () => {

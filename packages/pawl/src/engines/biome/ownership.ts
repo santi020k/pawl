@@ -11,10 +11,15 @@ export const overridesHash = (config: JsonRecord): string =>
     .update(JSON.stringify(config.overrides ?? []))
     .digest('hex')
 
-export const biomeOwnership = (file: string, config: JsonRecord): JsonRecord => ({
+/**
+ * What pawl wrote into a biome.json: the hash of its override array, and the names of the policy's
+ * own globals, so a later sync can tell a name the policy dropped from one the project added.
+ */
+export const biomeOwnership = (file: string, config: JsonRecord, globals: readonly string[] = []): JsonRecord => ({
   version: 1,
   config: file,
-  overridesHash: overridesHash(config)
+  overridesHash: overridesHash(config),
+  globals: [...globals]
 })
 
 /** Missing, malformed and older metadata grant no permission to replace existing scopes. */
@@ -30,4 +35,17 @@ export const ownsBiomeOverrides = (root: string, file: string, config: JsonRecor
   return (
     isRecord(record) && record.version === 1 && record.config === file && record.overridesHash === overridesHash(config)
   )
+}
+
+/**
+ * The policy globals pawl last wrote into this biome.json, from verified ownership metadata. Empty
+ * when there is none: then a name the policy dropped looks like one the project added, and stays.
+ */
+export const recordedBiomeGlobals = (root: string, file: string, config: JsonRecord): string[] => {
+  if (!ownsBiomeOverrides(root, file, config)) return []
+
+  const record = readJson<unknown>(join(root, BIOME_OWNERSHIP_FILE))
+  const globals = isRecord(record) ? record.globals : undefined
+
+  return Array.isArray(globals) ? globals.filter((name): name is string => typeof name === 'string') : []
 }

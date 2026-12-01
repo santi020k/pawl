@@ -212,9 +212,10 @@ Runner-specific rules stay at their configured levels inside their declared
 files and do not run outside those files. Policy overrides and rule options still
 apply inside the runner's scope.
 
-Without a scope for Vitest or Jest, their ESLint rules keep running everywhere
-except in `node:test` suites, so `vitest/no-import-node-test` and
-`vitest/expect-expect` leave those files alone. The order of precedence is:
+Without a scope for Vitest or Jest, their ESLint and Oxlint rules keep running
+everywhere except in `node:test` suites, so `vitest/no-import-node-test` and
+`vitest/expect-expect` leave those files alone. Biome needs no exception: its
+`useExpect` accepts Node's `assert`, and its other test rules fit any runner. The order of precedence is:
 
 1. A runner named in `testRunners` gets exactly its files. Nothing is taken away
    from them, even a file that imports `node:test`.

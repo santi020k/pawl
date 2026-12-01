@@ -380,7 +380,9 @@ fi
 
     const rustRoot = project({
       'Cargo.toml': '[package]\nname = "app"\nversion = "0.1.0"\nedition = "2021"\n',
-      'src/lib.rs': 'pub fn ok() -> i32 { return 1; }\n',
+      // A real crate, so the real Clippy reports the same two files where the fake cargo cannot
+      // run: Windows does not start a shell script.
+      'src/lib.rs': 'pub fn ok() -> i32 { return 1; }\n\npub mod other;\n',
       'src/other.rs': 'pub fn other() -> i32 { return 2; }\n'
     })
     const policy = { ...defaultPolicy(), languages: { rust: { lint: true, format: false } } }
@@ -399,7 +401,7 @@ fi
       })
 
       expect(whole.setup).toEqual([])
-      expect(whole.findings.map(item => item.file)).toEqual(['src/lib.rs', 'src/other.rs'])
+      expect(whole.findings.map(item => item.file).sort()).toEqual(['src/lib.rs', 'src/other.rs'])
 
       const scoped = await checkLanguages({
         root: rustRoot,

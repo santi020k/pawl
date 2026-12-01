@@ -277,9 +277,10 @@ describe('active Node export conditions', () => {
     const root = consumer({ custom: './feature.js', default: './public.js' })
     const script = `
       import { resolveSpecifier } from ${JSON.stringify(new URL('../src/policy/load.ts', import.meta.url).href)};
+      import { basename } from 'node:path';
       process.env.NODE_OPTIONS = '--conditions=custom';
       process.execArgv.push('--conditions=custom');
-      console.log(resolveSpecifier('shared', process.argv[1]).endsWith('/public.js'));
+      console.log(basename(resolveSpecifier('shared', process.argv[1])) === 'public.js');
     `
     const result = spawnSync(process.execPath, ['--input-type=module', '-e', script, join(root, 'config.js')], {
       env: { ...process.env, NODE_OPTIONS: '' },

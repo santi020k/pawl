@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import { ESLint, type Linter } from 'eslint'
 import { describe, expect, it } from 'vitest'
 import { eslintPlan, mergeLayers } from '../src/index.ts'
@@ -32,7 +33,7 @@ describe('the config files of pawl and its linters', () => {
       const runner = new ESLint({ cwd: root, overrideConfigFile: true, overrideConfig: plan.config as Linter.Config[] })
       const reports = await runner.lintFiles([...configs, 'src/index.ts'])
       const messages = (file: string): Linter.LintMessage[] =>
-        reports.find(report => report.filePath === `${root}/${file}`)?.messages ?? []
+        reports.find(report => report.filePath === join(root, file))?.messages ?? []
 
       for (const file of configs) {
         expect(

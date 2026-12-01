@@ -172,7 +172,14 @@ export const runProgram = (
         clearTimeout(timer)
 
         if (code === null) {
-          reject(new EngineError(`The process was terminated${signal ? ` by ${signal}` : ''}.`, { command }))
+          // What it printed before it died says why, such as Node's report that the heap ran out.
+          reject(
+            new EngineError(`The process was terminated${signal ? ` by ${signal}` : ''}.`, {
+              command,
+              ...(signal ? { signal } : {}),
+              stderr: Buffer.concat(stderr).toString('utf8')
+            })
+          )
 
           return
         }
@@ -279,11 +286,20 @@ export const readReport = <T>(stdout: string, open: '{' | '['): T | undefined =>
 export class EngineError extends Error {
   /** The command that failed, as a person would type it. */
   readonly command: string
+  /** The signal that stopped the process, when one did, such as `SIGABRT`. */
+  readonly signal: string | undefined
+  /** What the process wrote to stderr before a signal stopped it. */
+  readonly stderr: string | undefined
 
-  constructor(message: string, { command, cause }: { command: string; cause?: unknown }) {
+  constructor(
+    message: string,
+    { command, cause, signal, stderr }: { command: string; cause?: unknown; signal?: string; stderr?: string }
+  ) {
     super(message, cause === undefined ? undefined : { cause })
     this.name = 'EngineError'
     this.command = command
+    this.signal = signal
+    this.stderr = stderr
   }
 }
 

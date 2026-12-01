@@ -60,7 +60,7 @@ const SOURCE = /\.(?:[cm]?ts|tsx)$/
 /** The conditions TypeScript matches in `exports` without being told: `types` aside, which is the build. */
 const DEFAULT_CONDITIONS = ['import', 'require', 'node', 'default']
 
-/** The compiler options of the root tsconfig that decide where TypeScript reads a package from. */
+/** The compiler options of a tsconfig that decide where TypeScript reads a package from. */
 interface Resolution {
   /** The conditions TypeScript matches: its defaults and the tsconfig's `customConditions`. */
   conditions: Set<string>
@@ -80,35 +80,34 @@ const configOptions = (file: string): { options: Record<string, unknown>; extend
 }
 
 /**
- * The root tsconfig's `customConditions`, `paths` and `baseUrl`, with those of the files it extends
- * by a relative path, one level deep. A tsconfig a package provides is not read: only the root and
- * the files beside it count.
+ * A tsconfig's `customConditions`, `paths` and `baseUrl`, with those of the files it extends by a
+ * relative path, one level deep. A tsconfig extended by package name is not read.
  */
-const rootResolution = (root: string): Resolution => {
-  const file = join(root, 'tsconfig.json')
+const configResolution = (file: string): Resolution => {
+  const dir = dirname(file)
   const own = configOptions(file)
-  // Each later file wins, and the root's own options win over all of them.
+  // Each later file wins, and the file's own options win over all of them.
   const layers = [
     ...own.extends
       .filter(entry => entry.startsWith('./') || entry.startsWith('../'))
       .map(entry => {
-        const path = resolve(root, entry.endsWith('.json') ? entry : `${entry}.json`)
+        const path = resolve(dir, entry.endsWith('.json') ? entry : `${entry}.json`)
 
         return { dir: dirname(path), options: configOptions(path).options }
       }),
-    { dir: root, options: own.options }
+    { dir, options: own.options }
   ]
   let conditions: unknown = []
   let paths: Record<string, unknown> = {}
-  let pathsBase = root
+  let pathsBase = dir
 
-  for (const { dir, options } of layers) {
-    if (Array.isArray(options.customConditions)) conditions = options.customConditions
-    if (isRecord(options.paths)) {
-      paths = options.paths
-      pathsBase = dir
+  for (const layer of layers) {
+    if (Array.isArray(layer.options.customConditions)) conditions = layer.options.customConditions
+    if (isRecord(layer.options.paths)) {
+      paths = layer.options.paths
+      pathsBase = layer.dir
     }
-    if (typeof options.baseUrl === 'string') pathsBase = resolve(dir, options.baseUrl)
+    if (typeof layer.options.baseUrl === 'string') pathsBase = resolve(layer.dir, layer.options.baseUrl)
   }
 
   const custom = Array.isArray(conditions)
@@ -116,6 +115,22 @@ const rootResolution = (root: string): Resolution => {
     : []
 
   return { conditions: new Set([...DEFAULT_CONDITIONS, ...custom]), paths, pathsBase }
+}
+
+/**
+ * The tsconfig.json TypeScript uses for a package folder: the nearest one from the folder up to the
+ * root, or the root's when there is none. `dir` is relative to the root; empty for the root.
+ */
+const nearestTsconfig = (root: string, dir: string): string => {
+  const parts = dir === '' ? [] : dir.split('/')
+
+  for (let depth = parts.length; depth > 0; depth--) {
+    const file = join(root, ...parts.slice(0, depth), 'tsconfig.json')
+
+    if (existsSync(file)) return file
+  }
+
+  return join(root, 'tsconfig.json')
 }
 
 /**
@@ -176,9 +191,9 @@ const within = (path: string, folder: string): boolean => path === folder || pat
 
 /**
  * TypeScript reads the package's main entry from its source, so it needs no build: the `"."`
- * export resolves, by the conditions TypeScript matches, to a `.ts` file that exists; or the root
- * tsconfig maps the package's name in `paths` to a source file that exists outside the folders its
- * types are built to. A `name/*` entry alone covers subpaths, not the package itself, so it does not count.
+ * export resolves, by the conditions TypeScript matches, to a `.ts` file that exists; or the
+ * consumer's tsconfig maps the package's name in `paths` to a source file that exists outside the
+ * folders its types are built to. A `name/*` entry alone covers subpaths, not the package itself, so it does not count.
  */
 const resolvesToSource = (
   root: string,
@@ -227,7 +242,8 @@ const dependencyNames = (manifest: unknown): string[] => {
 /**
  * The workspace packages that the root or another workspace package depends on, whose declared type
  * entry points do not all exist. `packages` are the package folders relative to the root. A package
- * whose main entry TypeScript reads from its source needs no build: see `resolvesToSource`.
+ * needs no build when every package that depends on it reads its main entry from source under its
+ * own nearest tsconfig.json, or the root's when it has none: see `resolvesToSource`.
  */
 export const unbuiltWorkspacePackages = (root: string, packages: readonly string[]): UnbuiltPackage[] => {
   const manifests = new Map(packages.map(dir => [dir, readJson<unknown>(join(root, dir, 'package.json'))]))
@@ -236,26 +252,46 @@ export const unbuiltWorkspacePackages = (root: string, packages: readonly string
   for (const [dir, manifest] of manifests)
     if (isRecord(manifest) && typeof manifest.name === 'string') byName.set(manifest.name, dir)
 
-  const depended = new Set(
-    [
-      ...dependencyNames(readJson<unknown>(join(root, 'package.json'))),
-      ...[...manifests].flatMap(([dir, manifest]) =>
-        // A package's dependency on itself is not one on another package.
-        dependencyNames(manifest).filter(name => byName.get(name) !== dir)
-      )
-    ].filter(name => byName.has(name))
-  )
+  // Each workspace package another one depends on, with the folders of its consumers: '' for the root.
+  const consumers = new Map<string, Set<string>>()
+  const consume = (consumer: string, manifest: unknown): void => {
+    // A package's dependency on itself is not one on another package.
+    for (const name of dependencyNames(manifest))
+      if (byName.has(name) && byName.get(name) !== consumer)
+        consumers.set(name, (consumers.get(name) ?? new Set()).add(consumer))
+  }
 
-  const resolution = rootResolution(root)
+  consume('', readJson<unknown>(join(root, 'package.json')))
+  for (const [dir, manifest] of manifests) consume(dir, manifest)
 
-  return [...depended].sort().flatMap(name => {
+  // Each consumer reads the package under its own tsconfig; each tsconfig is read once.
+  const resolutions = new Map<string, Resolution>()
+  const resolutionOf = (consumer: string): Resolution => {
+    const file = nearestTsconfig(root, consumer)
+    const known = resolutions.get(file)
+
+    if (known) return known
+
+    const resolution = configResolution(file)
+
+    resolutions.set(file, resolution)
+
+    return resolution
+  }
+
+  return [...consumers.keys()].sort().flatMap(name => {
     const dir = byName.get(name) ?? ''
+    const manifest = manifests.get(dir)
 
-    if (resolvesToSource(root, dir, name, manifests.get(dir), resolution)) return []
-
-    const missing = declaredTypes(manifests.get(dir)).filter(
-      entry => inside(entry) && !existsSync(join(root, dir, entry))
+    // It needs a build when any one consumer cannot read it from source.
+    if (
+      [...(consumers.get(name) ?? [])].every(consumer =>
+        resolvesToSource(root, dir, name, manifest, resolutionOf(consumer))
+      )
     )
+      return []
+
+    const missing = declaredTypes(manifest).filter(entry => inside(entry) && !existsSync(join(root, dir, entry)))
 
     return missing.length > 0 ? [{ name, dir, missing }] : []
   })

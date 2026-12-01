@@ -1,5 +1,5 @@
 import { mkdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { eslint } from '../src/engines/eslint/plan.ts'
 import { effectiveRules } from '../src/policy/levels.ts'
@@ -138,7 +138,7 @@ describe('the values of a policy', () => {
     // The message names the file by its full path.
     return loadPolicy(root).then(
       () => 'accepted',
-      (error: Error) => error.message.replace(`${root}/`, '')
+      (error: Error) => error.message.replace(`${root}${sep}`, '')
     )
   }
   const one = (problem: string): string => `pawl.config.json has a value pawl cannot use: ${problem}`

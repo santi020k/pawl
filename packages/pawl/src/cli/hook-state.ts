@@ -80,15 +80,28 @@ const privateDirectory = (dir: string, create: boolean): string | undefined => {
   return state.isDirectory() && privateOwner(state, uid) ? path : undefined
 }
 
+/**
+ * How a state file is opened. `append` adds to the end, so concurrent writers never lose a line;
+ * `replace` writes from the start and may truncate, which Windows refuses on an append-only handle.
+ */
+type Access = 'read' | 'append' | 'replace'
+
+const ACCESS_FLAGS: Record<Access, number> = {
+  read: constants.O_RDONLY,
+  append: constants.O_WRONLY | constants.O_APPEND,
+  replace: constants.O_WRONLY
+}
+
 /** Validate the opened inode before reading or changing it; never truncate through a path. */
 const withStateFile = <T>(
   dir: string,
   file: string,
-  write: boolean,
+  mode: Access,
   action: (descriptor: number, path: string) => T,
   retry = true
 ): T | undefined => {
   let descriptor: number | undefined
+  const write = mode !== 'read'
 
   try {
     const directory = privateDirectory(dir, write)
@@ -107,7 +120,7 @@ const withStateFile = <T>(
 
     if (before && (!before.isFile() || !privateOwner(before, uid) || before.nlink !== 1)) return undefined
 
-    const access = write ? constants.O_WRONLY | constants.O_APPEND : constants.O_RDONLY
+    const access = ACCESS_FLAGS[mode]
     const create = write && before === undefined ? constants.O_CREAT | constants.O_EXCL : 0
 
     try {
@@ -115,7 +128,7 @@ const withStateFile = <T>(
     } catch (error) {
       // Two edit hooks may create the same log together. Validate the winner's file on one retry.
       if (retry && create !== 0 && isRecord(error) && error.code === 'EEXIST')
-        return withStateFile(dir, file, write, action, false)
+        return withStateFile(dir, file, mode, action, false)
 
       throw error
     }
@@ -154,21 +167,21 @@ const stopFile = (dir: string, root: string, session: string): string => join(di
 export const recordEdits = (root: string, session: string, files: readonly string[], dir = HOOK_STATE_DIR): void => {
   if (files.length === 0) return
 
-  withStateFile(dir, editsFile(dir, root, session), true, descriptor => {
+  withStateFile(dir, editsFile(dir, root, session), 'append', descriptor => {
     appendFileSync(descriptor, files.map(file => `${file}\n`).join(''))
   })
 }
 
 /** The files the agent edited in this session, each once. */
 export const editedFiles = (root: string, session: string, dir = HOOK_STATE_DIR): string[] =>
-  withStateFile(dir, editsFile(dir, root, session), false, descriptor => {
+  withStateFile(dir, editsFile(dir, root, session), 'read', descriptor => {
     const lines = readFileSync(descriptor, 'utf8').split('\n')
 
     return [...new Set(lines.filter(line => line.length > 0))]
   }) ?? []
 
 export const readStopState = (root: string, session: string, dir = HOOK_STATE_DIR): StopState | undefined =>
-  withStateFile(dir, stopFile(dir, root, session), false, descriptor => {
+  withStateFile(dir, stopFile(dir, root, session), 'read', descriptor => {
     const value: unknown = JSON.parse(readFileSync(descriptor, 'utf8'))
 
     if (isRecord(value) && typeof value.rounds === 'number' && typeof value.signature === 'string') {
@@ -177,7 +190,9 @@ export const readStopState = (root: string, session: string, dir = HOOK_STATE_DI
   })
 
 export const writeStopState = (root: string, session: string, state: StopState, dir = HOOK_STATE_DIR): void => {
-  withStateFile(dir, stopFile(dir, root, session), true, descriptor => {
+  // Opened at the start of the file and not for appending: Windows refuses to truncate an
+  // append-only handle, and the write then begins where the truncated file now ends.
+  withStateFile(dir, stopFile(dir, root, session), 'replace', descriptor => {
     ftruncateSync(descriptor, 0)
     writeFileSync(descriptor, JSON.stringify(state))
   })
@@ -186,6 +201,6 @@ export const writeStopState = (root: string, session: string, state: StopState, 
 /** Forget the session once the agent has finished: its next turn starts with no edits. */
 export const clearSession = (root: string, session: string, dir = HOOK_STATE_DIR): void => {
   for (const file of [editsFile(dir, root, session), stopFile(dir, root, session)]) {
-    withStateFile(dir, file, false, (_descriptor, path) => unlinkSync(path))
+    withStateFile(dir, file, 'read', (_descriptor, path) => unlinkSync(path))
   }
 }

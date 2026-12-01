@@ -63,7 +63,8 @@ const lintInChild = (root: string, files: readonly string[]): Record<string, Lin
     const runner = new ESLint({ cwd: root, overrideConfigFile: true, overrideConfig: plan.config });
     const reports = await runner.lintFiles(files);
     console.log(JSON.stringify(Object.fromEntries(reports.map(report => [
-      report.filePath.slice(root.length + 1),
+      // As pawl keeps every path: ESLint gives a Windows path with backslashes.
+      report.filePath.slice(root.length + 1).replaceAll('\\\\', '/'),
       {
         fatal: report.messages.filter(message => message.fatal).map(message => message.message),
         rules: report.messages.map(message => message.ruleId)

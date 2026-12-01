@@ -22,6 +22,7 @@ import { toolset } from '../src/project/toolset.ts'
 import { doctor, formatDoctor } from '../src/report/doctor.ts'
 import { explainRule } from '../src/report/explain.ts'
 import { planInit } from '../src/setup/init.ts'
+import { withoutVerbatimPrefix } from '../src/utils/fs.ts'
 import { link, project, write } from './helpers.ts'
 
 const polyglot = (): string =>
@@ -269,6 +270,13 @@ describe('other languages: reports', () => {
     ])
   })
 
+  it('reads a Windows path without its verbatim prefix', () => {
+    expect(withoutVerbatimPrefix('\\\\?\\C:\\repo\\src\\lib.rs')).toBe('C:\\repo\\src\\lib.rs')
+    expect(withoutVerbatimPrefix('\\\\?\\UNC\\server\\share\\lib.rs')).toBe('\\\\server\\share\\lib.rs')
+    expect(withoutVerbatimPrefix('C:\\repo\\lib.rs')).toBe('C:\\repo\\lib.rs')
+    expect(withoutVerbatimPrefix('/repo/src/lib.rs')).toBe('/repo/src/lib.rs')
+  })
+
   it('reads rustfmt, at the first line each change touches', () => {
     const stdout = [
       'Diff in /repo/src/lib.rs:1:',
@@ -426,6 +434,9 @@ describe('other languages: paths the tools print', () => {
     expect(fromEngine(join(real, 'linked'), join(real, 'linked'), join(root, 'app/B.swift'))).toBe('app/B.swift')
     expect(fromEngine(root, root, join(real, 'linked/app/B.swift'))).toBe('app/B.swift')
     expect(fromEngine(root, root, join(real, 'real/A.swift'))).toBeUndefined()
+    // As rustfmt prints a path on Windows, where the prefix would make it no path at all.
+    if (process.platform === 'win32')
+      expect(fromEngine(root, root, `\\\\?\\${join(root, 'app/Link.swift')}`)).toBe('app/Link.swift')
   })
 })
 

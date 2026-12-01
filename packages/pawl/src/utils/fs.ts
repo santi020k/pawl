@@ -13,6 +13,17 @@ export const ancestors = (start: string): string[] => {
 /** A path with forward slashes, as pawl keeps every path. */
 export const toPosix = (path: string): string => (sep === '/' ? path : path.split(sep).join('/'))
 
+/**
+ * A Windows path without the verbatim prefix some tools print, as rustfmt prints
+ * `\\?\C:\repo\src\lib.rs`: `C:\repo\src\lib.rs`, and `\\?\UNC\server\share` as
+ * `\\server\share`. Any other path is returned as it is.
+ */
+export const withoutVerbatimPrefix = (path: string): string => {
+  if (path.startsWith('\\\\?\\UNC\\')) return `\\\\${path.slice('\\\\?\\UNC\\'.length)}`
+
+  return path.startsWith('\\\\?\\') ? path.slice('\\\\?\\'.length) : path
+}
+
 /** True when the path exists and is a regular file. */
 export const isFile = (path: string): boolean => {
   try {

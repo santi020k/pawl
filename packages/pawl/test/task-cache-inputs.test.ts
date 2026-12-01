@@ -5,7 +5,8 @@ import { analyzeTaskReachability } from '../src/project/task-reachability.ts'
 import { isRecord } from '../src/utils/json.ts'
 import { PACKAGE_ROOT, project, write } from './helpers.ts'
 
-const turbo = join(PACKAGE_ROOT, '../../node_modules/.bin/turbo')
+// Turbo's launcher is a Node script. Running it with Node works on every OS, where .bin holds a .cmd shim on Windows.
+const turbo = join(PACKAGE_ROOT, '../../node_modules/turbo/bin/turbo')
 const taskHash = (
   root: string,
   value: string,
@@ -13,7 +14,7 @@ const taskHash = (
   sandbox = 'sandbox-a',
   name = 'build'
 ): string => {
-  const text = execFileSync(turbo, ['run', name, '--dry=json'], {
+  const text = execFileSync(process.execPath, [turbo, 'run', name, '--dry=json'], {
     cwd: root,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],

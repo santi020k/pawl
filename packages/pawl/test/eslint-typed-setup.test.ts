@@ -1,0 +1,382 @@
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, symlinkSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { check } from '../src/check/check.ts'
+import { exitCode } from '../src/check/result.ts'
+import { outsideTsconfig, rootConfigFiles } from '../src/engines/eslint/default-project.ts'
+import { eslint as eslintEngine } from '../src/engines/eslint/engine.ts'
+import { crashingRuleWarnings } from '../src/engines/eslint/known-issues.ts'
+import { eslintPlan } from '../src/engines/eslint/plan.ts'
+import { mergeLayers } from '../src/index.ts'
+import { loadProject } from '../src/policy/project.ts'
+import { declaredTypes, unbuiltWorkspacePackages } from '../src/project/unbuilt.ts'
+import { doctor } from '../src/report/doctor.ts'
+import { pluginRoot } from './fixtures/eslint/plugins.ts'
+import { link, project, write } from './helpers.ts'
+
+const CRASHING = '@typescript-eslint/no-unsafe-class-instance-assignment'
+const FLOATING = 'export const later = Promise.resolve(1)\nPromise.resolve(2)\n'
+
+/** Make the fixture's typescript-eslint and TypeScript resolvable from a project, as after an install. */
+const linkTypescript = (root: string): void => {
+  mkdirSync(join(root, 'node_modules'), { recursive: true })
+
+  for (const name of ['typescript', 'typescript-eslint'])
+    symlinkSync(join(pluginRoot, 'node_modules', name), join(root, 'node_modules', name))
+}
+
+const tsRules = (config: readonly Record<string, unknown>[]): Record<string, unknown> => {
+  const block = config.find(entry => entry.name === 'pawl/typescript')
+  const rules = block?.rules
+
+  return typeof rules === 'object' && rules !== null ? { ...rules } : {}
+}
+
+const planFor = async (root: string, rules: Record<string, 'off' | 'warn' | 'error'> = {}) =>
+  eslintPlan({
+    root,
+    policy: mergeLayers([{ source: 'repo', input: { rules } }]),
+    biomeActive: false,
+    typescript: true,
+    pluginRoots: [pluginRoot]
+  })
+
+interface Linted {
+  fatal: string[]
+  rules: (string | null)[]
+}
+
+/**
+ * Lint files with the plan's config in a process of its own. typescript-eslint keeps one project
+ * service per process, made with the options of the first run, so each case needs a fresh one.
+ */
+const lintInChild = (root: string, files: readonly string[]): Record<string, Linted> => {
+  const script = `
+    import { eslintPlan, mergeLayers } from ${JSON.stringify(new URL('../src/index.ts', import.meta.url).href)};
+    import { pluginRoot } from ${JSON.stringify(new URL('./fixtures/eslint/plugins.ts', import.meta.url).href)};
+    import { ESLint } from ${JSON.stringify(new URL('../node_modules/eslint/lib/api.js', import.meta.url).href)};
+    const [root, files] = [process.argv[1], JSON.parse(process.argv[2])];
+    const policy = mergeLayers([{ source: 'repo', input: { rules: { '@typescript-eslint/no-floating-promises': 'error' } } }]);
+    const plan = await eslintPlan({ root, policy, biomeActive: false, typescript: true, pluginRoots: [pluginRoot] });
+    const runner = new ESLint({ cwd: root, overrideConfigFile: true, overrideConfig: plan.config });
+    const reports = await runner.lintFiles(files);
+    console.log(JSON.stringify(Object.fromEntries(reports.map(report => [
+      report.filePath.slice(root.length + 1),
+      {
+        fatal: report.messages.filter(message => message.fatal).map(message => message.message),
+        rules: report.messages.map(message => message.ruleId)
+      }
+    ]))));
+  `
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', script, root, JSON.stringify(files)], {
+    cwd: root,
+    encoding: 'utf8',
+    timeout: 60_000
+  })
+
+  expect(result.status, result.stderr).toBe(0)
+
+  return JSON.parse(result.stdout) as Record<string, Linted>
+}
+
+describe('the rule that overflows the stack in typescript-eslint 8.73 and later', () => {
+  const tsProject = (): string =>
+    project({
+      'package.json': { name: 'crashing-rule', type: 'module' },
+      'tsconfig.json': { compilerOptions: { strict: true, noEmit: true }, include: ['src'] },
+      'src/index.ts': 'export const one = 1\n'
+    })
+
+  it('is off in the typescript pack', async () => {
+    const plan = await planFor(tsProject())
+
+    expect(plan.activePacks).toContain('typescript')
+    expect(tsRules(plan.config)[CRASHING]).toBe('off')
+    // The rest of strictTypeChecked is still on.
+    expect(tsRules(plan.config)['@typescript-eslint/no-unsafe-assignment']).toBe('error')
+  })
+
+  it('runs when the policy turns it on', async () => {
+    const plan = await planFor(tsProject(), { [CRASHING]: 'error' })
+
+    expect(tsRules(plan.config)[CRASHING]).toBe('error')
+  })
+
+  it.each([
+    ['8.74.0', true],
+    ['8.73.0', true],
+    ['8.72.1', false]
+  ])('is a doctor warning with typescript-eslint %s when it is on: %s', (version, warned) => {
+    const root = project({
+      'node_modules/typescript-eslint/package.json': { name: 'typescript-eslint', version }
+    })
+
+    const warnings = crashingRuleWarnings(root, new Set([CRASHING]))
+
+    expect(warnings).toHaveLength(warned ? 1 : 0)
+    if (warned) expect(warnings[0]).toContain(`pin typescript-eslint to 8.72.1`)
+  })
+
+  it('is no warning while it is off, or without typescript-eslint', () => {
+    const root = project({
+      'node_modules/typescript-eslint/package.json': { name: 'typescript-eslint', version: '8.74.0' }
+    })
+
+    expect(crashingRuleWarnings(root, new Set(['@typescript-eslint/no-unsafe-assignment']))).toEqual([])
+    expect(crashingRuleWarnings(project(), new Set([CRASHING]))).toEqual([])
+  })
+
+  it('is a problem the doctor reports when the policy turns it on', async () => {
+    const root = project({
+      'package.json': { name: 'crashing-doctor', private: true, type: 'module' },
+      'tsconfig.json': { compilerOptions: { strict: true, noEmit: true }, include: ['src'] },
+      'pawl.config.json': { engine: 'eslint', rules: { [CRASHING]: 'error' } },
+      'src/index.ts': 'export const one = 1\n'
+    })
+
+    link(root, { eslint: true })
+    linkTypescript(root)
+
+    const report = await doctor(root)
+
+    expect(report.problems.some(line => line.startsWith(`${CRASHING} is on, and in typescript-eslint 8.74.0`))).toBe(
+      true
+    )
+
+    write(root, { 'pawl.config.json': { engine: 'eslint' } })
+
+    expect((await doctor(root)).problems.some(line => line.includes(CRASHING))).toBe(false)
+  }, 60_000)
+})
+
+describe('the type entry points of a workspace package', () => {
+  it('are its types, typings and the types conditions of its exports', () => {
+    expect(
+      declaredTypes({
+        types: './dist/index.d.ts',
+        typings: 'dist/index.d.ts',
+        exports: {
+          '.': { types: { import: './dist/index.d.mts', require: './dist/index.d.cts' }, import: './dist/index.js' },
+          './ui': [{ 'types@>=5.0': './dist/ui.d.ts' }, './dist/ui.js'],
+          './legacy': './dist/legacy.d.ts',
+          './features/*': { types: './dist/features/*.d.ts' },
+          './package.json': './package.json'
+        }
+      })
+    ).toEqual(['dist/index.d.ts', 'dist/index.d.mts', 'dist/index.d.cts', 'dist/ui.d.ts', 'dist/legacy.d.ts'])
+  })
+
+  it('are none for a package that declares none, or no manifest', () => {
+    expect(declaredTypes({ main: './dist/index.js' })).toEqual([])
+    expect(declaredTypes(undefined)).toEqual([])
+    expect(declaredTypes({ exports: 'dist/index.js' })).toEqual([])
+  })
+})
+
+/** A pnpm workspace where apps/web depends on two packages whose types are built to dist. */
+const workspace = (extra: Record<string, string | object> = {}): string =>
+  project({
+    'package.json': { name: 'repo', private: true, type: 'module' },
+    'pnpm-workspace.yaml': 'packages:\n  - apps/*\n  - packages/*\n',
+    'tsconfig.json': { compilerOptions: { strict: true, noEmit: true }, include: ['apps', 'packages'] },
+    'pawl.config.json': { engine: 'eslint', formatter: 'biome' },
+    'apps/web/package.json': {
+      name: '@acme/web',
+      private: true,
+      dependencies: { '@acme/core': 'workspace:*', '@acme/ui': 'workspace:*', '@acme/source': 'workspace:*' }
+    },
+    'apps/web/src/index.ts': "import { core } from '@acme/core'\n\nexport const value = core\n",
+    'packages/core/package.json': { name: '@acme/core', types: './dist/index.d.ts', main: './dist/index.js' },
+    'packages/core/src/index.ts': 'export const core = 1\n',
+    'packages/ui/package.json': {
+      name: '@acme/ui',
+      exports: { '.': { types: './dist/index.d.ts', import: './dist/index.js' } }
+    },
+    'packages/ui/src/index.ts': 'export const ui = 1\n',
+    // Types straight from the source need no build.
+    'packages/source/package.json': { name: '@acme/source', types: './src/index.ts' },
+    'packages/source/src/index.ts': 'export const source = 1\n',
+    // Nothing depends on this one, so its missing types change nothing.
+    'packages/unused/package.json': { name: '@acme/unused', types: './dist/index.d.ts' },
+    ...extra
+  })
+
+describe('workspace packages whose types are not built', () => {
+  it('are the ones another package depends on, with the files that are missing', () => {
+    const root = workspace()
+
+    expect(
+      unbuiltWorkspacePackages(root, ['apps/web', 'packages/core', 'packages/ui', 'packages/source', 'packages/unused'])
+    ).toEqual([
+      { name: '@acme/core', dir: 'packages/core', missing: ['dist/index.d.ts'] },
+      { name: '@acme/ui', dir: 'packages/ui', missing: ['dist/index.d.ts'] }
+    ])
+  })
+
+  it('are none once they are built', () => {
+    const root = workspace({
+      'packages/core/dist/index.d.ts': 'export declare const core: number\n',
+      'packages/ui/dist/index.d.ts': 'export declare const ui: number\n'
+    })
+
+    expect(unbuiltWorkspacePackages(root, ['apps/web', 'packages/core', 'packages/ui', 'packages/source'])).toEqual([])
+  })
+
+  it('stop ESLint with one setup problem that names them, when its rules read types', async () => {
+    const root = workspace()
+
+    link(root, { eslint: true })
+    linkTypescript(root)
+
+    const state = eslintEngine.inspect(await loadProject(root))
+
+    expect(state.runnable).toBe(false)
+    expect(state.issues).toHaveLength(1)
+    expect(state.issues[0]?.code).toBe('workspace-unbuilt')
+    expect(state.issues[0]?.message).toContain(
+      'Missing: @acme/core (packages/core: dist/index.d.ts), @acme/ui (packages/ui: dist/index.d.ts).'
+    )
+    expect(state.issues[0]?.fix).toBe('Build these packages first (@acme/core, @acme/ui), then check again.')
+
+    const result = await check({ root })
+
+    expect(result.setup.filter(issue => issue.code === 'workspace-unbuilt')).toHaveLength(1)
+    expect(result.commands.some(command => command.startsWith('eslint'))).toBe(false)
+    expect(result.findings.filter(finding => finding.engine === 'eslint')).toEqual([])
+    expect(exitCode(result)).toBe(2)
+
+    const report = await doctor(root)
+
+    expect(report.problems.some(line => line.startsWith('ESLint did not run: its type-aware rules need'))).toBe(true)
+  }, 60_000)
+
+  it('do not stop ESLint when its rules do not read types', async () => {
+    // Biome lints and no pack that reads types is named, so ESLint has no type-aware rule to run.
+    const root = workspace({ 'pawl.config.json': { engine: 'biome' } })
+
+    link(root, { eslint: true })
+    linkTypescript(root)
+
+    expect(eslintEngine.inspect(await loadProject(root))).toEqual({ runnable: true, issues: [] })
+  })
+
+  it('do not stop ESLint without typescript-eslint, whose absence is its own problem', async () => {
+    const root = workspace()
+
+    link(root, { eslint: true })
+
+    expect(eslintEngine.inspect(await loadProject(root))).toEqual({ runnable: true, issues: [] })
+  })
+})
+
+describe('root config files that no tsconfig includes', () => {
+  const CONFIGS = ['vitest.config.ts', 'playwright.config.mts', 'vite.config.cts']
+
+  const rootConfigs = (include: string[], configs: readonly string[] = CONFIGS): string =>
+    project({
+      'package.json': { name: 'root-configs', type: 'module' },
+      'tsconfig.json': { compilerOptions: { strict: true, noEmit: true }, include },
+      'src/index.ts': FLOATING,
+      ...Object.fromEntries(configs.map(file => [file, FLOATING]))
+    })
+
+  it('are the TypeScript configs at the root, but not the ones pawl already lints without types', () => {
+    const root = rootConfigs(['src'], [...CONFIGS, 'notes.ts', 'nested/vitest.config.ts'])
+
+    write(root, { 'pawl.config.ts': '', 'eslint.config.ts': '', '.hidden.config.ts': '' })
+
+    expect(rootConfigFiles(root)).toEqual(['playwright.config.mts', 'vite.config.cts', 'vitest.config.ts'])
+  })
+
+  it('leave out the files a tsconfig or a project it references includes', async () => {
+    expect(await outsideTsconfig(rootConfigs(['src']), [pluginRoot])).toEqual([
+      'playwright.config.mts',
+      'vite.config.cts',
+      'vitest.config.ts'
+    ])
+    expect(await outsideTsconfig(rootConfigs(['src', '*.ts', '*.mts', '*.cts']), [pluginRoot])).toEqual([])
+
+    const referenced = rootConfigs(['src'])
+
+    write(referenced, {
+      'tsconfig.json': { files: [], references: [{ path: './tsconfig.app.json' }, { path: './tsconfig.node.json' }] },
+      'tsconfig.app.json': { compilerOptions: { composite: true }, include: ['src'] },
+      'tsconfig.node.json': { compilerOptions: { composite: true }, include: ['vitest.config.ts'] }
+    })
+
+    expect(await outsideTsconfig(referenced, [pluginRoot])).toEqual(['playwright.config.mts', 'vite.config.cts'])
+  })
+
+  it('are none when TypeScript cannot be found to tell', async () => {
+    expect(await outsideTsconfig(rootConfigs(['src']))).toEqual([])
+  })
+
+  it.each([
+    ['outside the tsconfig', ['src']],
+    ['inside the tsconfig', ['src', '*.ts', '*.mts', '*.cts']]
+  ])(
+    'parse %s, with type information',
+    async (_, include) => {
+      const root = rootConfigs(include)
+      const plan = await planFor(root, { '@typescript-eslint/no-floating-promises': 'error' })
+      const block = plan.config.find(entry => entry.name === 'pawl/typescript')
+
+      expect(block?.languageOptions).toMatchObject({
+        parserOptions: {
+          projectService: include.length === 1 ? { allowDefaultProject: [...CONFIGS].sort() } : true,
+          tsconfigRootDir: root
+        }
+      })
+
+      const linted = lintInChild(root, [...CONFIGS, 'src/index.ts'])
+
+      for (const file of [...CONFIGS, 'src/index.ts']) {
+        expect(linted[file]?.fatal, file).toEqual([])
+        // The type-aware rule runs in each of them.
+        expect(linted[file]?.rules, file).toContain('@typescript-eslint/no-floating-promises')
+      }
+    },
+    60_000
+  )
+
+  it('past the default project limit, are linted without type information', async () => {
+    const configs = Array.from({ length: 10 }, (_, index) => `tool${index}.config.ts`)
+    const root = rootConfigs(['src'], configs)
+
+    write(root, Object.fromEntries(configs.map(file => [file, `${FLOATING}debugger\n`])))
+
+    const plan = await planFor(root, { '@typescript-eslint/no-floating-promises': 'error' })
+    const block = plan.config.find(entry => entry.name === 'pawl/typescript')
+    const sorted = [...configs].sort()
+
+    expect(block?.languageOptions).toMatchObject({
+      parserOptions: { projectService: { allowDefaultProject: sorted.slice(0, 8) } }
+    })
+
+    const linted = lintInChild(root, configs)
+
+    for (const file of configs) {
+      expect(linted[file]?.fatal, file).toEqual([])
+      expect(linted[file]?.rules.includes('@typescript-eslint/no-floating-promises'), file).toBe(
+        sorted.slice(0, 8).includes(file)
+      )
+      // The rules that need no types still run in the files past the limit.
+      expect(linted[file]?.rules, file).toContain('no-debugger')
+    }
+  }, 60_000)
+
+  it('get a hint from the doctor', async () => {
+    const root = rootConfigs(['src'])
+
+    write(root, { 'pawl.config.json': { engine: 'eslint' } })
+    link(root, { eslint: true })
+    linkTypescript(root)
+
+    const report = await doctor(root)
+
+    expect(report.limitations).toContain(
+      "playwright.config.mts, vite.config.cts, vitest.config.ts are in no tsconfig, so ESLint reads them with typescript-eslint's default project, which is slower. Add them to a tsconfig, such as a tsconfig.node.json the root tsconfig references."
+    )
+  }, 60_000)
+})

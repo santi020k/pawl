@@ -31,6 +31,10 @@ A monorepo often mixes stacks: a React app, a Vue admin, a Node API. A rule for 
 
 So React rules apply in the React app and nowhere else. The same goes for Next.js, React Native, Qwik, Solid, Vue, Svelte, Astro, Tailwind CSS, TanStack Query, Drizzle, Playwright and Turborepo. `pawl check` reports a package that starts using a new technology until `pawl sync` has been run. The policy's own [`overrides`](/reference/config/#overrides) come after the packages', so they win.
 
+## Packages that are built first
+
+When ESLint runs rules that need type information, the packages other packages import from must have their types on disk. A package whose `types` or `exports` point at `dist/*.d.ts` that does not exist yet stops ESLint with one setup problem that lists what to build, rather than thousands of findings about `any`. Build the packages first, in CI too. See [Troubleshooting](/guide/troubleshooting/#workspace-packages-are-not-built).
+
 ## Other languages in the repo
 
 A monorepo can hold more than JavaScript: a Cargo workspace, an iOS app, an Android app. Pawl finds them, keeps Biome, Oxlint and ESLint out of the files their tools write, such as Cargo's `target` folder and Xcode's asset catalogs, and can check them with Clippy, rustfmt, SwiftLint, SwiftFormat and ktlint under the same baseline. See [Rust, Swift and Kotlin](/guide/languages/).

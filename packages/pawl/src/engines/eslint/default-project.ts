@@ -1,0 +1,144 @@
+/**
+ * The root config files no tsconfig includes, such as `vitest.config.ts` or `playwright.config.ts`.
+ * typescript-eslint's project service cannot parse a file outside every TypeScript project, so pawl
+ * hands these to its default project (`allowDefaultProject`), within the limits it sets.
+ */
+import { type Dirent, existsSync, readdirSync, readFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { ESLINT_CONFIG_FILES, OXLINT_CONFIG_FILES, PAWL_CONFIG_FILES } from '../../project/config-files.ts'
+import { toPosix } from '../../utils/fs.ts'
+import { isRecord } from '../../utils/json.ts'
+import { importVia } from './load.ts'
+
+/**
+ * How many files typescript-eslint lets its default project match before it stops the run
+ * (`maximumDefaultProjectFileMatchCount_THIS_WILL_SLOW_DOWN_LINTING`). Pawl stays within it.
+ */
+export const DEFAULT_PROJECT_LIMIT = 8
+
+/** A TypeScript config file at the root: `vite.config.ts`, `vitest.config.mts`, `playwright.config.cts`. */
+const ROOT_CONFIG = /^[\w-][\w.-]*\.config\.[cm]?ts$/
+
+/** The config files pawl already lints without a TypeScript program, wherever they are. */
+const UNTYPED_ALREADY: ReadonlySet<string> = new Set([
+  ...PAWL_CONFIG_FILES,
+  ...ESLINT_CONFIG_FILES,
+  ...OXLINT_CONFIG_FILES
+])
+
+/** How deep pawl follows a tsconfig's project references. */
+const MAX_REFERENCE_DEPTH = 8
+
+/** The part of TypeScript's API pawl uses, with what it returns read as unknown. */
+interface TypeScriptApi {
+  sys: unknown
+  readConfigFile: (path: string, read: (path: string) => string | undefined) => unknown
+  parseJsonConfigFileContent: (
+    json: unknown,
+    host: unknown,
+    basePath: string,
+    existing?: undefined,
+    configFileName?: string
+  ) => unknown
+}
+
+const isTypeScriptApi = (value: unknown): value is TypeScriptApi =>
+  isRecord(value) &&
+  isRecord(value.sys) &&
+  typeof value.readConfigFile === 'function' &&
+  typeof value.parseJsonConfigFileContent === 'function'
+
+const readText = (path: string): string | undefined => {
+  try {
+    return readFileSync(path, 'utf8')
+  } catch {
+    return undefined
+  }
+}
+
+const isFile = (entry: Dirent): boolean => entry.isFile() || entry.isSymbolicLink()
+
+/** The TypeScript config files at the root that pawl does not already lint untyped, sorted. */
+export const rootConfigFiles = (root: string): string[] => {
+  let entries: Dirent[]
+
+  try {
+    entries = readdirSync(root, { withFileTypes: true })
+  } catch {
+    return []
+  }
+
+  return entries
+    .filter(entry => isFile(entry) && ROOT_CONFIG.test(entry.name) && !UNTYPED_ALREADY.has(entry.name))
+    .map(entry => entry.name)
+    .sort()
+}
+
+/** The tsconfig a project reference points at: the file itself, or the tsconfig.json in its folder. */
+const referenceConfig = (path: string): string => (path.endsWith('.json') ? path : join(path, 'tsconfig.json'))
+
+/**
+ * Every file the tsconfig at `path` and the projects it references include, as absolute paths with
+ * forward slashes. Undefined when TypeScript cannot read one of them.
+ */
+const projectFiles = (ts: TypeScriptApi, path: string): Set<string> | undefined => {
+  const files = new Set<string>()
+  const seen = new Set<string>()
+  const visit = (config: string, depth: number): boolean => {
+    if (seen.has(config) || depth > MAX_REFERENCE_DEPTH) return true
+
+    seen.add(config)
+
+    if (!existsSync(config)) return true
+
+    const read = ts.readConfigFile(config, readText)
+
+    if (!isRecord(read) || read.error !== undefined) return false
+
+    const parsed = ts.parseJsonConfigFileContent(read.config, ts.sys, dirname(config), undefined, config)
+
+    if (!isRecord(parsed) || !Array.isArray(parsed.fileNames)) return false
+
+    for (const file of parsed.fileNames) if (typeof file === 'string') files.add(toPosix(resolve(file)))
+
+    const references = Array.isArray(parsed.projectReferences) ? parsed.projectReferences : []
+
+    return references.every(
+      (reference: unknown) =>
+        !isRecord(reference) ||
+        typeof reference.path !== 'string' ||
+        visit(referenceConfig(resolve(dirname(config), reference.path)), depth + 1)
+    )
+  }
+
+  return visit(path, 0) ? files : undefined
+}
+
+/**
+ * The root config files that no TypeScript project includes, as names relative to the root. The
+ * project service looks for each file's nearest tsconfig.json: at the root, that is the root's own,
+ * and the projects it references. Empty when the project's TypeScript cannot answer, so no file is
+ * handed to the default project that a tsconfig also includes, which typescript-eslint refuses.
+ * TypeScript is looked up from the root, then from each of `others`.
+ */
+export const outsideTsconfig = async (root: string, others: readonly string[] = []): Promise<string[]> => {
+  const candidates = rootConfigFiles(root)
+
+  if (candidates.length === 0) return []
+
+  const loaded = await importVia(root, others, 'typescript')
+
+  if (!isTypeScriptApi(loaded.module)) return []
+
+  const files = projectFiles(loaded.module, join(root, 'tsconfig.json'))
+
+  if (!files) return []
+
+  return candidates.filter(name => !files.has(toPosix(resolve(root, name))))
+}
+
+/** The files the default project takes, and the ones past its limit, which are linted untyped. */
+export const splitDefaultProject = (files: readonly string[]): { allow: string[]; untyped: string[] } => ({
+  allow: files.slice(0, DEFAULT_PROJECT_LIMIT),
+  untyped: files.slice(DEFAULT_PROJECT_LIMIT)
+})

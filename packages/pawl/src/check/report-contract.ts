@@ -57,7 +57,8 @@ const SETUP_CODES: Record<SetupIssue['code'], true> = {
   'language-tool-missing': true,
   'since-unresolved': true,
   'baseline-unreadable': true,
-  'pawl-missing': true
+  'pawl-missing': true,
+  'workspace-unbuilt': true
 }
 
 const count = (value: unknown): value is number =>

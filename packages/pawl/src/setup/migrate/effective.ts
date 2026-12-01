@@ -10,7 +10,7 @@ import { getRule } from '../../catalog/rules.ts'
 import { listFiles } from '../../project/files.ts'
 import { WALK_SKIP } from '../../project/ignores.ts'
 import type { Level, OverrideInput, PolicyInput } from '../../types.ts'
-import { sameJson } from '../../utils/json.ts'
+import { isRecord, sameJson } from '../../utils/json.ts'
 import {
   type CoreRules,
   type EslintApi,
@@ -18,13 +18,17 @@ import {
   IMPORT_SORTING,
   isFormatting,
   rank,
+  splitName,
   toLevel
 } from './read.ts'
 
 /** A rule as one config sets it for one file. */
 interface Value {
   level: Level
+  /** The options as the config writes them. */
   options: unknown[]
+  /** The options with the rule's own defaults filled in, to compare what they mean. */
+  full?: unknown[]
 }
 
 type Values = Map<string, Value>
@@ -132,8 +136,13 @@ const sortedKeys = (value: unknown): unknown => {
 const sameOptions = (one: readonly unknown[], other: readonly unknown[]): boolean =>
   sameJson(sortedKeys(one), sortedKeys(other)) || (!hasOptions(one) && !hasOptions(other))
 
+/** A value as a key: two values that mean the same have the same key. */
+const valueKey = (value: Value): string =>
+  JSON.stringify(sortedKeys([value.level, value.level === 'off' ? [] : (value.full ?? value.options)]))
+
 const same = (one: Value, other: Value): boolean =>
-  one.level === other.level && (one.level === 'off' || sameOptions(one.options, other.options))
+  one.level === other.level &&
+  (one.level === 'off' || sameOptions(one.full ?? one.options, other.full ?? other.options))
 
 /** Rank a value so the strictest of a rule's names speaks for it. */
 const stricter = (one: Value, other: Value): boolean => rank(one.level) > rank(other.level)
@@ -145,11 +154,51 @@ interface Read {
 }
 
 /** The rules a config sets for one file, by policy name, without formatting and import ordering. */
+/** The `meta.defaultOptions` a rule declares, from ESLint's own rules or the plugin the config loaded. */
+const defaultsOf = (raw: string, config: EslintConfig, core: CoreRules): unknown[] | undefined => {
+  const { prefix, short } = splitName(raw)
+  const plugins: unknown = config.plugins
+  const plugin = prefix === '' || !isRecord(plugins) ? undefined : plugins[prefix]
+  const rules = isRecord(plugin) ? plugin.rules : undefined
+  let rule: unknown = isRecord(rules) ? rules[short] : undefined
+
+  if (prefix === '') rule = core?.get(raw)
+
+  const meta = isRecord(rule) ? rule.meta : undefined
+  const defaults = isRecord(meta) ? meta.defaultOptions : undefined
+
+  return Array.isArray(defaults) ? (defaults as unknown[]) : undefined
+}
+
+/**
+ * Options with the rule's defaults filled in, as ESLint does when the rule runs: `[]` and
+ * `[{ allowX: false }]` mean the same when `allowX` defaults to false.
+ */
+const withDefaults = (options: readonly unknown[], defaults: readonly unknown[] | undefined): unknown[] => {
+  if (!defaults) return [...options]
+
+  const length = Math.max(options.length, defaults.length)
+
+  return Array.from({ length }, (_, index) => {
+    const given = options[index]
+    const fallback = defaults[index]
+
+    if (given === undefined) return fallback
+
+    return isRecord(given) && isRecord(fallback) ? { ...fallback, ...given } : given
+  })
+}
+
 const readValues = (config: EslintConfig, core: CoreRules): Read => {
   const read: Read = { values: new Map(), formatting: new Set(), importSorting: new Set() }
 
   for (const [raw, entry] of Object.entries(config.rules ?? {})) {
-    const value: Value = { level: toLevel(entry), options: Array.isArray(entry) ? (entry.slice(1) as unknown[]) : [] }
+    const options = Array.isArray(entry) ? (entry.slice(1) as unknown[]) : []
+    const value: Value = {
+      level: toLevel(entry),
+      options,
+      full: withDefaults(options, defaultsOf(raw, config, core))
+    }
 
     if (isFormatting(raw, config, core)) {
       if (value.level !== 'off') read.formatting.add(raw)
@@ -336,7 +385,11 @@ export const compareEffective = async ({
 
     if (!adoptStandard || !wanted || !now || now.level === 'off') return wanted
 
-    if (same(wanted, now) || (wanted.level !== 'off' && !sameOptions(wanted.options, now.options))) return wanted
+    if (
+      same(wanted, now) ||
+      (wanted.level !== 'off' && !sameOptions(wanted.full ?? wanted.options, now.full ?? now.options))
+    )
+      return wanted
 
     if (!adopted.has(name)) adopted.set(name, { rule: name, old: wanted.level, standard: now.level })
 
@@ -393,7 +446,7 @@ export const compareEffective = async ({
 
       for (const index of defined) {
         const value = target[index] as Value
-        const key = JSON.stringify(sortedKeys(value))
+        const key = valueKey(value)
         const seen = counts.get(key)
 
         counts.set(key, { value, count: (seen?.count ?? 0) + 1 })
@@ -426,7 +479,7 @@ export const compareEffective = async ({
 
         for (const index of indexes) {
           const value = target[index] as Value
-          const key = JSON.stringify(sortedKeys(value))
+          const key = valueKey(value)
 
           tally.set(key, { value, count: (tally.get(key)?.count ?? 0) + 1 })
         }
@@ -605,7 +658,7 @@ export const compareEffective = async ({
 
       for (const other of ofKind) {
         const value = wantedValue(other, name) as Value
-        const id = JSON.stringify(sortedKeys(value))
+        const id = valueKey(value)
 
         tally.set(id, { value, count: (tally.get(id)?.count ?? 0) + 1 })
       }
@@ -615,7 +668,7 @@ export const compareEffective = async ({
 
       /** Place a fix once: one that changed nothing the first time will not the second. */
       const fix = (files: string[], tier: number, value: Value, indexes: number[]): void => {
-        const id = `${JSON.stringify(files)}\0${name}\0${JSON.stringify(sortedKeys(value))}`
+        const id = `${JSON.stringify(files)}\0${name}\0${valueKey(value)}`
 
         if (tried.has(id)) return
 
@@ -652,7 +705,28 @@ export const compareEffective = async ({
     }
   }
 
-  if (!classified) classify(await evaluate())
+  // A root level that leaves every file it was for still wrong changed nothing either, as with a
+  // type-aware rule pawl turns off in config files. Take it back too, and check once more.
+  const settled = await evaluate()
+  const stillWrong = new Set(settled.map(({ index, name }) => `${name}\0${index}`))
+  let prunedRoot = 0
+
+  for (const name of Object.keys(rules)) {
+    const meant = samples.flatMap((_, index) => {
+      const value = wantedValue(index, name)
+
+      return value && !same(value, before[index]?.get(name) ?? OFF) ? [index] : []
+    })
+
+    if (meant.length === 0 || !meant.every(index => stillWrong.has(`${name}\0${index}`))) continue
+
+    delete rules[name]
+    delete options[name]
+    ineffective.add(name)
+    prunedRoot += 1
+  }
+
+  if (prunedRoot > 0 || !classified) classify(prunedRoot > 0 ? await evaluate() : settled)
 
   // A rule a fix was taken back for, but that came out right in the end, needs no mention.
   for (const name of [...ineffective]) {
@@ -676,6 +750,6 @@ export const compareEffective = async ({
     adopted: [...adopted.values()].sort((a, b) => a.rule.localeCompare(b.rule)),
     formatting: [...formatting].sort(),
     importSorting: [...importSorting].sort(),
-    changed: changed.sort((a, b) => a.rule.localeCompare(b.rule))
+    changed: changed.filter(change => change.rule in rules).sort((a, b) => a.rule.localeCompare(b.rule))
   }
 }

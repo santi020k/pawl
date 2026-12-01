@@ -341,7 +341,7 @@ export const doctor = async (root: string): Promise<DoctorReport> => {
 
     engines.oxlint.notEnforced = wanted
 
-    const nodeTests = oxlintNodeTestHint(policy, detection)
+    const nodeTests = oxlintNodeTestHint(policy, detection, oxlintContextFor(detection, root))
 
     if (nodeTests) hints.push(nodeTests)
 

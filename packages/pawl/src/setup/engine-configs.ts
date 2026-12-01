@@ -7,6 +7,7 @@ import { BIOME_PRESET, type BiomeContext, biomeProjectConfig } from '../engines/
 import { BIOME_OWNERSHIP_FILE, biomeOwnership, ownsBiomeOverrides } from '../engines/biome/ownership.ts'
 import {
   biomeContextFor,
+  biomeOwnedGlobals,
   checkBiomeConfig,
   checkRuleFiles,
   inlineOverridesConflict,
@@ -35,7 +36,8 @@ const biomeWrite = (
   value: JsonRecord,
   previous: string | undefined,
   own: boolean,
-  summary: string
+  summary: string,
+  policyGlobals: readonly string[] = []
 ): SetupAction[] => {
   const path = join(root, file)
   const backup =
@@ -125,7 +127,7 @@ const biomeWrite = (
         if (!current || !sameJson(current.overrides ?? [], value.overrides ?? []))
           throw new Error(`${file} changed before ownership could be recorded. Run pawl sync again.`)
 
-        writeJson(join(root, BIOME_OWNERSHIP_FILE), biomeOwnership(file, value))
+        writeJson(join(root, BIOME_OWNERSHIP_FILE), biomeOwnership(file, value, policyGlobals))
       }
     })
   }
@@ -147,7 +149,15 @@ export const planBiomeConfig = (
   if (state.status === 'ok') return []
 
   if (state.status === 'missing')
-    return biomeWrite(root, file, biomeProjectConfig(policy, context), undefined, true, 'the pawl standard for Biome')
+    return biomeWrite(
+      root,
+      file,
+      biomeProjectConfig(policy, context),
+      undefined,
+      true,
+      'the pawl standard for Biome',
+      Object.keys(policy.globals)
+    )
 
   const previous = readFileSync(path, 'utf8')
   const { value, hasComments } = readJsonc<JsonRecord>(path)
@@ -174,7 +184,9 @@ export const planBiomeConfig = (
 
     const merged = syncBiomeGlobals(
       { ...mergeDeep(value, expected), extends: mergeExtends(expected.extends, value.extends) },
-      expected
+      expected,
+      biomeOwnedGlobals(root, file, value, policy),
+      value
     )
 
     if (owned && expected.overrides === undefined) delete merged.overrides
@@ -193,7 +205,8 @@ export const planBiomeConfig = (
       merged,
       previous,
       owned || !Array.isArray(value.overrides) || value.overrides.length === 0,
-      'bring it in line with the policy'
+      'bring it in line with the policy',
+      Object.keys(policy.globals)
     )
   }
 

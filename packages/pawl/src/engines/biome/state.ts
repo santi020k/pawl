@@ -14,7 +14,7 @@ import { isRecord, type Json, type JsonObject, type JsonRecord, readJsonc, sameJ
 import { toList } from '../../utils/list.ts'
 import { PACKAGE_NAME } from '../../version.ts'
 import { BIOME_PRESET, type BiomeContext, biomeProjectConfig, isRuleValue } from './config.ts'
-import { ownsBiomeOverrides } from './ownership.ts'
+import { ownsBiomeOverrides, recordedBiomeGlobals } from './ownership.ts'
 
 /** Biome reads the .gitignore when the policy wants it and there is a .gitignore or a git repo to read. */
 export const biomeVcs = (root: string, policy: Pick<Policy, 'gitignore'>): boolean =>
@@ -103,8 +103,20 @@ export const inlineOverridesConflict = (actual: JsonRecord, expected: JsonRecord
   expected.overrides !== undefined &&
   !sameJson(actual.overrides, expected.overrides)
 
-/** The global names pawl writes for a runtime. Any other name in `javascript.globals` is the project's own. */
+/** The global names pawl writes for a runtime. */
 const PAWL_GLOBALS = new Set(extraGlobals(RUNTIMES))
+
+/**
+ * The names in `javascript.globals` that pawl owns: those of every runtime, the policy's own, and
+ * the policy's own when pawl last wrote the file. Any other name is the project's, and stays.
+ */
+export const biomeOwnedGlobals = (
+  root: string,
+  file: string,
+  config: JsonRecord,
+  policy: Pick<Policy, 'globals'>
+): ReadonlySet<string> =>
+  new Set([...PAWL_GLOBALS, ...Object.keys(policy.globals), ...recordedBiomeGlobals(root, file, config)])
 
 const globalsOf = (config: JsonRecord): string[] => {
   const list = isRecord(config.javascript) ? config.javascript.globals : undefined
@@ -112,10 +124,10 @@ const globalsOf = (config: JsonRecord): string[] => {
   return Array.isArray(list) ? list.filter((name): name is string => typeof name === 'string') : []
 }
 
-/** The runtime globals pawl wrote, sorted. */
-const ownedGlobals = (config: JsonRecord): string[] =>
+/** The globals pawl owns in a config, sorted: the order of the list does not matter to Biome. */
+const ownedGlobals = (config: JsonRecord, owned: ReadonlySet<string>): string[] =>
   globalsOf(config)
-    .filter(name => PAWL_GLOBALS.has(name))
+    .filter(name => owned.has(name))
     .sort()
 
 const withoutGlobals = (config: JsonObject): JsonObject => {
@@ -127,11 +139,18 @@ const withoutGlobals = (config: JsonObject): JsonObject => {
 }
 
 /**
- * Put the runtime globals of `expected` into a biome.json, keeping the names the project added
- * itself. A runtime the project no longer uses takes its names with it.
+ * Put the globals of `expected` into a biome.json, keeping the names the project added itself. A
+ * runtime the project no longer uses, or a name the policy dropped, goes: `owned` names them.
+ * `previous` is the file before anything was merged into it.
  */
-export const syncBiomeGlobals = (config: JsonRecord, expected: JsonRecord): JsonRecord => {
-  const globals = [...globalsOf(config).filter(name => !PAWL_GLOBALS.has(name)), ...globalsOf(expected)]
+export const syncBiomeGlobals = (
+  config: JsonRecord,
+  expected: JsonRecord,
+  owned: ReadonlySet<string> = PAWL_GLOBALS,
+  previous: JsonRecord = config
+): JsonRecord => {
+  // The project's names come from the file as it was: merging in `expected` replaced the list.
+  const globals = [...globalsOf(previous).filter(name => !owned.has(name)), ...globalsOf(expected)]
   const javascript = isRecord(config.javascript) ? config.javascript : {}
   const { globals: _globals, ...rest } = javascript
   const next = globals.length > 0 ? { ...rest, globals } : rest
@@ -217,7 +236,8 @@ export const checkBiomeConfig = (root: string, policy: Policy, context: BiomeCon
 
   const present = extendsList(value)
   const extendsOk = (expectedExtends as Json[]).every(entry => present.includes(entry))
-  const globalsOk = sameJson(ownedGlobals(value), ownedGlobals(expected))
+  const owned = biomeOwnedGlobals(root, file, value, policy)
+  const globalsOk = sameJson(ownedGlobals(value, owned), ownedGlobals(expected, owned))
 
   const overridesOk = !ownedOverrides || sameJson(value.overrides ?? [], expected.overrides ?? [])
 

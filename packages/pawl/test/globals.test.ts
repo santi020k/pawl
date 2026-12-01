@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { check } from '../src/check/check.ts'
 import { biomeConfig, biomeProjectConfig } from '../src/engines/biome/config.ts'
@@ -8,8 +10,9 @@ import { loadPolicy } from '../src/policy/load.ts'
 import { mergeLayers } from '../src/policy/merge.ts'
 import { planInit } from '../src/setup/init.ts'
 import { applyPlan } from '../src/setup/plan.ts'
+import { planSync } from '../src/setup/sync.ts'
 import type { PolicyInput } from '../src/types.ts'
-import { link, PACKAGE_ROOT, project } from './helpers.ts'
+import { link, PACKAGE_ROOT, project, write } from './helpers.ts'
 
 const policyWith = (...inputs: PolicyInput[]) =>
   mergeLayers(inputs.map((input, index) => ({ source: `layer ${index + 1}`, input })))
@@ -168,5 +171,64 @@ describe('globals, with the real Biome', { timeout: 60_000 }, () => {
     expect(
       result.findings.filter(finding => finding.rule === 'no-undef').map(finding => [finding.file, finding.message])
     ).toEqual([['plugin/other.js', expect.stringContaining('__html__')]])
+  })
+})
+
+describe('globals in biome.json, after a policy change', { timeout: 60_000 }, () => {
+  const ready = async (globals: string[]): Promise<string> => {
+    const root = project({
+      'package.json': { name: 'fixture', private: true, type: 'module' },
+      'pawl.config.json': { globals }
+    })
+
+    link(root)
+    applyPlan(await planInit({ root, install: false, editor: false }))
+
+    return root
+  }
+  const written = (root: string): unknown =>
+    (JSON.parse(readFileSync(join(root, 'biome.json'), 'utf8')) as { javascript?: { globals?: unknown } }).javascript
+      ?.globals
+  const stale = async (root: string): Promise<string[]> =>
+    (await check({ root })).setup.map(issue => issue.code).filter(code => code === 'biome-config-stale')
+
+  it('go stale when the policy adds a name, and sync writes it', async () => {
+    const root = await ready(['figma'])
+
+    write(root, { 'pawl.config.json': { globals: ['figma', '__html__'] } })
+
+    expect(await stale(root)).toEqual(['biome-config-stale'])
+
+    applyPlan(await planSync(root))
+
+    expect(written(root)).toEqual(['figma', '__html__'])
+    expect(await stale(root)).toEqual([])
+  })
+
+  it('go stale when the policy drops a name pawl wrote, and sync takes it out', async () => {
+    const root = await ready(['figma', '__html__'])
+
+    write(root, { 'pawl.config.json': { globals: ['figma'] } })
+
+    expect(await stale(root)).toEqual(['biome-config-stale'])
+
+    applyPlan(await planSync(root))
+
+    expect(written(root)).toEqual(['figma'])
+    expect(await stale(root)).toEqual([])
+  })
+
+  it('stay in line when only the order changes, and keep a name the project added itself', async () => {
+    const root = await ready(['figma', '__html__'])
+    const config = JSON.parse(readFileSync(join(root, 'biome.json'), 'utf8')) as Record<string, unknown>
+
+    write(root, { 'biome.json': { ...config, javascript: { globals: ['myOwn', '__html__', 'figma'] } } })
+
+    expect(await stale(root)).toEqual([])
+
+    write(root, { 'pawl.config.json': { globals: ['figma', '__html__', 'counter'] } })
+    applyPlan(await planSync(root))
+
+    expect(written(root)).toEqual(['myOwn', 'figma', '__html__', 'counter'])
   })
 })

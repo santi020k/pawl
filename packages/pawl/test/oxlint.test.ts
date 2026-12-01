@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { getRule } from '../src/catalog/rules.ts'
 import { check } from '../src/check/check.ts'
@@ -13,10 +13,11 @@ import {
   oxlintConfig,
   oxlintContextFor,
   oxlintCovers,
-  oxlintNodeTestHint
+  oxlintNodeTestHint,
+  resolveTsgolint
 } from '../src/engines/oxlint/config.ts'
 import { OXLINT_RULES, OXLINT_VERSION, TSGOLINT_VERSION } from '../src/engines/oxlint/rules.ts'
-import { runOxlint } from '../src/engines/oxlint/run.ts'
+import { runOxlint, tsgolintProgram } from '../src/engines/oxlint/run.ts'
 import { defaultPolicy, mergeLayers } from '../src/policy/merge.ts'
 import { detect } from '../src/project/detect.ts'
 import { toolset } from '../src/project/toolset.ts'
@@ -260,6 +261,24 @@ describe('the rules that need type information', { timeout: 120_000 }, () => {
     expect(oxlintCovers(FLOATING)).toBe(false)
     expect(oxlintCovers(FLOATING, true)).toBe(true)
     expect(oxlintCovers('pawl/format', true)).toBe(false)
+  })
+
+  it('name the native tsgolint to Oxlint, which cannot start a Node launcher on Windows', () => {
+    const root = project({ 'package.json': { name: 'fixture', private: true } })
+
+    link(root, { tsgolint: true })
+
+    const launcher = resolveTsgolint(root) as string
+    const program = tsgolintProgram(launcher)
+
+    expect(launcher.endsWith('tsgolint.js')).toBe(true)
+    expect(basename(program)).toBe(process.platform === 'win32' ? 'tsgolint.exe' : 'tsgolint')
+    expect(basename(dirname(program))).toBe(`${process.platform}-${process.arch}`)
+
+    // A launcher that is gone is passed on as it is, for Oxlint to report.
+    const missing = join(root, 'node_modules/missing/tsgolint.js')
+
+    expect(tsgolintProgram(missing)).toBe(missing)
   })
 
   it("run in the real Oxlint, as findings under the standard's names, when tsgolint is installed", async () => {

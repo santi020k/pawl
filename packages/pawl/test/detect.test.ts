@@ -312,12 +312,14 @@ suite('detect', () => {
     const files = {
       'scripts/build.test.mjs': "import { test } from 'node:test'\n\ntest('x', () => {})\n",
       'scripts/multi.test.mjs': "import {\n  describe,\n  it\n} from 'node:test'\n",
+      'scripts/api.spec.mjs': "import { it } from 'node:test'\n",
       'tools/__tests__/cjs.test.cjs': "const { test } = require('node:test')\n",
       'src/sum.test.ts': "import { test } from 'vitest'\n",
       // A Vitest suite that only mentions the module in a string is not a node:test suite.
       'src/linter.test.ts': "import { test } from 'vitest'\n\nconst source = \"import 'node:test'\"\n",
       // Not a test file by its path, so its import is not looked for.
       'src/runner.mjs': "import { run } from 'node:test'\n",
+      'src/specimen.mjs': "import { run } from 'node:test'\n",
       'vendor/generated.test.mjs': "import { test } from 'node:test'\n"
     }
     const root = project({
@@ -326,6 +328,7 @@ suite('detect', () => {
     })
 
     expect(detect(root, { ignore: ['vendor/**'] }).nodeTests).toEqual([
+      'scripts/api.spec.mjs',
       'scripts/build.test.mjs',
       'scripts/multi.test.mjs',
       'tools/__tests__/cjs.test.cjs'

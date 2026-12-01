@@ -488,8 +488,11 @@ const detectWorkspaceTool = (root: string): WorkspaceTool | undefined => {
 
 const WORKSPACE_TOOL_NAMES: Record<WorkspaceTool, string> = { turbo: 'Turborepo', nx: 'Nx' }
 
-/** A script whose path names it a test: `a.test.mjs`, `a_test.js`, `test/a.js` or `__tests__/a.ts`. */
-const TEST_PATH = /(?:^|[/._-])tests?(?:[/._-]|$)/
+/**
+ * A script whose path names it a test: `a.test.mjs`, `a.spec.mjs`, `a_test.js`, `test/a.js` or
+ * `__tests__/a.ts`.
+ */
+const TEST_PATH = /(?:^|[/._-])(?:tests?|spec)(?:[/._-]|$)/
 const SCRIPT_FILE = /\.[cm]?[jt]sx?$/
 
 /** A test file larger than this is generated or a fixture, not a suite to look into. */

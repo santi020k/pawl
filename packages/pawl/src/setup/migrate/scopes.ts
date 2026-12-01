@@ -31,6 +31,10 @@ export interface MigrationScopes {
   rules: Side['rules']
   /** What the scopes could not carry, each with what to do about it. The rest is migrated. */
   leftOut: string[]
+  /** What only replaying the entries in order leaves out: a comparison by effect does not need these. */
+  replayLeftOut: string[]
+  /** How many entries are scoped to some files: a replay carries each one. */
+  scopedEntries: number
 }
 
 const refuse = (reason: string): never => {
@@ -245,6 +249,8 @@ export const readMigrationScopes = async (
   const names = new Set<string>()
   const rules: Side['rules'] = new Map()
   const leftOut: string[] = []
+  const replayLeftOut: string[] = []
+  let scopedEntries = 0
   /** Scoped entries whose parser, globals, settings or processor were not carried, by key. */
   const reading = new Map<string, string[]>()
   const scopedFormatting = new Set<string>()
@@ -271,6 +277,8 @@ export const readMigrationScopes = async (
     const ownRules = isRecord(config.rules) ? config.rules : {}
     const localIgnores = 'ignores' in config
     const scoped = 'files' in config || base !== '' || localIgnores
+
+    if (scoped) scopedEntries += 1
 
     // An inline comment the old config refused could weaken a rule once that option is gone.
     if (scoped && 'linterOptions' in config) return refuse('scoped linterOptions need manual migration')
@@ -326,7 +334,7 @@ export const readMigrationScopes = async (
     }
 
     if (looser.length > 0)
-      leftOut.push(
+      replayLeftOut.push(
         `The entry ${label(config, index)} skips ${some(realIgnores)}, which an override cannot. Its stricter levels now cover those files too, and its looser ones (${some(looser)}) were left out. Add an override for the files that should be looser.`
       )
 
@@ -423,12 +431,12 @@ export const readMigrationScopes = async (
   }
 
   if (guessed.size > 0)
-    leftOut.push(
+    replayLeftOut.push(
       `${plural(guessed.size, 'rule')} (${some([...guessed].sort())}) changed only their level in an entry whose files had different options before it, so their options depend on the file. The overrides use the options set last. Check them, and set the options in each override where they should differ.`
     )
 
   if (aliases.size > 0)
-    leftOut.push(
+    replayLeftOut.push(
       `${plural(aliases.size, 'rule')} (${some([...aliases].sort())}) had two names at different levels in one entry, such as a core rule and its typescript-eslint twin. Pawl has one rule for both, so the overrides keep the stricter level. Check them under "overrides".`
     )
 
@@ -439,5 +447,5 @@ export const readMigrationScopes = async (
     if (def) names.add(def.name)
   }
 
-  return { names, overrides: mergeAdjacent(withoutRepeats(overrides)), rules, leftOut }
+  return { names, overrides: mergeAdjacent(withoutRepeats(overrides)), rules, leftOut, replayLeftOut, scopedEntries }
 }

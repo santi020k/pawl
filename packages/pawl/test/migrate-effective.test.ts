@@ -1,0 +1,172 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { ESLint } from 'eslint'
+import { describe, expect, it } from 'vitest'
+import { eslintPlan } from '../src/engines/eslint/plan.ts'
+import { resolvePolicy } from '../src/policy/load.ts'
+import { allTechnologies, detect, packageTechnologies, technologies } from '../src/project/detect.ts'
+import { MIGRATION_REPORT } from '../src/setup/migrate/migration.ts'
+import { planMigrate } from '../src/setup/migrate/plan.ts'
+import { applyPlan } from '../src/setup/plan.ts'
+import { isRecord } from '../src/utils/json.ts'
+import { link, project } from './helpers.ts'
+
+/**
+ * A flat config shaped like `defineConfig({ projects })` from @santi020k/eslint-config-basic: the
+ * same layer of entries for the root and again for each project, with the project's files written
+ * from the root, scoped language options, a scoped formatting rule, local ignores for code blocks,
+ * and the few settings each project changes. The real package is not a dependency of this repo, so
+ * the layer is written out here the way that package flattens it.
+ */
+const CONFIG = `const layer = (dir, own = {}) => {
+  const at = pattern => (dir === '' ? pattern : dir + '/' + pattern)
+  const scripts = ['**/*.js', '**/*.mjs', '**/*.cjs'].map(at)
+
+  return [
+    { name: 'eslint-config-basic/default-ignores', ignores: [at('**/coverage/**')] },
+    { name: 'eslint-config-basic/commonjs', files: [at('**/*.cjs')], languageOptions: { sourceType: 'commonjs' } },
+    { name: '@eslint/js/recommended', files: scripts, rules: { 'no-debugger': 'error', 'no-unused-vars': 'error', 'no-empty': 'error' } },
+    { name: '@eslint/js/recommended/slots', files: ['**/*.vue', '**/*.svelte'].map(at), rules: { 'no-debugger': 'error' } },
+    { name: 'eslint-config/plugins-rules', files: scripts, languageOptions: { globals: { window: 'readonly' } }, rules: { eqeqeq: 'error', 'no-var': 'error', 'prefer-const': 'error', 'no-alert': 'warn' } },
+    { name: 'stylistic/recommended', files: scripts, rules: { semi: ['error', 'never'], quotes: ['error', 'single'] } },
+    { name: 'eslint-config-typescript/type-checked-rules', files: scripts, ignores: ['**/*.md/*.js'], rules: { 'no-console': 'warn' } },
+    { name: 'eslint-config/best-practices', files: scripts, rules: { 'no-eval': 'error', 'no-with': 'error' } },
+    { name: 'eslint-config-basic/test-file-overrides', files: ['**/*.test.js'].map(at), rules: { 'no-console': 'off', 'no-empty': 'off' } },
+    { name: 'eslint-config-basic/scripts-overrides', files: ['**/scripts/**/*.js'].map(at), rules: { 'no-console': 'off' } },
+    { name: 'eslint-config/eslint-config-file-overrides', files: ['**/eslint.config.js'].map(at), rules: { 'no-unused-vars': 'off' } },
+    ...(Object.keys(own).length > 0 ? [{ name: 'project/own', files: scripts, rules: own }] : [])
+  ]
+}
+
+export default [
+  ...layer(''),
+  ...layer('apps/web', { 'no-alert': 'error' }),
+  ...layer('apps/api'),
+  ...layer('packages/ui', { 'no-console': 'off' }),
+  ...layer('packages/core')
+]
+`
+
+const PROJECTS = ['apps/web', 'apps/api', 'packages/ui', 'packages/core']
+
+const fixture = (): string => {
+  const files: Record<string, string | object> = {
+    'package.json': { name: 'effective-workspace', private: true, type: 'module' },
+    'pnpm-workspace.yaml': 'packages:\n  - apps/*\n  - packages/*\n',
+    'eslint.config.js': CONFIG,
+    'scripts/build.js': 'export const build = 1\n'
+  }
+
+  for (const dir of PROJECTS) {
+    files[`${dir}/package.json`] = { name: dir.replace('/', '-'), type: 'module' }
+    files[`${dir}/src/index.js`] = 'export const value = 1\n'
+    files[`${dir}/src/index.test.js`] = 'export const test = 1\n'
+  }
+
+  const root = project(files)
+
+  link(root, { eslint: true })
+
+  return root
+}
+
+const RANK = { off: 0, warn: 1, error: 2 } as const
+
+/** A rule's level as ESLint resolves it for a file. */
+const level = async (engine: ESLint, file: string, rule: string): Promise<keyof typeof RANK> => {
+  const config: unknown = await engine.calculateConfigForFile(file)
+  const value = isRecord(config) && isRecord(config.rules) ? config.rules[rule] : undefined
+  const severity: unknown = Array.isArray(value) ? value[0] : value
+
+  if (severity === 2 || severity === 'error') return 'error'
+
+  return severity === 1 || severity === 'warn' ? 'warn' : 'off'
+}
+
+const RULES = [
+  'no-debugger',
+  'no-unused-vars',
+  'no-empty',
+  'eqeqeq',
+  'no-var',
+  'prefer-const',
+  'no-alert',
+  'no-console',
+  'no-eval',
+  'no-with'
+]
+
+describe('migrating a config too scoped to replay', { timeout: 120_000 }, () => {
+  it('compares by effect and writes a short policy that is never looser on any sample', async () => {
+    const root = fixture()
+    const before = new ESLint({ cwd: root })
+    const migration = await planMigrate({ root })
+    const policy = await resolvePolicy(migration.policy, join(root, 'pawl.config.ts'))
+    const detection = detect(root)
+    // As migrate compares: ESLint runs every rule, with each package's own technologies.
+    const { config } = await eslintPlan({
+      root,
+      policy,
+      biomeActive: false,
+      typescript: detection.typescript,
+      technologies: allTechnologies(detection),
+      sharedTechnologies: technologies(detection),
+      packages: Object.fromEntries(
+        detection.workspace.packages.map(dir => [
+          dir,
+          {
+            technologies: packageTechnologies(detection)[dir] ?? [],
+            dependencies: detection.workspace.dependencies[dir] ?? []
+          }
+        ])
+      ),
+      dependencies: detection.dependencies
+    })
+    const after = new ESLint({ cwd: root, overrideConfigFile: true, overrideConfig: config })
+
+    // 5 copies of a 12-entry layer would replay as dozens of overrides.
+    expect(migration.effective?.entries).toBeGreaterThan(24)
+    expect(migration.policy.overrides?.length ?? 0).toBeLessThanOrEqual(15)
+    expect(migration.effective?.samples).toBe(migration.samples.length)
+
+    const files = [...PROJECTS.flatMap(dir => [`${dir}/src/index.js`, `${dir}/src/index.test.js`]), 'scripts/build.js']
+
+    for (const file of files) {
+      for (const rule of RULES) {
+        const old = await level(before, file, rule)
+
+        expect(RANK[await level(after, file, rule)], `${file}: ${rule}`).toBeGreaterThanOrEqual(RANK[old])
+      }
+    }
+
+    // What each project changes is kept for that project only.
+    expect(await level(after, 'apps/web/src/index.js', 'no-alert')).toBe('error')
+    expect(await level(after, 'apps/api/src/index.js', 'no-alert')).toBe(
+      await level(before, 'apps/api/src/index.js', 'no-alert')
+    )
+    expect(await level(after, 'packages/ui/src/index.js', 'no-console')).toBe('off')
+    expect(await level(after, 'packages/core/src/index.js', 'no-console')).toBe('warn')
+    expect(await level(after, 'apps/api/src/index.test.js', 'no-console')).toBe('off')
+  })
+
+  it('reports what it compared, grouped and counted, and what it left out', async () => {
+    const root = fixture()
+    const migration = await planMigrate({ root })
+    const leftOut = migration.leftOut.join('\n')
+
+    expect(leftOut).toContain('set languageOptions')
+    expect(leftOut).toContain('formatting or import ordering')
+    // Replaying entry by entry needs these notes; comparing by effect does not.
+    expect(leftOut).not.toContain('looser ones')
+    expect(migration.notes.some(note => note.startsWith('Compared the old config with pawl on'))).toBe(true)
+
+    applyPlan(migration)
+
+    const report = readFileSync(join(root, MIGRATION_REPORT), 'utf8')
+
+    expect(report).toContain('## Compared by effect')
+    expect(report).toContain('Rules that already match pawl for every sample')
+    expect(report).toContain('## Left out')
+    expect(report.match(/^- /gm)?.length ?? 0).toBeLessThan(80)
+  })
+})

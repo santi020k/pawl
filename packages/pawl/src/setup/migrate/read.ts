@@ -34,7 +34,7 @@ export interface EslintConfig {
   plugins?: Record<string, { rules?: Record<string, { meta?: { type?: string } }> }>
 }
 
-interface EslintApi {
+export interface EslintApi {
   calculateConfigForFile: (file: string) => Promise<EslintConfig | undefined>
 }
 

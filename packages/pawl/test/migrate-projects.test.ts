@@ -190,7 +190,7 @@ export default [
     expect(scopes.overrides).toEqual([
       { files: ['/apps/web/**/*.js'], rules: { 'no-unused-vars': 'error' }, options: { 'no-unused-vars': [] } }
     ])
-    expect(scopes.leftOut.join('\n')).toContain('no-unused-vars')
+    expect(scopes.replayLeftOut.join('\n')).toContain('no-unused-vars')
   })
 
   it('no longer stops at basePath or local ignores', async () => {

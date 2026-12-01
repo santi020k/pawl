@@ -60,4 +60,29 @@ export interface MigratePlan {
    * carries the rest, so it is partial when this is not empty.
    */
   leftOut: string[]
+  /**
+   * Set when the old config was too scoped to replay entry by entry, as `defineConfig({ projects })`
+   * from @santi020k/eslint-config-basic is: it was compared with pawl by its effect on sample files.
+   */
+  effective?: EffectiveSummary
+}
+
+/** How a comparison by effect went, for the report. */
+export interface EffectiveSummary {
+  /** The file-scoped entries of the old config, which a replay would have carried one by one. */
+  entries: number
+  samples: number
+  folders: number
+  /** Rules that already matched pawl for every sampled file. */
+  same: number
+  /** Rules whose old levels or options the policy carries. */
+  carried: number
+  rootRules: number
+  overrides: number
+  /** Exact overrides added where the compact ones were looser than before. */
+  fixes: number
+  /** Rules pawl now runs stricter than the old config did for some sampled file. */
+  stricter: string[]
+  /** Rules the old config ran on some sampled file that pawl does not run there, such as type-aware rules inside .astro files. */
+  elsewhere: string[]
 }

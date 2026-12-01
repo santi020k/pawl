@@ -24,6 +24,28 @@ export const reportFile = (plan: Omit<MigratePlan, 'actions'>, backup: string | 
     `- ${plan.importSorting.length} import ordering rules, now done by import sorting.`,
     `- ${plan.added.length} rules the pawl standard and its packs add. Their existing findings go into the baseline.`,
     '',
+    ...(plan.effective
+      ? [
+          '## Compared by effect',
+          '',
+          `The old config scoped ${plan.effective.entries} entries to files, too many to replay one by one. Pawl linted ${plural(plan.effective.samples, 'sample file')}, one of each kind in each of ${plural(plan.effective.folders, 'folder')}, with the old config and with pawl, and kept only what differs.`,
+          '',
+          '| What | Count |',
+          '| --- | --- |',
+          `| Rules that already match pawl for every sample: its standard, its packs, or the frameworks it detects in each folder | ${plan.effective.same} |`,
+          `| Rules whose levels or options the policy keeps | ${plan.effective.carried} |`,
+          `| Of those, set for the whole repo under \`rules\` | ${plan.effective.rootRules} |`,
+          `| Overrides they need | ${plan.effective.overrides} |`,
+          `| Exact overrides added where a broader one came out looser | ${plan.effective.fixes} |`,
+          `| Formatting rules, now done by the formatter | ${plan.formatting.length} |`,
+          `| Import ordering rules, now done by import sorting | ${plan.importSorting.length} |`,
+          `| Rules pawl runs stricter than before for some sample | ${plan.effective.stricter.length} |`,
+          `| Rules pawl does not run on some kind of file the old config ran them on | ${plan.effective.elsewhere.length} |`,
+          '',
+          'No sampled file is checked less strictly than before by a rule pawl runs on it. A file of a kind no folder had a sample of follows the override for its folder, or the root.',
+          ''
+        ]
+      : []),
     '## Levels kept from the old config',
     '',
     'These are in `rules` in the policy file. Delete a line to take the standard level.',
@@ -50,9 +72,11 @@ export const reportFile = (plan: Omit<MigratePlan, 'actions'>, backup: string | 
       : []),
     ...(plan.policy.overrides?.length
       ? [
-          '## Ordered rule scopes',
+          plan.effective ? '## Overrides' : '## Ordered rule scopes',
           '',
-          'These entries are in `overrides` in the policy, in their original order. Later matching entries win. The patterns also apply to files added after migration.',
+          plan.effective
+            ? 'These entries are in `overrides` in the policy, broadest first. Later matching entries win. The patterns also apply to files added after migration.'
+            : 'These entries are in `overrides` in the policy, in their original order. Later matching entries win. The patterns also apply to files added after migration.',
           '',
           '| Files | Rule levels | Rules with options |',
           '| --- | --- | --- |',

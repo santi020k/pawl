@@ -7,10 +7,17 @@ import { check } from '../src/check/check.ts'
 import { exitCode } from '../src/check/result.ts'
 import { BIOME_PRESET } from '../src/engines/biome/config.ts'
 import { eslintPlan } from '../src/engines/eslint/plan.ts'
-import { checkOxlintConfig, mergeOxlintConfig, oxlintConfig, oxlintCovers } from '../src/engines/oxlint/config.ts'
+import {
+  checkOxlintConfig,
+  mergeOxlintConfig,
+  oxlintConfig,
+  oxlintContextFor,
+  oxlintCovers
+} from '../src/engines/oxlint/config.ts'
 import { OXLINT_RULES, OXLINT_VERSION, TSGOLINT_VERSION } from '../src/engines/oxlint/rules.ts'
 import { runOxlint } from '../src/engines/oxlint/run.ts'
 import { defaultPolicy, mergeLayers } from '../src/policy/merge.ts'
+import { detect } from '../src/project/detect.ts'
 import { toolset } from '../src/project/toolset.ts'
 import { doctor } from '../src/report/doctor.ts'
 import { planInit } from '../src/setup/init.ts'
@@ -397,5 +404,49 @@ describe('the rules that need type information', { timeout: 120_000 }, () => {
 
     expect(wanted(without)).toContain('@typescript-eslint/prefer-optional-chain')
     expect(wanted(covered)).not.toContain('@typescript-eslint/prefer-optional-chain')
+  })
+})
+
+describe('Oxlint and node:test suites', () => {
+  const suites = {
+    'package.json': { name: 'fixture', private: true, type: 'module', devDependencies: { vitest: '^4.0.0' } },
+    'scripts/build.test.mjs':
+      "import { test } from 'node:test'\nimport assert from 'node:assert/strict'\n\ntest('works', () => {\n  assert.equal(1, 1)\n})\n",
+    'src/sum.test.js': "import { test } from 'vitest'\n\ntest('missing assertion', () => {})\n"
+  }
+
+  it('keeps Vitest rules out of the files that import node:test, and on the Vitest suites', async () => {
+    const root = project(suites)
+
+    link(root)
+    write(root, { '.oxlintrc.json': oxlintConfig(defaultPolicy(), oxlintContextFor(detect(root))) })
+
+    const { findings } = await runOxlint({ root })
+
+    expect(findings.filter(finding => finding.rule === 'vitest/expect-expect').map(finding => finding.file)).toEqual([
+      'src/sum.test.js'
+    ])
+  }, 60_000)
+
+  it('lets an explicit testRunners entry decide over detection', () => {
+    const context = oxlintContextFor(detect(project(suites)))
+    const overrides = (policy: ReturnType<typeof defaultPolicy>) =>
+      (oxlintConfig(policy, context) as { overrides?: { files: string[]; rules: Record<string, unknown> }[] })
+        .overrides ?? []
+
+    expect(context.nodeTests).toEqual(['./scripts/build.test.mjs'])
+    expect(overrides(defaultPolicy())).toContainEqual({
+      files: ['scripts/build.test.mjs'],
+      rules: { 'vitest/expect-expect': 'off' }
+    })
+
+    const declared = mergeLayers([{ source: 'repo', input: { testRunners: { vitest: ['**/*.test.{js,mjs}'] } } }])
+
+    expect(overrides(declared).some(override => override.files.includes('scripts/build.test.mjs'))).toBe(false)
+
+    const node = mergeLayers([{ source: 'repo', input: { testRunners: { node: ['tools/**'] } } }])
+
+    expect(overrides(node)).toContainEqual({ files: ['tools/**'], rules: { 'vitest/expect-expect': 'off' } })
+    expect(overrides(node).some(override => override.files.includes('scripts/build.test.mjs'))).toBe(false)
   })
 })

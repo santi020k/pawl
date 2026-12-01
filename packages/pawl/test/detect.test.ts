@@ -6,6 +6,7 @@ import {
   describe,
   detect,
   filePacks,
+  importsNodeTest,
   needsEslint,
   packageTechnologies,
   technologies
@@ -305,5 +306,46 @@ suite('detect', () => {
 
     expect(some.frameworks).toEqual(['react'])
     expect(allTechnologies(some)).toEqual(['react'])
+  })
+
+  it('finds the test files that import node:test where another runner is installed', () => {
+    const files = {
+      'scripts/build.test.mjs': "import { test } from 'node:test'\n\ntest('x', () => {})\n",
+      'scripts/multi.test.mjs': "import {\n  describe,\n  it\n} from 'node:test'\n",
+      'tools/__tests__/cjs.test.cjs': "const { test } = require('node:test')\n",
+      'src/sum.test.ts': "import { test } from 'vitest'\n",
+      // A Vitest suite that only mentions the module in a string is not a node:test suite.
+      'src/linter.test.ts': "import { test } from 'vitest'\n\nconst source = \"import 'node:test'\"\n",
+      // Not a test file by its path, so its import is not looked for.
+      'src/runner.mjs': "import { run } from 'node:test'\n",
+      'vendor/generated.test.mjs': "import { test } from 'node:test'\n"
+    }
+    const root = project({
+      'package.json': { name: 'repo', devDependencies: { vitest: '^4.0.0' } },
+      ...files
+    })
+
+    expect(detect(root, { ignore: ['vendor/**'] }).nodeTests).toEqual([
+      'scripts/build.test.mjs',
+      'scripts/multi.test.mjs',
+      'tools/__tests__/cjs.test.cjs'
+    ])
+    // With no Vitest or Jest there is nothing to keep the files from, so the files are not read.
+    expect(detect(project({ 'package.json': { name: 'repo' }, ...files })).nodeTests).toEqual([])
+    expect(detect(root, { detect: { enabled: false } }).nodeTests).toEqual([])
+  })
+
+  it('reads imports of node:test line by line, in linear time', () => {
+    expect(importsNodeTest('import test from "node:test"')).toBe(true)
+    expect(importsNodeTest("export { test } from 'node:test'")).toBe(true)
+    expect(importsNodeTest("// import { test } from 'node:test'")).toBe(false)
+    expect(importsNodeTest('expect(code).toContain("from \'node:test\'")')).toBe(false)
+    expect(importsNodeTest("import { test } from 'node:testing'")).toBe(false)
+
+    const long = `import ${'{ a, '.repeat(200_000)}`
+    const started = performance.now()
+
+    expect(importsNodeTest(long)).toBe(false)
+    expect(performance.now() - started).toBeLessThan(1000)
   })
 })

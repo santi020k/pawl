@@ -4,7 +4,7 @@ import { IMPORTS_RULE, importRestrictions } from '../../catalog/guards.ts'
 import { getRule, isGated, isLanguageRule, scopedRule, type Technology } from '../../catalog/rules.ts'
 import { extraGlobals, oxlintEnv } from '../../catalog/runtimes.ts'
 import { effectiveRules, overrideRules, type RuleContext } from '../../policy/levels.ts'
-import { testRunnerFiles } from '../../policy/test-runners.ts'
+import { testRunnerExclusions, testRunnerFiles } from '../../policy/test-runners.ts'
 import { OXLINT_CONFIG_FILE } from '../../project/config-files.ts'
 import { type Detection, packageTechnologies, technologies as repoTechnologies } from '../../project/detect.ts'
 import {
@@ -14,7 +14,7 @@ import {
   orderedEngineScopes,
   toEngineGlob
 } from '../../project/ignores.ts'
-import { type Level, type Policy, type Runtime, type SetupIssue } from '../../types.ts'
+import type { Level, Policy, Runtime, SetupIssue } from '../../types.ts'
 import { ancestors } from '../../utils/fs.ts'
 import { isRecord, readJson, readJsonc, sameJson, sortKeys } from '../../utils/json.ts'
 import { OXLINT_RULES, OXLINT_TYPE_AWARE_RULES } from './rules.ts'
@@ -75,6 +75,8 @@ export interface OxlintContext extends RuleContext {
    * directory. Their rules, and the plugins those rules need, apply in that package only.
    */
   packages?: Record<string, readonly Technology[]>
+  /** Patterns for the test files that import `node:test`. Vitest's and Jest's rules leave them alone. */
+  nodeTests?: readonly string[]
 }
 
 /** The technologies used anywhere in the repo: the repo-wide ones, then each package's own. */
@@ -116,6 +118,8 @@ export const oxlintContextFor = (
     dependencies: detection.dependencies,
     runtimes: detection.runtimes,
     ignores: detection.ignores,
+    // Each a path, not a glob: anchored at the root, its brackets matched as they are.
+    nodeTests: detection.nodeTests.map(file => `./${literalBrackets(file)}`),
     typeAware:
       adding.includes(TYPE_AWARE_PACKAGE) ||
       (root === undefined
@@ -262,10 +266,19 @@ export const oxlintConfig = (policy: Policy, context?: OxlintContext): Record<st
 
     return files && rule ? [{ files: ['**/*'], excludeFiles: files.map(toEngineGlob), rules: { [rule]: 'off' } }] : []
   })
+  // Vitest's and Jest's rules, such as expect-expect, misread a node:test suite. Before the policy's
+  // own overrides, so one that turns such a rule on for those files still does.
+  const nodeTestOverrides = [...runnerRules].flatMap(name => {
+    const excluded = testRunnerExclusions(policy, name, context?.nodeTests)
+    const rule = oxlintRule(name, context?.typeAware)
+
+    return excluded.length > 0 && rule ? [{ files: excluded.map(toEngineGlob), rules: { [rule]: 'off' } }] : []
+  })
   const overrides = [
     ...standardOverrides(everyTechnology(context)),
     ...(Object.keys(typeAware).length > 0 ? [{ files: TYPESCRIPT_FILES, rules: sortKeys(typeAware) }] : []),
     ...forPackages,
+    ...nodeTestOverrides,
     ...own,
     ...runnerOverrides
   ]

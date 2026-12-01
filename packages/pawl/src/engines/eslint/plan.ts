@@ -7,7 +7,7 @@ import { extraGlobals, ownGlobals, RUNTIME_GLOBALS } from '../../catalog/runtime
 import { effectiveRules, overrideRules } from '../../policy/levels.ts'
 import { findProjectRoot } from '../../policy/load.ts'
 import { loadProject } from '../../policy/project.ts'
-import { testRunnerFiles } from '../../policy/test-runners.ts'
+import { testRunnerExclusions, testRunnerFiles } from '../../policy/test-runners.ts'
 import { ESLINT_CONFIG_FILES, OXLINT_CONFIG_FILES, PAWL_CONFIG_FILES } from '../../project/config-files.ts'
 import { allTechnologies, packageTechnologies, technologies as repoTechnologies } from '../../project/detect.ts'
 import {
@@ -19,7 +19,7 @@ import {
   toEngineGlob,
   toEslintIgnores
 } from '../../project/ignores.ts'
-import { type Policy, type Runtime } from '../../types.ts'
+import type { Policy, Runtime } from '../../types.ts'
 import { isRecord } from '../../utils/json.ts'
 import { toList } from '../../utils/list.ts'
 import { oxlintCovers, tsgolintInstalled } from '../oxlint/config.ts'
@@ -141,6 +141,8 @@ export interface EslintPlanOptions extends EslintIntegrationOptions {
   packages?: Record<string, PackageScope>
   /** The dependencies of the root package.json. A pack the root needs is repo-wide. */
   rootDependencies?: readonly string[]
+  /** Patterns for the test files that import `node:test`. Vitest's and Jest's rules leave them alone. */
+  nodeTestFiles?: readonly string[]
 }
 
 /** What one package of a monorepo uses beyond the rest of the repo. */
@@ -169,8 +171,11 @@ const within = (files: readonly unknown[], dir: string, dirs: readonly string[] 
   })
 
 /**
- * The packages a pack is for, when only some packages of a monorepo depend on what it is for.
- * Undefined means the whole repo: the policy named it, the root depends on it, or it has its own files.
+ * The packages a pack is for, when only some packages of a monorepo depend on what it is for. That
+ * holds for a pack the policy names too: naming `next` switches the pack on, it does not make Next's
+ * rules judge a React library beside the app. Undefined means the whole repo: the pack switched on
+ * because ESLint is the linter, the root depends on it, no package does, the integration gave it its
+ * own files, or its preset brings its own.
  */
 const packDirs = (
   pack: Pack,
@@ -179,7 +184,9 @@ const packDirs = (
 ): string[] | undefined => {
   const packages = Object.entries(options.packages ?? {})
 
-  if (reason !== 'suggested' || pack.spread || packages.length === 0) return undefined
+  if (reason === 'auto' || pack.spread || packages.length === 0) return undefined
+
+  if (options.packFiles?.[pack.name]) return undefined
 
   if (pack.when.some(name => (options.rootDependencies ?? []).includes(name))) return undefined
 
@@ -520,6 +527,9 @@ const applyGuards = ({ options, coreRules, coveredByBiome }: Build): void => {
   if (syntax) coreRules[SYNTAX_RULE] = [syntax.level, ...syntax.options]
 }
 
+/** A bare level that switches a rule on, with no options of its own. */
+const isOnLevel = (value: RuleValue): boolean => value === 'warn' || value === 'error' || value === 1 || value === 2
+
 /** Options the policy sets for rules whose level comes from a pack or a preset. */
 const applyOptions = ({ options, coreRules, pluginRules, tsRules, packRules }: Build): void => {
   const { policy } = options
@@ -534,6 +544,15 @@ const applyOptions = ({ options, coreRules, pluginRules, tsRules, packRules }: B
       const severity: unknown = Array.isArray(current) ? current[0] : current
 
       if (current !== undefined && severity !== 'off' && severity !== 0) rules[name] = [severity, ...ruleOptions]
+    }
+
+    // A rule a pack's preset turns on, at a level only, takes the standard's options for it: the
+    // typescript pack's prefer-nullish-coalescing keeps the standard's ignorePrimitives.
+    for (const [name, current] of Object.entries(rules)) {
+      const standard = getRule(name)?.options?.eslint
+
+      if (standard && getRule(name)?.name === name && !(name in remainingOptions) && isOnLevel(current))
+        rules[name] = [current, ...standard]
     }
   }
 }
@@ -1299,22 +1318,35 @@ const integrateConfig = (
   return result
 }
 
-const scopeRunnerRules = (config: FlatConfig[], policy: Policy): FlatConfig[] =>
+/**
+ * A test runner's rules keep to its files: those the policy's `testRunners` gives it, or, for Vitest
+ * and Jest when the policy gives them none, every file but the node:test suites. A policy override
+ * keeps the files it names, so a rule it turns on for a node:test file stays on there.
+ */
+const scopeRunnerRules = (config: FlatConfig[], options: EslintPlanOptions): FlatConfig[] =>
   config.flatMap(block => {
     if (!isRecord(block.rules)) return [block]
+    const { policy, nodeTestFiles = [] } = options
+    const override = typeof block.name === 'string' && block.name.startsWith('pawl/override/')
     const kept = { ...block.rules }
     const scoped: FlatConfig[] = []
     for (const [name, value] of Object.entries(block.rules)) {
       const patterns = testRunnerFiles(policy, name)
-      if (!patterns) continue
+      const excluded = patterns || override ? [] : testRunnerExclusions(policy, name, nodeTestFiles)
+      if (!patterns && excluded.length === 0) continue
       delete kept[name]
       const files = Array.isArray(block.files) ? block.files : SCRIPT_FILES
       scoped.push({
         ...block,
         name: `${typeof block.name === 'string' ? block.name : 'pawl/shared'}/runner/${name}`,
-        files: files.flatMap(file =>
-          patterns.map(pattern => [...(Array.isArray(file) ? file : [file]), toEngineGlob(pattern)])
-        ),
+        files: patterns
+          ? files.flatMap(file =>
+              patterns.map(pattern => [...(Array.isArray(file) ? file : [file]), toEngineGlob(pattern)])
+            )
+          : files,
+        ...(excluded.length > 0
+          ? { ignores: [...(Array.isArray(block.ignores) ? block.ignores : []), ...excluded.map(toEngineGlob)] }
+          : {}),
         rules: { [name]: value }
       })
     }
@@ -1387,7 +1419,7 @@ export const eslintPlan = async (given: EslintPlanOptions): Promise<EslintPlan> 
 
   const plan = { config, coveredByBiome, notEnforced, activePacks, availablePacks }
 
-  plan.config = scopeRunnerRules(integrateConfig(config, options, plan, build.untypedRootConfigs), options.policy)
+  plan.config = scopeRunnerRules(integrateConfig(config, options, plan, build.untypedRootConfigs), options)
   validateSuppliedRules(plan.config, options, plan)
 
   return plan
@@ -1436,6 +1468,8 @@ export const eslintPlanFor = async (
       ])
     ),
     rootDependencies: detection.rootDependencies,
+    // Each a path, not a glob: anchored at the root, its brackets matched as they are.
+    nodeTestFiles: detection.nodeTests.map(file => `./${literalBrackets(file)}`),
     dependencies: detection.dependencies,
     runtimes: detection.runtimes,
     ignores: detection.ignores

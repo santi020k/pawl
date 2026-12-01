@@ -8,10 +8,10 @@ Only the rules the old config set explicitly are covered here. Rules it inherite
 
 | Outcome                                                    |   Rules |
 | ---------------------------------------------------------- | ------: |
-| In the pawl catalog, enforced by Biome with no plugin      |      70 |
+| In the pawl catalog, enforced by Biome with no plugin      |      69 |
 | In the catalog as another name for a rule above            |      17 |
 | In the catalog, on only under `strict` (unstable in Biome) |      26 |
-| In the catalog, enforced by Oxlint (no Biome equivalent)   |      16 |
+| In the catalog, enforced by Oxlint (no Biome equivalent)   |      17 |
 | Checked by pawl itself: a guard or a Markdown check        |      17 |
 | Replaced by the formatter or by import sorting             |      41 |
 | No dependency-free home yet                                |      54 |
@@ -47,7 +47,6 @@ Levels are the ones the old config used. Where it used a stronger level in its s
 | `no-useless-escape`                           | `complexity/noUselessEscapeInRegex`         | warn                    |
 | `no-useless-return`                           | `complexity/noUselessReturn`                | warn                    |
 | `no-var`                                      | `suspicious/noVar`                          | error                   |
-| `no-void`                                     | `complexity/noVoid`                         | warn                    |
 | `prefer-arrow-callback`                       | `complexity/useArrowFunction`               | warn                    |
 | `prefer-const`                                | `style/useConst`                            | error                   |
 | `prefer-regex-literals`                       | `complexity/useRegexLiterals`               | warn                    |
@@ -166,6 +165,7 @@ Biome has no equivalent for these, and Oxlint enforces them natively, so they ar
 | ---------------------------------------------- | ---------------------------------------------- | --------------------- |
 | `import/export`                                | `import/export`                                | off, warn when strict |
 | `import/no-duplicates`                         | `import/no-duplicates`                         | warn                  |
+| `no-void`                                      | `no-void`                                      | warn                  |
 | `promise/always-return`                        | `promise/always-return`                        | warn                  |
 | `promise/catch-or-return`                      | `promise/catch-or-return`                      | warn                  |
 | `unicorn/consistent-function-scoping`          | `unicorn/consistent-function-scoping`          | warn                  |
@@ -180,6 +180,8 @@ Biome has no equivalent for these, and Oxlint enforces them natively, so they ar
 | `vitest/prefer-to-have-length`                 | `vitest/prefer-to-have-length`                 | warn                  |
 | `vitest/valid-expect`                          | `vitest/valid-expect`                          | error                 |
 | `vue/component-definition-name-casing`         | `vue/component-definition-name-casing`         | warn                  |
+
+`no-void` maps to Biome's `complexity/noVoid`, but Biome's rule has no option to allow `void` as a statement, as the old config did (`allowAsStatement: true`). A statement such as `void refresh()` starts a promise on purpose, and `@typescript-eslint/no-floating-promises` accepts it, so the standard leaves Biome's rule off.
 
 Oxlint still marks `import/export` as unstable (its `nursery` category), so it is on only under strict. Biome's import sorting already merges duplicate imports, so `import/no-duplicates` adds nothing where Biome sorts imports.
 
@@ -257,4 +259,6 @@ Neither Biome nor Oxlint has an equivalent for these, and pawl has no check of i
 
 ## Options
 
-Three rules carry options from the old config, for both engines: `no-unused-vars` (ignore rest siblings; under ESLint also the `^_` patterns), `@typescript-eslint/consistent-type-imports` (inline `type` specifiers) and `vitest/consistent-test-it` (`test` at the top level, `it` inside `describe`). Other options were not carried over.
+These rules carry options from the old config, for every engine that runs them: `no-unused-vars` (ignore rest siblings; under ESLint also the `^_` patterns), `no-void` (allowed as a statement), `@typescript-eslint/prefer-nullish-coalescing` (`ignorePrimitives: { string: true }`, since `label || 'Untitled'` replaces an empty string on purpose) and `vitest/consistent-test-it` (`test` at the top level, `it` inside `describe`). Other options were not carried over.
+
+`@typescript-eslint/consistent-type-imports` does not keep the old config's inline `type` specifiers. Under `verbatimModuleSyntax`, `import { type X } from 'mod'` still loads `mod` at runtime, so Biome's `useImportType` uses `style: 'auto'` (`import type` when every name is a type, inline specifiers only in a mixed import) and ESLint uses `fixStyle: 'separate-type-imports'`.

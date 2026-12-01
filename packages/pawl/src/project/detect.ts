@@ -1,4 +1,4 @@
-import { type Dirent, existsSync, readdirSync, readFileSync } from 'node:fs'
+import { type Dirent, existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { GATED_TAGS, type Technology } from '../catalog/rules.ts'
 import { type Detectable, type Framework, type Policy, type Runtime } from '../types.ts'
@@ -17,7 +17,7 @@ import {
   PRETTIER_CONFIG_FILES,
   TSCONFIG_FILES
 } from './config-files.ts'
-import { isGitRepo } from './files.ts'
+import { isGitRepo, listFiles } from './files.ts'
 import { expandBraces, ignoreMatcher, makeIgnore, WALK_SKIP } from './ignores.ts'
 import {
   isBuildFolder,
@@ -71,6 +71,11 @@ export interface Detection {
   formats: FileFormat[]
   /** What the policy told detection to leave out. */
   excluded: Detectable[]
+  /**
+   * Test files that import `node:test`, relative to the root. Vitest's and Jest's rules leave them
+   * alone unless the policy's `testRunners` says which files those runners own.
+   */
+  nodeTests: string[]
   typescript: boolean
   /** Every dependency name in the root package.json and the workspace packages. */
   dependencies: string[]
@@ -483,6 +488,47 @@ const detectWorkspaceTool = (root: string): WorkspaceTool | undefined => {
 
 const WORKSPACE_TOOL_NAMES: Record<WorkspaceTool, string> = { turbo: 'Turborepo', nx: 'Nx' }
 
+/** A script whose path names it a test: `a.test.mjs`, `a_test.js`, `test/a.js` or `__tests__/a.ts`. */
+const TEST_PATH = /(?:^|[/._-])tests?(?:[/._-]|$)/
+const SCRIPT_FILE = /\.[cm]?[jt]sx?$/
+
+/** A test file larger than this is generated or a fixture, not a suite to look into. */
+const TEST_FILE_LIMIT = 1_000_000
+
+/** The runners whose rules would misread a node:test suite. */
+const TEST_RUNNER_PACKAGES = ['vitest', 'jest']
+
+const NODE_TEST = ["'node:test'", '"node:test"']
+
+/**
+ * Whether a script imports `node:test`. Only statements count: an import, the line that closes a
+ * multi-line import, or a require, each starting its line, so a string that mentions the module in
+ * a test of some other tool does not. A line scan, linear in the size of the file.
+ */
+export const importsNodeTest = (source: string): boolean =>
+  source.split('\n').some(raw => {
+    const line = raw.trim()
+
+    if (/^(?:import\b|export\b|\})/.test(line)) return NODE_TEST.some(name => line.includes(name))
+
+    return /^(?:const|let|var)\s/.test(line) && NODE_TEST.some(name => line.includes(`require(${name})`))
+  })
+
+/** The test files that run on Node's own test runner, found by what they import. */
+const findNodeTests = (root: string, skipped: (file: string) => boolean): string[] =>
+  listFiles(root)
+    .filter(file => SCRIPT_FILE.test(file) && TEST_PATH.test(file) && !skipped(file))
+    .filter(file => {
+      try {
+        const path = join(root, file)
+
+        return statSync(path).size <= TEST_FILE_LIMIT && importsNodeTest(readFileSync(path, 'utf8'))
+      } catch {
+        return false
+      }
+    })
+    .sort()
+
 /** What a policy says about detection, and the files it skips, which detection skips too. */
 export type DetectOptions = Partial<Pick<Policy, 'detect' | 'runtime' | 'ignore' | 'gitignore' | 'defaultIgnores'>>
 
@@ -556,6 +602,8 @@ export const detect = (root: string, options: DetectOptions = {}): Detection => 
     languages,
     ignores: languageIgnores(languages),
     excluded,
+    // Only a repo with another test runner needs to know: the files are then kept from its rules.
+    nodeTests: enabled && TEST_RUNNER_PACKAGES.some(name => dependencies.has(name)) ? findNodeTests(root, skipped) : [],
     tools
   }
 }

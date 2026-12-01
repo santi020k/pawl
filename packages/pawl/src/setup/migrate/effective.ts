@@ -70,11 +70,33 @@ export interface Sample {
 const SPECIAL = /^(scripts?|bin|fixtures?|__fixtures__|tests?|__tests__|e2e|examples?|docs)$/
 
 /**
- * One file of each kind in each folder: every project folder, and the rest of the repo, with the
- * special folders inside each sampled apart. Files git does not see, and folders nothing is checked
- * in, are not sampled.
+ * How many files of one folder and kind to try before treating the group as ignored. The old config
+ * enforces nothing on the files tried, and trying every file of a large ignored folder is slow.
  */
-export const pickGroupSamples = (root: string, dirs: readonly string[]): Sample[] => {
+export const SAMPLE_TRIES = 50
+
+/** Whether the old config sets rules for a file: one it ignores, or sets nothing for, says nothing about it. */
+export const readsFile =
+  (old: EslintApi) =>
+  async (file: string): Promise<boolean> =>
+    (await old.calculateConfigForFile(file))?.rules !== undefined
+
+export interface GroupSamples {
+  samples: Sample[]
+  /** The globs of each group given up on after SAMPLE_TRIES files the old config ignores. */
+  unsampled: string[]
+}
+
+/**
+ * One file of each kind in each folder: every project folder, and the rest of the repo, with the
+ * special folders inside each sampled apart. Files git does not see, folders nothing is checked in,
+ * and files the old config ignores are not sampled.
+ */
+export const pickGroupSamples = async (
+  root: string,
+  dirs: readonly string[],
+  reads: (file: string) => Promise<boolean>
+): Promise<GroupSamples> => {
   const deepest = [...new Set(dirs)].filter(dir => dir !== '').sort((a, b) => b.length - a.length)
   // Source files speak for a folder best; scripts and fixtures often have exceptions of their own.
   const typical = (file: string): number => {
@@ -86,6 +108,7 @@ export const pickGroupSamples = (root: string, dirs: readonly string[]): Sample[
     .filter(file => !file.split('/').some(part => WALK_SKIP.has(part)))
     .sort((a, b) => typical(a) - typical(b))
   const seen = new Set<string>()
+  const tries = new Map<string, { count: number; group: Sample }>()
   const samples: Sample[] = []
 
   for (const file of files) {
@@ -102,13 +125,25 @@ export const pickGroupSamples = (root: string, dirs: readonly string[]): Sample[
     // the exceptions a config makes for them would never be compared.
     const key = `${dir}\0${kind}\0${special ?? ''}`
 
-    if (seen.has(key)) continue
+    const sample: Sample = { file, dir, kind, ...(special ? { special } : {}) }
+    const tried = tries.get(key) ?? { count: 0, group: sample }
+
+    if (seen.has(key) || tried.count >= SAMPLE_TRIES) continue
+
+    tries.set(key, { count: tried.count + 1, group: tried.group })
+
+    // An ignored file cannot speak for its group, so the next file of the group is tried.
+    if (!(await reads(file))) continue
 
     seen.add(key)
-    samples.push({ file, dir, kind, ...(special ? { special } : {}) })
+    samples.push(sample)
   }
 
-  return samples
+  const unsampled = [...tries]
+    .filter(([key, { count }]) => count >= SAMPLE_TRIES && !seen.has(key))
+    .map(([, { group }]) => sampleGlobs(group).join(', '))
+
+  return { samples, unsampled }
 }
 
 const TS_TWIN = '@typescript-eslint/'

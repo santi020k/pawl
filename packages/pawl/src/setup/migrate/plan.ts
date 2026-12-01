@@ -15,7 +15,7 @@ import { plural } from '../../utils/text.ts'
 import { PACKAGE_NAME, PEER_RANGES } from '../../version.ts'
 import type { SetupAction } from '../plan.ts'
 import { ESLINT_CONFIG, policyFile } from '../templates.ts'
-import { compareEffective, pickGroupSamples } from './effective.ts'
+import { compareEffective, pickGroupSamples, readsFile, SAMPLE_TRIES } from './effective.ts'
 import {
   type EffectiveSummary,
   MIGRATION_REPORT,
@@ -174,6 +174,9 @@ const planFor = async (
  * entry, as `defineConfig({ projects })` does, does not.
  */
 const REPLAY_LIMIT = 24
+
+/** How many groups given up on in sampling the report lists by name. */
+const UNSAMPLED_LISTED = 10
 
 const GLOB_PART = /[*?{}[\]]/
 
@@ -579,10 +582,12 @@ export const planMigrate = async ({
     // What the old config does is compared with pawl alone, not with the levels a sampled comparison kept.
     delete policy.rules
 
+    const reader = new eslint.Reader({ cwd: root })
+    const groups = await pickGroupSamples(root, projectFolders(root, detection, files), readsFile(reader))
     const result = await compareEffective({
       adoptStandard,
-      samples: pickGroupSamples(root, projectFolders(root, detection, files)),
-      old: new eslint.Reader({ cwd: root }),
+      samples: groups.samples,
+      old: reader,
       engineFor,
       core: eslint.core
     })
@@ -624,6 +629,11 @@ export const planMigrate = async ({
       elsewhere: result.cannotRun,
       adopted: result.adopted
     }
+
+    if (groups.unsampled.length > 0)
+      leftOut.push(
+        `Not sampled: ${plural(groups.unsampled.length, 'folder and kind group')} had ${SAMPLE_TRIES} files in a row that the old config ignores (${groups.unsampled.slice(0, UNSAMPLED_LISTED).join('; ')}${groups.unsampled.length > UNSAMPLED_LISTED ? `; and ${groups.unsampled.length - UNSAMPLED_LISTED} more` : ''}). Check them by hand.`
+      )
 
     if (result.cannotRun.length > 0)
       leftOut.push(

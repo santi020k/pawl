@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { eslintPlan } from '../src/engines/eslint/plan.ts'
 import { resolvePolicy } from '../src/policy/load.ts'
 import { allTechnologies, detect, packageTechnologies, technologies } from '../src/project/detect.ts'
+import { pickGroupSamples, SAMPLE_TRIES } from '../src/setup/migrate/effective.ts'
 import { MIGRATION_REPORT } from '../src/setup/migrate/migration.ts'
 import { planMigrate } from '../src/setup/migrate/plan.ts'
 import { applyPlan } from '../src/setup/plan.ts'
@@ -272,6 +273,72 @@ describe('migrating a config too scoped to replay', { timeout: 120_000 }, () => 
       'tools/scripts/future.js'
     ])
       expect(await level(after, file, 'no-console'), file).toBe(await level(before, file, 'no-console'))
+  })
+
+  it('samples a file the old config reads, not one it ignores', async () => {
+    const filler = Array.from({ length: 24 }, () => "{ files: ['**/*.js'], rules: { 'no-debugger': 'error' } }")
+    const root = project({
+      'package.json': { name: 'effective-ignored', private: true, type: 'module' },
+      'eslint.config.js': `export default [
+  { ignores: ['src/a-generated.js'] },
+  { files: ['**/*.js'], rules: { 'no-console': 'error' } },
+  ${filler.join(',\n  ')}
+]\n`,
+      'src/a-generated.js': 'export const generated = 1\n',
+      'src/main.js': 'export const main = 1\n'
+    })
+
+    link(root, { eslint: true })
+
+    const before = new ESLint({ cwd: root })
+    const migration = await planMigrate({ root })
+    const after = await pawlEngine(root, migration.policy)
+
+    expect(migration.effective?.entries).toBeGreaterThan(24)
+    expect(await before.isPathIgnored(join(root, 'src/a-generated.js'))).toBe(true)
+    expect(migration.samples).toContain('src/main.js')
+    expect(migration.samples).not.toContain('src/a-generated.js')
+
+    for (const file of ['src/main.js', 'src/future.js'])
+      expect(await level(after, file, 'no-console'), file).toBe(await level(before, file, 'no-console'))
+  })
+
+  it('gives up on a group after trying a bounded number of ignored files, and says so', async () => {
+    const filler = Array.from({ length: 24 }, () => "{ files: ['**/*.js'], rules: { 'no-debugger': 'error' } }")
+    const files: Record<string, string | object> = {
+      'package.json': { name: 'effective-ignored-folder', private: true, type: 'module' },
+      'eslint.config.js': `export default [
+  { ignores: ['scripts/**'] },
+  { files: ['**/*.js'], rules: { 'no-console': 'error' } },
+  ${filler.join(',\n  ')}
+]\n`,
+      'src/main.js': 'export const main = 1\n'
+    }
+
+    for (let index = 0; index <= SAMPLE_TRIES; index++) files[`scripts/gen-${index}.js`] = 'export const value = 1\n'
+
+    const root = project(files)
+
+    link(root, { eslint: true })
+
+    const tried: string[] = []
+    const groups = await pickGroupSamples(root, [], async file => {
+      tried.push(file)
+
+      return !file.startsWith('scripts/')
+    })
+
+    expect(groups.samples.map(sample => sample.file)).toContain('src/main.js')
+    expect(groups.samples.filter(sample => sample.file.startsWith('scripts/'))).toEqual([])
+    expect(tried.filter(file => file.startsWith('scripts/'))).toHaveLength(SAMPLE_TRIES)
+    expect(groups.unsampled).toEqual(['scripts/**/*.js, scripts/**/*.mjs, scripts/**/*.cjs'])
+
+    const migration = await planMigrate({ root })
+
+    expect(migration.effective?.entries).toBeGreaterThan(24)
+    expect(migration.leftOut).toContain(
+      `Not sampled: 1 folder and kind group had ${SAMPLE_TRIES} files in a row that the old config ignores (scripts/**/*.js, scripts/**/*.mjs, scripts/**/*.cjs). Check them by hand.`
+    )
   })
 
   it('keeps options a rule had before it was turned off and back on with only a severity', async () => {

@@ -1,9 +1,10 @@
 /** `pawl sync`: rewrite the engine config files after the policy changed. */
 
 import { EXIT_OK } from '../../check/result.ts'
+import { GENERATED_FILE } from '../../engines/generated.ts'
 import { formatWritten } from '../../setup/init.ts'
 import { describeActions } from '../../setup/plan.ts'
-import { planSync } from '../../setup/sync.ts'
+import { planSync, recordGenerated } from '../../setup/sync.ts'
 import type { Flags } from '../args.ts'
 import { terminal } from '../audience.ts'
 import { endDryRun, out } from '../io.ts'
@@ -38,6 +39,10 @@ export const runSync = async (root: string, flags: Pick<Flags, 'dry-run'> = {}):
       actions.map(action => action.path)
     )
   }
+
+  const recorded = await recordGenerated(root)
+
+  if (recorded) out(done(`${recorded === 'create' ? 'Wrote' : 'Updated'} ${GENERATED_FILE}`))
 
   if (actions.length === 0 && notes.length === 0) out(done(upToDate))
 

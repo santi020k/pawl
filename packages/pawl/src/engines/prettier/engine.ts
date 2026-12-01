@@ -1,5 +1,6 @@
 import { PEER_RANGES } from '../../version.ts'
 import type { Engine } from '../engine.ts'
+import { outdatedIssue } from '../generated.ts'
 import { checkPrettierConfig } from './config.ts'
 import { prettierInstalled, prettierVersion, runPrettier } from './run.ts'
 
@@ -23,7 +24,7 @@ export const prettier: Engine = {
       ...(config.file ? { config: config.file } : {}),
       status: config.status,
       runnable: true,
-      issues: config.issue ? [config.issue] : []
+      issues: config.issue ? [config.file ? outdatedIssue(root, config.file, config.issue) : config.issue] : []
     }
   },
   run: runPrettier

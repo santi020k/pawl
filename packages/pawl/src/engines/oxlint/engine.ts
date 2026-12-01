@@ -2,6 +2,7 @@ import { OXLINT_CONFIG_FILE } from '../../project/config-files.ts'
 import { unbuiltIssue, unbuiltWorkspacePackages } from '../../project/unbuilt.ts'
 import { PEER_RANGES } from '../../version.ts'
 import type { Engine } from '../engine.ts'
+import { outdatedIssue } from '../generated.ts'
 import { checkOxlintConfig, oxlintContextFor, TYPE_AWARE_PACKAGE, tsgolintInstalled } from './config.ts'
 import { oxlintInstalled, oxlintVersion, runOxlint } from './run.ts'
 
@@ -24,6 +25,8 @@ export const oxlint: Engine = {
     // The config asks Oxlint for type information, which it cannot get without the package.
     const tsgolintMissing = context.typeAware === true && !tsgolintInstalled(root)
     const issues = config.issue ? [config.issue] : []
+
+    if (config.issue?.code === 'oxlint-config-stale') issues[0] = outdatedIssue(root, OXLINT_CONFIG_FILE, config.issue)
 
     if (tsgolintMissing) {
       issues.push({

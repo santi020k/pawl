@@ -13,6 +13,7 @@ import {
   recordInitBaseline
 } from '../../setup/init.ts'
 import { applyPlan, type SetupAction } from '../../setup/plan.ts'
+import { recordGenerated } from '../../setup/sync.ts'
 import type { EngineName, FormatterName } from '../../types.ts'
 import { plural } from '../../utils/text.ts'
 import { VERSION } from '../../version.ts'
@@ -280,6 +281,9 @@ export const runInit = async (
       root,
       plan.actions.map(action => action.path)
     )
+
+  // What a later check compares the config files with, to tell a pawl update from an edit.
+  await recordGenerated(root)
 
   // With --no-baseline there is nothing to record, and the plan's notes already said so.
   const status = plan.baseline === false ? undefined : ui?.spinner(`Recording the baseline${term.sym.ellipsis}`)

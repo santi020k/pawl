@@ -74,7 +74,8 @@ for (const { path, content } of files) writeFileSync(path, content)
 ```
 
 - They run the project's own Biome with the `biome.json` pawl writes, so the policy's [style](/reference/config/#style) applies, and the path picks the language: JavaScript, TypeScript, JSON, CSS, GraphQL, and the scripts of Vue, Svelte and Astro files. Any other file, such as Markdown or Swift, comes back as it is.
-- A relative `path` is from `root`. Without `root`, it is from the current folder, and the root is the project of the first path: the nearest folder with a pawl config, else with a `package.json`.
+- A relative `path` is from `root`. Without `root`, it is from the current folder, and each file is formatted by its own project: the nearest folder with a pawl config, else with a `package.json`. The files come back in the order given either way.
+- They run the Biome each project installed. Install the version pawl pins, `BIOME_VERSION`, as `pawl upgrade` does: another version may format differently from the one `pawl check` runs. With another version they still format, and emit one `PAWL_BIOME_VERSION` process warning per project.
 - `concurrency` sets how many Biome processes run at once; the number of CPUs by default. Pawl runs Biome's native binary when it can, so each file costs one process.
 - They format a path the policy ignores too: the caller chose to write it.
 - When Biome is not installed, they reject with what to install. When Biome cannot format a file, such as one that does not parse, they reject with an error that starts with `Biome could not format <path>:`, followed by what Biome said. A project that formats with Prettier has Biome's formatter switched off, so Biome refuses there too.

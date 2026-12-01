@@ -224,6 +224,9 @@ const biomeOptionsOf = (
 /** A name a global variable can have: a JavaScript identifier, as the engines read it. */
 const GLOBAL_NAME = /^[\p{ID_Start}$_][\p{ID_Continue}$\u200C\u200D]*$/u
 
+/** Names that are part of every object rather than keys of it. */
+const RESERVED_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype'])
+
 /** The globals a layer names, each mapped to how the code may use it. A bare list is read-only. */
 const globalsOf = (input: GlobalsInput | undefined, source: string): Record<string, GlobalAccess> => {
   if (input === undefined) return {}
@@ -236,6 +239,9 @@ const globalsOf = (input: GlobalsInput | undefined, source: string): Record<stri
     if (typeof name !== 'string' || !GLOBAL_NAME.test(name)) {
       throw new Error(`${source} names the global ${JSON.stringify(name)}, which is not a JavaScript identifier.`)
     }
+
+    // An object's own machinery: as a key it would reach the prototype of the map, not name a global.
+    if (RESERVED_KEYS.has(name)) throw new Error(`${source} names the global "${name}", which pawl cannot take.`)
 
     if (access !== 'readonly' && access !== 'writable') {
       throw new Error(`${source} gives the global "${name}" ${JSON.stringify(access)}. Use "readonly" or "writable".`)

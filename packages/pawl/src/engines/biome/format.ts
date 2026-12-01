@@ -7,7 +7,7 @@ import { toPosix } from '../../utils/fs.ts'
 import { isRecord } from '../../utils/json.ts'
 import { resolveBin } from '../engine.ts'
 import { BIOME_VERSION } from './config.ts'
-import { BIOME_BIN } from './run.ts'
+import { BIOME_BIN, biomeVersion } from './run.ts'
 
 /** The extensions Biome formats. Any other file is given back as it is. */
 export const BIOME_FORMATTED = new Set([
@@ -38,7 +38,7 @@ export interface FormatFileInput {
 
 export interface FormatFileOptions {
   /**
-   * The project whose Biome config formats the text. By default the project of the first path, as
+   * The project whose Biome config formats every file. By default each file's own project, as
    * `findProjectRoot` finds it: the nearest folder with a pawl config, else with a package.json.
    */
   root?: string
@@ -62,12 +62,25 @@ const isMusl = (): boolean => {
   return !(isRecord(header) && typeof header.glibcVersionRuntime === 'string')
 }
 
+/** The projects already warned about their Biome version, once per process. */
+const warned = new Set<string>()
+
 /**
  * The native Biome binary beside the package the project would run, which saves starting Node for
  * every file, or Biome's own Node launcher where there is no such binary.
  */
 const biomeCommand = (root: string): BiomeCommand => {
   const launcher = resolveBin(root, BIOME_BIN)
+  const installed = biomeVersion(root)
+
+  // Another Biome may format differently from the one pawl's check runs, so the output would not pass it.
+  if (launcher && installed !== undefined && installed !== BIOME_VERSION && !warned.has(root)) {
+    warned.add(root)
+    process.emitWarning(
+      `${root} has @biomejs/biome ${installed}, but pawl works with ${BIOME_VERSION}, so formatted output may not pass "pawl check". Run "pawl upgrade".`,
+      { code: 'PAWL_BIOME_VERSION' }
+    )
+  }
 
   if (!launcher) {
     throw new Error(
@@ -120,40 +133,60 @@ const runFormat = (command: BiomeCommand, root: string, path: string, content: s
  * Format the text of several files as Biome would leave them in this project, with the Biome config
  * pawl wrote for the policy: its style, and each file's language by its path. For code generators,
  * so what they write needs no formatting run after it. Gives the files back in the same order. A file
- * Biome does not format, such as Markdown or Swift, comes back as it is. Rejects when Biome is not
+ * Biome does not format, such as Markdown or Swift, comes back as it is. Uses the Biome the project
+ * installed, and warns once when its version is not the one pawl pins. Rejects when Biome is not
  * installed, or with the path of the first file Biome could not format, such as one that does not parse.
  */
 export const formatFiles = async (
   files: readonly FormatFileInput[],
   options: FormatFileOptions = {}
 ): Promise<FormatFileInput[]> => {
-  if (files.length === 0) return []
-
   // A relative path is from the root given, or else from the current folder.
   const absolute = (path: string): string => resolve(options.root ?? process.cwd(), path)
-  const [first] = files
-  const root = resolve(options.root ?? findProjectRoot(dirname(absolute(first?.path ?? '.'))))
-  // The path Biome is told, relative to the root with forward slashes, so the config's patterns apply to it.
-  const stdinPath = (path: string): string => toPosix(relative(root, absolute(path)))
+  const projectRoots = new Map<string, string>()
+  // Without a root, each file is formatted by the project it belongs to, found once per folder.
+  const rootOf = (path: string): string => {
+    if (options.root !== undefined) return resolve(options.root)
+
+    const dir = dirname(absolute(path))
+    const known = projectRoots.get(dir)
+
+    if (known !== undefined) return known
+
+    const found = resolve(findProjectRoot(dir))
+
+    projectRoots.set(dir, found)
+
+    return found
+  }
   const formatted: FormatFileInput[] = files.map(file => ({ ...file }))
-  const pending = files.flatMap((file, index) => (BIOME_FORMATTED.has(extname(file.path).toLowerCase()) ? [index] : []))
+  const pending = files.flatMap((file, index) =>
+    BIOME_FORMATTED.has(extname(file.path).toLowerCase()) ? [{ index, file, root: rootOf(file.path) }] : []
+  )
 
   if (pending.length === 0) return formatted
 
-  const command = biomeCommand(root)
+  // Every project's Biome is found before any file is formatted, so a missing one fails at once.
+  const commands = new Map<string, BiomeCommand>()
+
+  for (const { root } of pending) {
+    if (!commands.has(root)) commands.set(root, biomeCommand(root))
+  }
+
   const concurrency = Math.max(1, Math.min(options.concurrency ?? availableParallelism(), pending.length))
   let next = 0
 
   const worker = async (): Promise<void> => {
-    for (let index = pending[next++]; index !== undefined; index = pending[next++]) {
-      const file = files[index]
+    for (let item = pending[next++]; item !== undefined; item = pending[next++]) {
+      const { index, file, root } = item
+      const command = commands.get(root)
 
-      if (!file) continue
+      if (!command) continue
 
-      formatted[index] = {
-        path: file.path,
-        content: await runFormat(command, root, stdinPath(file.path), file.content)
-      }
+      // The path Biome is told, relative to the root with forward slashes, so the config's patterns apply to it.
+      const path = toPosix(relative(root, absolute(file.path)))
+
+      formatted[index] = { path: file.path, content: await runFormat(command, root, path, file.content) }
     }
   }
 

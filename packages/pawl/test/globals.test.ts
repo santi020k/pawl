@@ -34,6 +34,18 @@ describe('globals in the policy', () => {
     expect(() => policyWith({ globals: { figma: 'off' as never } })).toThrow(/Use "readonly" or "writable"/)
   })
 
+  it("refuse the names of an object's own machinery, which would reach its prototype", () => {
+    for (const name of ['__proto__', 'constructor', 'prototype']) {
+      expect(() => policyWith({ globals: [name] })).toThrow(`names the global "${name}", which pawl cannot take`)
+    }
+
+    // As JSON gives it: an own key named __proto__.
+    const parsed = JSON.parse('{ "globals": { "__proto__": "writable" } }') as PolicyInput
+
+    expect(() => policyWith(parsed)).toThrow(/"__proto__", which pawl cannot take/)
+    expect(Object.getPrototypeOf(policyWith({}).globals)).toBe(Object.prototype)
+  })
+
   it('are checked by the schema when a policy file is loaded', async () => {
     await expect(loadPolicy(project({ 'pawl.config.json': { globals: 'figma' } }))).rejects.toThrow(/"globals"/)
     expect((await loadPolicy(project({ 'pawl.config.json': { globals: ['figma'] } }))).globals).toEqual({

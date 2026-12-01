@@ -1,9 +1,9 @@
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { check } from '../src/check/check.ts'
 import { biomeConfig, biomeProjectConfig } from '../src/engines/biome/config.ts'
-import { FIX_ROLLED_BACK, guardFix, snapshotFiles } from '../src/engines/biome/fix-guard.ts'
+import { FIX_ROLLED_BACK, guardFix, type SnapshotEntry, snapshotFiles } from '../src/engines/biome/fix-guard.ts'
 import { defaultPolicy, mergeLayers } from '../src/policy/merge.ts'
 import { planInit } from '../src/setup/init.ts'
 import { applyPlan } from '../src/setup/plan.ts'
@@ -94,7 +94,9 @@ describe('pawl fix, with the real Biome', { timeout: 60_000 }, () => {
     expect(own.find(finding => finding.rule === FIX_ROLLED_BACK)).toMatchObject({
       severity: 'error',
       line: 1,
-      message: expect.stringMatching(/A fix left this file unparsable \(.+ at line 5\), so pawl put it back/)
+      message: expect.stringMatching(
+        /A fix left this file unparsable \(.+ at line 5\), so pawl put it back as it was\. Only Biome's findings for it are listed; run "pawl check" again/
+      )
     })
     // What Biome finds in the file as it is now, not in the broken text.
     expect(own.some(finding => finding.engineRule === 'parse')).toBe(false)
@@ -127,5 +129,42 @@ describe('guardFix', { timeout: 60_000 }, () => {
 
     expect(guard.rolledBack).toEqual(['src/ok.js'])
     expect(readFileSync(join(root, 'src/ok.js'), 'utf8')).toBe('export const a = 1\n')
+  })
+
+  it('keeps the bytes of a file in another encoding as they are', () => {
+    const root = project({})
+    // "caf\xe9" in Latin-1: not valid UTF-8, so a round trip through a string would change it.
+    const latin1 = Buffer.from('// caf\xe9\nexport const a = 1\n', 'latin1')
+
+    writeFileSync(join(root, 'src.js'), latin1)
+
+    const entry = snapshotFiles(root, ['src.js']).get('src.js')
+
+    expect(entry && 'bytes' in entry && entry.bytes.equals(latin1)).toBe(true)
+  })
+
+  it('keeps bytes up to its budget, and past it reports a broken file with how to restore it', async () => {
+    const root = await initialized({ 'src/a.js': 'export const a = 1\n', 'src/b.js': 'export const b = 2\n' })
+    const snapshot = snapshotFiles(root, ['src/a.js', 'src/b.js'], 20)
+    const kinds = [...snapshot.values()].map((entry: SnapshotEntry) => ('bytes' in entry ? 'bytes' : 'stat'))
+
+    expect(kinds).toEqual(['bytes', 'stat'])
+
+    write(root, { 'src/b.js': 'export const b = \n' })
+
+    const guard = await guardFix(root, snapshot)
+
+    expect(guard.rolledBack).toEqual([])
+    expect(readFileSync(join(root, 'src/b.js'), 'utf8')).toBe('export const b = \n')
+    expect(guard.findings).toMatchObject([
+      {
+        file: 'src/b.js',
+        rule: FIX_ROLLED_BACK,
+        severity: 'error',
+        message: expect.stringMatching(
+          /was not put back\. If it parsed before, restore it with "git restore -- src\/b\.js"/
+        )
+      }
+    ])
   })
 })

@@ -332,7 +332,7 @@ suite('detect', () => {
     ])
     // With no Vitest or Jest there is nothing to keep the files from, so the files are not read.
     expect(detect(project({ 'package.json': { name: 'repo' }, ...files })).nodeTests).toEqual([])
-    expect(detect(root, { detect: { enabled: false } }).nodeTests).toEqual([])
+    expect(detect(root, { detect: { enabled: false, exclude: [] } }).nodeTests).toEqual([])
   })
 
   it('reads imports of node:test line by line, in linear time', () => {

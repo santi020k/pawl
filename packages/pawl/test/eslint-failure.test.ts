@@ -5,6 +5,7 @@ import { EngineError } from '../src/engines/engine.ts'
 import {
   availableMemory,
   crashHint,
+  defaultHeap,
   eslintNodeOptions,
   excerpt,
   heapLimit,
@@ -81,15 +82,23 @@ describe('the heap ESLint runs with', () => {
   })
 
   it('is added to the NODE_OPTIONS the user already has', () => {
-    expect(eslintNodeOptions(undefined, 16 * GIB)).toBe('--max-old-space-size=8192')
-    expect(eslintNodeOptions('', 16 * GIB)).toBe('--max-old-space-size=8192')
-    expect(eslintNodeOptions('--conditions=dev ', 16 * GIB)).toBe('--conditions=dev --max-old-space-size=8192')
+    expect(eslintNodeOptions(undefined, 16 * GIB, 4096)).toBe('--max-old-space-size=8192')
+    expect(eslintNodeOptions('', 16 * GIB, 4096)).toBe('--max-old-space-size=8192')
+    expect(eslintNodeOptions('--conditions=dev ', 16 * GIB, 4096)).toBe('--conditions=dev --max-old-space-size=8192')
+  })
+
+  it("is not set when it would be no larger than Node's own default", () => {
+    // A 2 GiB container allows 1536 MiB, less than a 2096 MiB default.
+    expect(eslintNodeOptions(undefined, 2 * GIB, 2096)).toBeUndefined()
+    expect(eslintNodeOptions('--conditions=dev', 8 * GIB, 4096)).toBeUndefined()
+    expect(eslintNodeOptions(undefined, 8 * GIB, 2048)).toBe('--max-old-space-size=4096')
+    expect(defaultHeap()).toBeGreaterThan(0)
   })
 
   it.each(['--max-old-space-size=12288', '--conditions=dev --max_old_space_size=4096', '--max-old-space-size 4096'])(
     'is left to the user when NODE_OPTIONS sets it: %s',
     options => {
-      expect(eslintNodeOptions(options, 16 * GIB)).toBeUndefined()
+      expect(eslintNodeOptions(options, 16 * GIB, 4096)).toBeUndefined()
     }
   )
 
@@ -109,8 +118,8 @@ describe('the heap ESLint runs with', () => {
 
     const options = readFileSync(join(root, 'node-options.txt'), 'utf8')
 
-    if (heapLimit(process.env.NODE_OPTIONS) === undefined) expect(heapLimit(options)).toBe(heapSize())
-    else expect(options).toBe(process.env.NODE_OPTIONS)
+    // What pawl would add, or the user's own NODE_OPTIONS when it adds nothing.
+    expect(options).toBe(eslintNodeOptions() ?? process.env.NODE_OPTIONS ?? '')
   })
 })
 

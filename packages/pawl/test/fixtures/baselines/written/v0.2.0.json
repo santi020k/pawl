@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "findings": {
+    "src/api/users.ts": {
+      "@typescript-eslint/no-explicit-any": 2
+    },
+    "src/server.ts": {
+      "eqeqeq": 1,
+      "no-console": 2
+    }
+  },
+  "suppressions": {
+    "src/legacy.ts": 3,
+    "src/server.ts": 1
+  }
+}

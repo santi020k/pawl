@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import type { JsonSchema } from '../policy/schema.ts'
 import { listFiles } from '../project/files.ts'
 import type { Finding, SetupIssue } from '../types.ts'
 import { isFile } from '../utils/fs.ts'
@@ -23,6 +24,53 @@ export interface Baseline {
    * of pawl wrote: then the tests have no floor until "pawl baseline" runs again.
    */
   tests?: Record<string, TestCounts>
+}
+
+const COUNT: JsonSchema = { type: 'integer', minimum: 0 }
+
+/**
+ * The JSON schema of `.pawl/baseline.json`. The format is frozen: a later pawl reads every
+ * baseline an earlier one wrote, and `test/baseline-formats.test.ts` holds one from each release.
+ */
+export const BASELINE_SCHEMA: JsonSchema = {
+  $schema: 'http://json-schema.org/draft-07/schema#',
+  $id: 'https://unpkg.com/@santi020k/pawl/pawl.baseline.schema.json',
+  title: 'pawl baseline',
+  description:
+    'Findings, disable comments and test counts a project already had, written by "pawl baseline": https://pawl.santi020k.com/guide/ratchet/',
+  type: 'object',
+  required: ['version', 'findings', 'suppressions'],
+  additionalProperties: false,
+  properties: {
+    version: { description: 'The format of the file. Always 1.', enum: [1] },
+    findings: {
+      type: 'object',
+      description: 'Findings allowed per file, then per rule: how many of that rule the file may have.',
+      additionalProperties: { type: 'object', additionalProperties: COUNT }
+    },
+    suppressions: {
+      type: 'object',
+      description: 'Comments that switch a check off, counted per file.',
+      additionalProperties: COUNT
+    },
+    tests: {
+      type: 'object',
+      description: 'Assertions, skipped tests and lines that can hide a flaky test, counted per test file.',
+      additionalProperties: {
+        type: 'object',
+        required: ['assertions', 'skipped'],
+        additionalProperties: false,
+        properties: {
+          assertions: { ...COUNT, description: 'Assertions that pin a value. The file may not have fewer.' },
+          skipped: { ...COUNT, description: 'Tests that are skipped or left to do. The file may not have more.' },
+          masks: {
+            ...COUNT,
+            description: 'Retries, raised timeouts and fixed sleeps. The file may not have more.'
+          }
+        }
+      }
+    }
+  }
 }
 
 export interface Suppression {
@@ -121,7 +169,10 @@ const isTestCounts = (value: unknown): value is TestCounts =>
 const isTestsMap = (value: unknown): value is Record<string, TestCounts> =>
   isRecord(value) && Object.values(value).every(isTestCounts)
 
-/** A baseline from its JSON, or undefined when it is not one this version of pawl knows. */
+/**
+ * A baseline from its JSON, or undefined when it is not one this version of pawl knows. Keys it
+ * does not know, such as `$schema` or one a later pawl adds, are left out.
+ */
 export const parseBaseline = (baseline: unknown): Baseline | undefined => {
   if (
     !isRecord(baseline) ||

@@ -1,0 +1,60 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://unpkg.com/@santi020k/pawl/pawl.baseline.schema.json",
+  "title": "pawl baseline",
+  "description": "Findings, disable comments and test counts a project already had, written by \"pawl baseline\": https://pawl.santi020k.com/guide/ratchet/",
+  "type": "object",
+  "required": ["version", "findings", "suppressions"],
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "description": "The format of the file. Always 1.",
+      "enum": [1]
+    },
+    "findings": {
+      "type": "object",
+      "description": "Findings allowed per file, then per rule: how many of that rule the file may have.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "suppressions": {
+      "type": "object",
+      "description": "Comments that switch a check off, counted per file.",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "tests": {
+      "type": "object",
+      "description": "Assertions, skipped tests and lines that can hide a flaky test, counted per test file.",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["assertions", "skipped"],
+        "additionalProperties": false,
+        "properties": {
+          "assertions": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Assertions that pin a value. The file may not have fewer."
+          },
+          "skipped": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Tests that are skipped or left to do. The file may not have more."
+          },
+          "masks": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Retries, raised timeouts and fixed sleeps. The file may not have more."
+          }
+        }
+      }
+    }
+  }
+}

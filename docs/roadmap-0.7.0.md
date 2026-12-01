@@ -13,7 +13,7 @@ Tick an item when it lands on the release branch; move an item to "Deferred" whe
 
 ## Landed
 
-- [x] Two entries (`0.7.0/stability-contract`): `@santi020k/pawl` keeps the 59 exports that config files, policy packages and tools that run pawl use, and `@santi020k/pawl/internal` has the other 104. `api.md` lists the stable entry with its declarations and the internal one by name.
+- [x] Two entries (`0.7.0/stability-contract`): `@santi020k/pawl` keeps the 59 exports (65 with `formatFile`, `formatFiles` and the new types) that config files, policy packages and tools that run pawl use, and `@santi020k/pawl/internal` has the other 104 (105 with the migration summary type). `api.md` lists the stable entry with its declarations and the internal one by name.
 - [x] The Versioning and support page (`0.7.0/stability-contract`): what a patch, a minor and a major release can change from 1.0.
 
 - [x] Gaps found moving Lumen from eslint-config-basic to pawl 0.6.0 (`fix/lumen-migration-gaps`): `migrate` reads `defineConfig({ projects })` configs and compares large scoped configs by effect; `packs-inactive` for packs no linter runs; a parse guard for `pawl fix` and no fixes for `noNegationElse` and `noUselessUndefined`; Astro frontmatter and custom element hints; out-of-memory, stack-overflow, unbuilt-package and root-config handling for type-aware ESLint; `formatFile` and `formatFiles`; `biomeOptions` without a level; `node:test` detection; `no-void`, `prefer-nullish-coalescing` and `useImportType` in the standard; named framework packs scoped to their packages; `.pawl/backups/` in `.gitignore`; `globals`; `--scope root`.

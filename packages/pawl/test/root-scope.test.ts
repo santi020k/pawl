@@ -129,7 +129,11 @@ describe('a check of the root scope, with the real Biome', { timeout: 60_000 }, 
 
     write(root, { 'pnpm-workspace.yaml': '' })
 
-    expect(debuggers((await check({ root, scope: 'root' })).findings)).toHaveLength(3)
+    const result = await check({ root, scope: 'root' })
+
+    expect(debuggers(result.findings)).toHaveLength(3)
+    // The engines walk the repository themselves instead of taking every file by name.
+    expect(result.commands).toEqual(['biome check .'])
   })
 })
 

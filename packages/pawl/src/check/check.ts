@@ -217,7 +217,15 @@ const inPackage = (packages: readonly string[]): ((file: string) => boolean) => 
  * The part of a scope outside every workspace package: each file by name, since a folder the
  * engines walk could hold a package. Every file of the repository when nothing narrowed it yet.
  */
-const rootScope = (scope: Scope | undefined, repoFiles: () => string[], packages: readonly string[]): Scope => {
+const rootScope = (
+  scope: Scope | undefined,
+  repoFiles: () => string[],
+  packages: readonly string[]
+): Scope | undefined => {
+  // Without workspace packages every file is a root file: the engines walk the repo themselves,
+  // rather than take every file by name in chunks.
+  if (packages.length === 0) return scope
+
   const inside = inPackage(packages)
   const files = (scope?.files ?? repoFiles()).filter(file => !inside(file))
 

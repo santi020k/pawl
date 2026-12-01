@@ -31,6 +31,8 @@ export {
   biomeTechConfig,
   biomeTechPreset
 } from './engines/biome/config.ts'
+export type { FormatFileInput, FormatFileOptions } from './engines/biome/format.ts'
+export { formatFile, formatFiles } from './engines/biome/format.ts'
 export { checkBiomeConfig } from './engines/biome/state.ts'
 export type {
   EslintIntegrationOptions,
@@ -103,6 +105,8 @@ export type {
   FormatterChoice,
   FormatterName,
   Framework,
+  GlobalAccess,
+  GlobalsInput,
   LanguageEngine,
   LanguagesInput,
   LanguageTools,

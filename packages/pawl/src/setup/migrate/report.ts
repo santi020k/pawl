@@ -24,6 +24,50 @@ export const reportFile = (plan: Omit<MigratePlan, 'actions'>, backup: string | 
     `- ${plan.importSorting.length} import ordering rules, now done by import sorting.`,
     `- ${plan.added.length} rules the pawl standard and its packs add. Their existing findings go into the baseline.`,
     '',
+    ...(plan.effective
+      ? [
+          '## Compared by effect',
+          '',
+          `The old config scoped ${plan.effective.entries} entries to files, too many to replay one by one. Pawl linted ${plural(plan.effective.samples, 'sample file')}, one of each kind in each of ${plural(plan.effective.folders, 'folder')}, with the old config and with pawl, and kept only what differs.`,
+          '',
+          '| What | Count |',
+          '| --- | --- |',
+          `| Rules that already match pawl for every sample: its standard, its packs, or the frameworks it detects in each folder | ${plan.effective.same} |`,
+          `| Rules whose levels or options the policy keeps | ${plan.effective.carried} |`,
+          `| Of those, set for the whole repo under \`rules\` | ${plan.effective.rootRules} |`,
+          `| Overrides they need | ${plan.effective.overrides} |`,
+          `| Exact overrides added where a broader one came out looser | ${plan.effective.fixes} |`,
+          `| Formatting rules, now done by the formatter | ${plan.formatting.length} |`,
+          `| Import ordering rules, now done by import sorting | ${plan.importSorting.length} |`,
+          `| Rules pawl runs stricter than before for some sample | ${plan.effective.stricter.length} |`,
+          `| Rules pawl does not run on some kind of file the old config ran them on | ${plan.effective.elsewhere.length} |`,
+          '',
+          'No sampled file is checked less strictly than before by a rule pawl runs on it. A file of a kind no folder had a sample of follows the override for its folder, or the root.',
+          ''
+        ]
+      : []),
+    ...(plan.effective?.adopted.length
+      ? [
+          '## Adopted from the standard',
+          '',
+          `With \`--adopt-standard\`, ${plural(plan.effective.adopted.length, 'rule')} take pawl's level instead of the old one: pawl runs them too, at another level, or the old config had them off. Anything the old config enforced that pawl would not is still in the policy.`,
+          '',
+          ...(() => {
+            const reporting = plan.effective.adopted.filter(item => item.old === 'off').map(item => item.rule)
+
+            return reporting.length > 0
+              ? [
+                  `${plural(reporting.length, 'rule')} the old config had off will now report findings, which go into the baseline: ${reporting.map(rule => `\`${rule}\``).join(', ')}.`,
+                  ''
+                ]
+              : []
+          })(),
+          '| Rule | Old config | Standard |',
+          '| --- | --- | --- |',
+          ...plan.effective.adopted.map(item => `| \`${item.rule}\` | ${item.old} | ${item.standard} |`),
+          ''
+        ]
+      : []),
     '## Levels kept from the old config',
     '',
     'These are in `rules` in the policy file. Delete a line to take the standard level.',
@@ -50,9 +94,11 @@ export const reportFile = (plan: Omit<MigratePlan, 'actions'>, backup: string | 
       : []),
     ...(plan.policy.overrides?.length
       ? [
-          '## Ordered rule scopes',
+          plan.effective ? '## Overrides' : '## Ordered rule scopes',
           '',
-          'These entries are in `overrides` in the policy, in their original order. Later matching entries win. The patterns also apply to files added after migration.',
+          plan.effective
+            ? 'These entries are in `overrides` in the policy, broadest first. Later matching entries win. The patterns also apply to files added after migration.'
+            : 'These entries are in `overrides` in the policy, in their original order. Later matching entries win. The patterns also apply to files added after migration.',
           '',
           '| Files | Rule levels | Rules with options |',
           '| --- | --- | --- |',
@@ -60,6 +106,16 @@ export const reportFile = (plan: Omit<MigratePlan, 'actions'>, backup: string | 
             override =>
               `| ${override.files.map(file => `\`${file}\``).join(', ')} | ${Object.keys(override.rules ?? {}).length} | ${Object.keys(override.options ?? {}).length} |`
           ),
+          ''
+        ]
+      : []),
+    ...(plan.leftOut.length > 0
+      ? [
+          '## Left out',
+          '',
+          'The policy cannot say these parts of the old config, so the migration carried everything else. Each one says what to do.',
+          '',
+          ...plan.leftOut.map(item => `- ${item}`),
           ''
         ]
       : []),
@@ -111,6 +167,7 @@ export const describeMigration = (plan: MigratePlan): string[] => {
     [plan.added.length, 'rules the standard adds (their existing findings go to the baseline)']
   ]
   if (plan.policy.overrides?.length) rows.push([plan.policy.overrides.length, 'ordered rule scopes kept in overrides'])
+  if (plan.leftOut.length > 0) rows.push([plan.leftOut.length, 'parts left out (see the migration report)'])
   const width = Math.max(...rows.map(([count]) => String(count).length))
   const style = Object.entries(plan.policy.style ?? {}).map(([key, value]) => `${key}: ${String(value)}`)
 

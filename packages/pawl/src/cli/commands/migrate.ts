@@ -18,6 +18,7 @@ export const runMigrate = async (root: string, flags: Flags): Promise<number> =>
   const plan = await planMigrate({
     root,
     keepConfig: flags['keep-config'] === true,
+    adoptStandard: flags['adopt-standard'] === true,
     ...(flags.extends ? { extends: flags.extends } : {})
   })
 

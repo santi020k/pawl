@@ -70,6 +70,8 @@ Review the baseline diff and commit it with the code fix. With the count lowered
 }
 ```
 
+The format is described by the JSON schema `@santi020k/pawl/baseline.schema.json` (`node_modules/@santi020k/pawl/pawl.baseline.schema.json`). It is frozen: every later release reads a baseline an earlier one wrote. See [Versioning and support](/reference/versioning/#the-files-pawl-reads).
+
 ## What fails
 
 - Findings within those counts are allowed.

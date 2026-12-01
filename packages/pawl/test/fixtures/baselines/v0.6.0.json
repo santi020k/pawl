@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "findings": {
+    "src/server.ts": {
+      "eqeqeq": 1,
+      "no-console": 2
+    }
+  },
+  "suppressions": {
+    "src/legacy.ts": 3
+  },
+  "tests": {
+    "src/server.test.ts": {
+      "assertions": 12,
+      "skipped": 1,
+      "masks": 2
+    }
+  }
+}

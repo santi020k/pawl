@@ -81,6 +81,12 @@ export const readsFile =
   async (file: string): Promise<boolean> =>
     (await old.calculateConfigForFile(file))?.rules !== undefined
 
+export interface GroupSamples {
+  samples: Sample[]
+  /** The globs of each group given up on after SAMPLE_TRIES files the old config ignores. */
+  unsampled: string[]
+}
+
 /**
  * One file of each kind in each folder: every project folder, and the rest of the repo, with the
  * special folders inside each sampled apart. Files git does not see, folders nothing is checked in,
@@ -90,7 +96,7 @@ export const pickGroupSamples = async (
   root: string,
   dirs: readonly string[],
   reads: (file: string) => Promise<boolean>
-): Promise<Sample[]> => {
+): Promise<GroupSamples> => {
   const deepest = [...new Set(dirs)].filter(dir => dir !== '').sort((a, b) => b.length - a.length)
   // Source files speak for a folder best; scripts and fixtures often have exceptions of their own.
   const typical = (file: string): number => {
@@ -102,7 +108,7 @@ export const pickGroupSamples = async (
     .filter(file => !file.split('/').some(part => WALK_SKIP.has(part)))
     .sort((a, b) => typical(a) - typical(b))
   const seen = new Set<string>()
-  const tries = new Map<string, number>()
+  const tries = new Map<string, { count: number; group: Sample }>()
   const samples: Sample[] = []
 
   for (const file of files) {
@@ -119,20 +125,25 @@ export const pickGroupSamples = async (
     // the exceptions a config makes for them would never be compared.
     const key = `${dir}\0${kind}\0${special ?? ''}`
 
-    const tried = tries.get(key) ?? 0
+    const sample: Sample = { file, dir, kind, ...(special ? { special } : {}) }
+    const tried = tries.get(key) ?? { count: 0, group: sample }
 
-    if (seen.has(key) || tried >= SAMPLE_TRIES) continue
+    if (seen.has(key) || tried.count >= SAMPLE_TRIES) continue
 
-    tries.set(key, tried + 1)
+    tries.set(key, { count: tried.count + 1, group: tried.group })
 
     // An ignored file cannot speak for its group, so the next file of the group is tried.
     if (!(await reads(file))) continue
 
     seen.add(key)
-    samples.push({ file, dir, kind, ...(special ? { special } : {}) })
+    samples.push(sample)
   }
 
-  return samples
+  const unsampled = [...tries]
+    .filter(([key, { count }]) => count >= SAMPLE_TRIES && !seen.has(key))
+    .map(([, { group }]) => sampleGlobs(group).join(', '))
+
+  return { samples, unsampled }
 }
 
 const TS_TWIN = '@typescript-eslint/'

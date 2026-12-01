@@ -1,5 +1,5 @@
 ---
-"@santi020k/pawl": patch
+"@santi020k/pawl": minor
 ---
 
 Say when packs do nothing, keep config backups out of git, and check only the root files of a workspace.

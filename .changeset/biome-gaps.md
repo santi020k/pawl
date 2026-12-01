@@ -1,5 +1,5 @@
 ---
-"@santi020k/pawl": patch
+"@santi020k/pawl": minor
 ---
 
 Close gaps found moving a large monorepo to Biome.

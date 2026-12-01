@@ -8,13 +8,15 @@ Tick an item when it lands on the release branch; move an item to "Deferred" whe
 
 ## Branch setup
 
-- [ ] After 0.6.0 is released, create `release/v0.7.0` from `main` and merge `0.7.0/stability-contract` into it. That branch starts from `0.6.0/improvements`, the 0.6.0 tip.
+- [x] After 0.6.0 is released, create `release/v0.7.0` from `main` and merge `0.7.0/stability-contract` into it. Done by cherry-picking its own commits, since `main` holds 0.6.0 as one squashed commit. That branch starts from `0.6.0/improvements`, the 0.6.0 tip.
 - [ ] Feature branches are named `0.7.0/<topic>` and merge into `release/v0.7.0` after `pnpm ok` passes on them.
 
 ## Landed
 
 - [x] Two entries (`0.7.0/stability-contract`): `@santi020k/pawl` keeps the 59 exports that config files, policy packages and tools that run pawl use, and `@santi020k/pawl/internal` has the other 104. `api.md` lists the stable entry with its declarations and the internal one by name.
 - [x] The Versioning and support page (`0.7.0/stability-contract`): what a patch, a minor and a major release can change from 1.0.
+
+- [x] Gaps found moving Lumen from eslint-config-basic to pawl 0.6.0 (`fix/lumen-migration-gaps`): `migrate` reads `defineConfig({ projects })` configs and compares large scoped configs by effect; `packs-inactive` for packs no linter runs; a parse guard for `pawl fix` and no fixes for `noNegationElse` and `noUselessUndefined`; Astro frontmatter and custom element hints; out-of-memory, stack-overflow, unbuilt-package and root-config handling for type-aware ESLint; `formatFile` and `formatFiles`; `biomeOptions` without a level; `node:test` detection; `no-void`, `prefer-nullish-coalescing` and `useImportType` in the standard; named framework packs scoped to their packages; `.pawl/backups/` in `.gitignore`; `globals`; `--scope root`.
 
 ## To do in 0.7.0
 

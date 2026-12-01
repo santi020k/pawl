@@ -1,5 +1,5 @@
 ---
-"@santi020k/pawl": patch
+"@santi020k/pawl": minor
 ---
 
 ESLint runs that need type information are sturdier on large repos.

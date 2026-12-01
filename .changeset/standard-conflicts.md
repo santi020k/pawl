@@ -1,5 +1,5 @@
 ---
-"@santi020k/pawl": patch
+"@santi020k/pawl": minor
 ---
 
 Resolve rules of the standard that contradicted each other or misfired.

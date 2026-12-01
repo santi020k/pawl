@@ -4,6 +4,7 @@
  * package is built they resolve to nothing, and every use of it is reported as `any`.
  */
 import { existsSync, readFileSync, statSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path'
 import type { SetupIssue } from '../types.ts'
 import { toPosix } from '../utils/fs.ts'
@@ -79,29 +80,79 @@ const configOptions = (file: string): { options: Record<string, unknown>; extend
   return { options, extends: list.filter((entry): entry is string => typeof entry === 'string') }
 }
 
-/**
- * A tsconfig's `customConditions`, `paths` and `baseUrl`, with those of the files it extends by a
- * relative path, one level deep. A tsconfig extended by package name is not read.
- */
-const configResolution = (file: string): Resolution => {
-  const dir = dirname(file)
-  const own = configOptions(file)
-  // Each later file wins, and the file's own options win over all of them.
-  const layers = [
-    ...own.extends
-      .filter(entry => entry.startsWith('./') || entry.startsWith('../'))
-      .map(entry => {
-        const path = resolve(dir, entry.endsWith('.json') ? entry : `${entry}.json`)
+/** How deep pawl follows a chain of tsconfig `extends`. */
+const MAX_EXTENDS_DEPTH = 16
 
-        return { dir: dirname(path), options: configOptions(path).options }
-      }),
-    { dir, options: own.options }
-  ]
+/** A tsconfig file read once: its compiler options and what it extends. */
+type ConfigCache = Map<string, ReturnType<typeof configOptions>>
+
+const isJsonFile = (path: string): boolean => path.endsWith('.json') && existsSync(path)
+
+/**
+ * The file an `extends` entry names, as TypeScript finds it: a path relative to the tsconfig, with
+ * `.json` added when it has none, or a package, its `.json` file or its `tsconfig.json`, resolved
+ * from the tsconfig's folder. Undefined when there is none.
+ */
+const extendedFile = (dir: string, spec: string): string | undefined => {
+  if (spec.startsWith('./') || spec.startsWith('../') || isAbsolute(spec)) {
+    const path = resolve(dir, spec)
+
+    return [path, `${path}.json`].find(isJsonFile)
+  }
+
+  const require = createRequire(join(dir, 'package.json'))
+
+  for (const candidate of [...(spec.endsWith('.json') ? [spec] : []), `${spec}.json`, `${spec}/tsconfig.json`]) {
+    try {
+      const path = require.resolve(candidate)
+
+      if (isJsonFile(path)) return path
+    } catch {
+      // Not this one. TypeScript skips what it cannot find, and so does pawl.
+    }
+  }
+
+  return undefined
+}
+
+/**
+ * A tsconfig and every file it extends, in the order TypeScript applies them: each `extends` entry
+ * in turn with its own chain first, later entries over earlier ones, and the file itself last.
+ * A chain stops at `MAX_EXTENDS_DEPTH` and at a file it already passed through.
+ */
+const configLayers = (
+  file: string,
+  cache: ConfigCache,
+  trail: ReadonlySet<string> = new Set(),
+  depth = 0
+): { dir: string; options: Record<string, unknown> }[] => {
+  if (depth > MAX_EXTENDS_DEPTH || trail.has(file)) return []
+
+  const read = cache.get(file) ?? configOptions(file)
+
+  cache.set(file, read)
+
+  const dir = dirname(file)
+  const next = new Set([...trail, file])
+  const parents = read.extends.flatMap(spec => {
+    const parent = extendedFile(dir, spec)
+
+    return parent === undefined ? [] : configLayers(parent, cache, next, depth + 1)
+  })
+
+  return [...parents, { dir, options: read.options }]
+}
+
+/**
+ * A tsconfig's `customConditions`, `paths` and `baseUrl`, with those of every file it extends,
+ * by path or by package. `paths` targets are relative to the file that sets `paths`, or to `baseUrl`.
+ */
+const configResolution = (file: string, cache: ConfigCache = new Map()): Resolution => {
   let conditions: unknown = []
   let paths: Record<string, unknown> = {}
-  let pathsBase = dir
+  let pathsBase = dirname(file)
 
-  for (const layer of layers) {
+  for (const layer of configLayers(file, cache)) {
     if (Array.isArray(layer.options.customConditions)) conditions = layer.options.customConditions
     if (isRecord(layer.options.paths)) {
       paths = layer.options.paths
@@ -266,13 +317,14 @@ export const unbuiltWorkspacePackages = (root: string, packages: readonly string
 
   // Each consumer reads the package under its own tsconfig; each tsconfig is read once.
   const resolutions = new Map<string, Resolution>()
+  const configs: ConfigCache = new Map()
   const resolutionOf = (consumer: string): Resolution => {
     const file = nearestTsconfig(root, consumer)
     const known = resolutions.get(file)
 
     if (known) return known
 
-    const resolution = configResolution(file)
+    const resolution = configResolution(file, configs)
 
     resolutions.set(file, resolution)
 

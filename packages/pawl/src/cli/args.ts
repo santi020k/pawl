@@ -101,7 +101,8 @@ const SECTIONS: readonly HelpSection[] = [
     commands: ['migrate'],
     rows: [
       row('--keep-config', 'Write the policy and leave the ESLint config file alone'),
-      row('--extends <policy>', 'Build on a policy package or file, and carry over only what differs from it')
+      row('--extends <policy>', 'Build on a policy package or file, and carry over only what differs from it'),
+      row('--adopt-standard', "Take pawl's levels where pawl runs the rule too; keep only what pawl would not enforce")
     ]
   },
   {
@@ -245,6 +246,7 @@ export const OPTIONS = {
   'no-editor': { type: 'boolean' },
   'no-install': { type: 'boolean' },
   'keep-config': { type: 'boolean' },
+  'adopt-standard': { type: 'boolean' },
   extends: { type: 'string' },
   help: { type: 'boolean', short: 'h' },
   version: { type: 'boolean', short: 'v' }

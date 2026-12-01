@@ -8,6 +8,7 @@ import { allTechnologies, detect, packageTechnologies, technologies } from '../s
 import { MIGRATION_REPORT } from '../src/setup/migrate/migration.ts'
 import { planMigrate } from '../src/setup/migrate/plan.ts'
 import { applyPlan } from '../src/setup/plan.ts'
+import { type PolicyInput } from '../src/types.ts'
 import { isRecord } from '../src/utils/json.ts'
 import { link, project } from './helpers.ts'
 
@@ -83,6 +84,32 @@ const level = async (engine: ESLint, file: string, rule: string): Promise<keyof 
   return severity === 1 || severity === 'warn' ? 'warn' : 'off'
 }
 
+/** Pawl's ESLint for a migrated policy, as migrate compares: every rule in ESLint, each package's own technologies. */
+const pawlEngine = async (root: string, input: PolicyInput): Promise<ESLint> => {
+  const policy = await resolvePolicy(input, join(root, 'pawl.config.ts'))
+  const detection = detect(root)
+  const { config } = await eslintPlan({
+    root,
+    policy,
+    biomeActive: false,
+    typescript: detection.typescript,
+    technologies: allTechnologies(detection),
+    sharedTechnologies: technologies(detection),
+    packages: Object.fromEntries(
+      detection.workspace.packages.map(dir => [
+        dir,
+        {
+          technologies: packageTechnologies(detection)[dir] ?? [],
+          dependencies: detection.workspace.dependencies[dir] ?? []
+        }
+      ])
+    ),
+    dependencies: detection.dependencies
+  })
+
+  return new ESLint({ cwd: root, overrideConfigFile: true, overrideConfig: config })
+}
+
 const RULES = [
   'no-debugger',
   'no-unused-vars',
@@ -101,28 +128,7 @@ describe('migrating a config too scoped to replay', { timeout: 120_000 }, () => 
     const root = fixture()
     const before = new ESLint({ cwd: root })
     const migration = await planMigrate({ root })
-    const policy = await resolvePolicy(migration.policy, join(root, 'pawl.config.ts'))
-    const detection = detect(root)
-    // As migrate compares: ESLint runs every rule, with each package's own technologies.
-    const { config } = await eslintPlan({
-      root,
-      policy,
-      biomeActive: false,
-      typescript: detection.typescript,
-      technologies: allTechnologies(detection),
-      sharedTechnologies: technologies(detection),
-      packages: Object.fromEntries(
-        detection.workspace.packages.map(dir => [
-          dir,
-          {
-            technologies: packageTechnologies(detection)[dir] ?? [],
-            dependencies: detection.workspace.dependencies[dir] ?? []
-          }
-        ])
-      ),
-      dependencies: detection.dependencies
-    })
-    const after = new ESLint({ cwd: root, overrideConfigFile: true, overrideConfig: config })
+    const after = await pawlEngine(root, migration.policy)
 
     // 5 copies of a 12-entry layer would replay as dozens of overrides.
     expect(migration.effective?.entries).toBeGreaterThan(24)
@@ -168,5 +174,47 @@ describe('migrating a config too scoped to replay', { timeout: 120_000 }, () => 
     expect(report).toContain('Rules that already match pawl for every sample')
     expect(report).toContain('## Left out')
     expect(report.match(/^- /gm)?.length ?? 0).toBeLessThan(80)
+  })
+
+  it('with adoptStandard keeps only what pawl would not enforce, and lists what it adopted', async () => {
+    const root = fixture()
+    const before = new ESLint({ cwd: root })
+    const plain = await planMigrate({ root })
+    const adopting = await planMigrate({ root, adoptStandard: true })
+    const size = (policy: PolicyInput): number =>
+      Object.keys(policy.rules ?? {}).length +
+      (policy.overrides ?? []).reduce((count, override) => count + Object.keys(override.rules ?? {}).length, 0)
+
+    expect(adopting.effective?.adopted.length).toBeGreaterThan(0)
+    expect(size(adopting.policy)).toBeLessThan(size(plain.policy))
+
+    const after = await pawlEngine(root, adopting.policy)
+    const files = [...PROJECTS.flatMap(dir => [`${dir}/src/index.js`, `${dir}/src/index.test.js`]), 'scripts/build.js']
+
+    // A rule the old config ran still runs. Only its level may follow the standard.
+    for (const file of files) {
+      for (const rule of RULES) {
+        if ((await level(before, file, rule)) !== 'off')
+          expect(await level(after, file, rule), `${file}: ${rule}`).not.toBe('off')
+      }
+    }
+
+    for (const { rule, old, standard } of adopting.effective?.adopted ?? []) {
+      expect(standard, rule).not.toBe('off')
+      expect(old, rule).not.toBe(standard)
+    }
+
+    applyPlan(adopting)
+
+    const report = readFileSync(join(root, MIGRATION_REPORT), 'utf8')
+
+    expect(report).toContain('## Adopted from the standard')
+    expect(report).toContain(`| \`${adopting.effective?.adopted[0]?.rule}\` |`)
+  })
+
+  it('refuses adoptStandard together with a policy to extend', async () => {
+    await expect(planMigrate({ root: fixture(), extends: './company.js', adoptStandard: true })).rejects.toThrow(
+      /--adopt-standard/
+    )
   })
 })

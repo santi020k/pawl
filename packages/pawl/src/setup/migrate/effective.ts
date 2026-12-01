@@ -116,11 +116,24 @@ const hasOptions = (options: readonly unknown[]): boolean => !['[]', '[{}]'].inc
 
 const OFF: Value = { level: 'off', options: [] }
 
+/** A value with its object keys in order, so options compare by what they say, not how ESLint ordered them. */
+const sortedKeys = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(sortedKeys)
+
+  if (typeof value !== 'object' || value === null) return value
+
+  return Object.fromEntries(
+    Object.entries(value)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([key, item]) => [key, sortedKeys(item)])
+  )
+}
+
+const sameOptions = (one: readonly unknown[], other: readonly unknown[]): boolean =>
+  sameJson(sortedKeys(one), sortedKeys(other)) || (!hasOptions(one) && !hasOptions(other))
+
 const same = (one: Value, other: Value): boolean =>
-  one.level === other.level &&
-  (one.level === 'off' ||
-    sameJson(one.options, other.options) ||
-    (!hasOptions(one.options) && !hasOptions(other.options)))
+  one.level === other.level && (one.level === 'off' || sameOptions(one.options, other.options))
 
 /** Rank a value so the strictest of a rule's names speaks for it. */
 const stricter = (one: Value, other: Value): boolean => rank(one.level) > rank(other.level)
@@ -188,7 +201,7 @@ const sampleGlobs = (sample: Sample): string[] =>
  * folder, or from the root when it sits there, so the fix does not reach into any project.
  */
 const exactGlobs = (sample: Sample): string[] => {
-  if (sample.dir !== '' || sample.special !== undefined) return sampleGlobs(sample)
+  if (sample.dir !== '') return sampleGlobs(sample)
 
   const slash = sample.file.indexOf('/')
   const globs = KINDS[sample.kind]?.globs ?? []
@@ -226,6 +239,10 @@ export interface EffectiveResult {
   unmatched: string[]
   /** Rules whose old options pawl's plugin for them refuses, so they keep pawl's options. */
   rejectedOptions: string[]
+  /** Rules whose override changed nothing, because pawl turns them off or renames them after the policy. */
+  ineffective: string[]
+  /** With `adoptStandard`: rules that take pawl's level, with the old one and pawl's. */
+  adopted: Array<{ rule: string; old: Level; standard: Level }>
   formatting: string[]
   importSorting: string[]
   /** For the report: root rules that differ from what pawl set before, with both levels. */
@@ -233,6 +250,11 @@ export interface EffectiveResult {
 }
 
 interface CompareOptions {
+  /**
+   * Take pawl's standard wherever pawl runs a rule the old config ran too, or one the old config
+   * turned off. Only what pawl would not enforce, or enforces with other options, is kept.
+   */
+  adoptStandard?: boolean
   samples: readonly Sample[]
   /** The old config. */
   old: EslintApi
@@ -245,6 +267,7 @@ interface CompareOptions {
 const FIX_ROUNDS = 4
 
 export const compareEffective = async ({
+  adoptStandard = false,
   samples: all,
   old,
   engineFor,
@@ -302,6 +325,23 @@ export const compareEffective = async ({
     }
   }
   const before = await pawlValues()
+  const adopted = new Map<string, { rule: string; old: Level; standard: Level }>()
+  /**
+   * What a sample should end up with for a rule: the old config's value, or with `adoptStandard`
+   * pawl's own where pawl runs the rule and the old config enforced nothing more.
+   */
+  const wantedValue = (index: number, name: string): Value | undefined => {
+    const wanted = oldValues[index]?.get(name)
+    const now = before[index]?.get(name)
+
+    if (!adoptStandard || !wanted || !now || now.level === 'off') return wanted
+
+    if (same(wanted, now) || (wanted.level !== 'off' && !sameOptions(wanted.options, now.options))) return wanted
+
+    if (!adopted.has(name)) adopted.set(name, { rule: name, old: wanted.level, standard: now.level })
+
+    return now
+  }
   const names = [...new Set(oldValues.flatMap(values => [...values.keys()]))].sort()
   let changed: EffectiveResult['changed'] = []
   let sameCount = 0
@@ -328,7 +368,7 @@ export const compareEffective = async ({
     carried = 0
 
     for (const name of names) {
-      const target = oldValues.map((values, index) => (absent.get(name)?.has(index) ? undefined : values.get(name)))
+      const target = oldValues.map((_, index) => (absent.get(name)?.has(index) ? undefined : wantedValue(index, name)))
       const base = before.map(values => values?.get(name) ?? OFF)
       const differs = (index: number): boolean => {
         const wanted = target[index]
@@ -353,7 +393,7 @@ export const compareEffective = async ({
 
       for (const index of defined) {
         const value = target[index] as Value
-        const key = JSON.stringify(value)
+        const key = JSON.stringify(sortedKeys(value))
         const seen = counts.get(key)
 
         counts.set(key, { value, count: (seen?.count ?? 0) + 1 })
@@ -386,7 +426,7 @@ export const compareEffective = async ({
 
         for (const index of indexes) {
           const value = target[index] as Value
-          const key = JSON.stringify(value)
+          const key = JSON.stringify(sortedKeys(value))
 
           tally.set(key, { value, count: (tally.get(key)?.count ?? 0) + 1 })
         }
@@ -467,19 +507,22 @@ export const compareEffective = async ({
   let fixes = 0
   const tried = new Set<string>()
 
-  for (let round = 0; round <= FIX_ROUNDS; round++) {
+  const ineffective = new Set<string>()
+  /** The fixes of the last round, to take back the ones that changed nothing. */
+  let lastFixes: Array<{ key: string; name: string; indexes: number[] }> = []
+  type Wrong = { index: number; name: string; value: Value; stricter: boolean }
+  const evaluate = async (): Promise<Wrong[]> => {
     const after = await pawlValues()
-    let fixed = 0
+    const wrong: Wrong[] = []
 
-    stricterRules.clear()
     cannotRun.clear()
-    unmatched.clear()
-
-    const wrong: Array<{ index: number; name: string; value: Value; stricter: boolean }> = []
 
     for (const [index] of samples.entries()) {
-      for (const [name, value] of oldValues[index] ?? []) {
+      for (const name of oldValues[index]?.keys() ?? []) {
+        const value = wantedValue(index, name)
         const now = after[index]?.get(name)
+
+        if (!value) continue
 
         if (now === undefined) {
           if (value.level !== 'off') cannotRun.add(name)
@@ -493,15 +536,54 @@ export const compareEffective = async ({
       }
     }
 
-    if (round === FIX_ROUNDS) {
-      for (const { index, name, stricter: tighter } of wrong) {
-        if (tighter) stricterRules.add(name)
-        else unmatched.add(`${name} in ${samples[index]?.file ?? ''}`)
-      }
+    return wrong
+  }
+  const classify = (wrong: readonly Wrong[]): void => {
+    stricterRules.clear()
+    unmatched.clear()
 
+    for (const { index, name, stricter: tighter } of wrong) {
+      if (tighter) stricterRules.add(name)
+      else unmatched.add(`${name} in ${samples[index]?.file ?? ''}`)
+    }
+  }
+  let classified = false
+
+  for (let round = 0; round <= FIX_ROUNDS; round++) {
+    const wrong = await evaluate()
+    const stillWrong = new Set(wrong.map(({ index, name }) => `${name}\0${index}`))
+    let pruned = 0
+
+    // A fix whose files are all still wrong changed nothing: pawl turns the rule off, or runs it
+    // under another name, after the policy. Take it back so the policy does not carry it.
+    for (const { key, name, indexes } of lastFixes) {
+      if (!indexes.every(index => stillWrong.has(`${name}\0${index}`))) continue
+
+      const entry = placed.get(key)
+
+      if (!entry) continue
+
+      delete entry.rules[name]
+      delete entry.options[name]
+
+      if (Object.keys(entry.rules).length === 0) placed.delete(key)
+
+      ineffective.add(name)
+      fixes -= 1
+      pruned += 1
+    }
+
+    lastFixes = []
+
+    if (pruned > 0) continue
+
+    if (round === FIX_ROUNDS) {
+      classify(wrong)
+      classified = true
       break
     }
 
+    let fixed = 0
     // Something pawl's packs set after the policy's root level, or a broader override, can leave a
     // kind of file differing from what it was. Where most samples of that kind want one value, one
     // override for the kind fixes them, and the next round fixes the samples that want another.
@@ -517,13 +599,13 @@ export const compareEffective = async ({
       const name = key.slice(0, key.indexOf('\0'))
       const kind = samples[items[0]?.index ?? 0]?.kind ?? 0
       const ofKind = samples.flatMap((sample, other) =>
-        sample.kind === kind && oldValues[other]?.get(name) && !absent.get(name)?.has(other) ? [other] : []
+        sample.kind === kind && wantedValue(other, name) && !absent.get(name)?.has(other) ? [other] : []
       )
       const tally = new Map<string, { value: Value; count: number }>()
 
       for (const other of ofKind) {
-        const value = oldValues[other]?.get(name) as Value
-        const id = JSON.stringify(value)
+        const value = wantedValue(other, name) as Value
+        const id = JSON.stringify(sortedKeys(value))
 
         tally.set(id, { value, count: (tally.get(id)?.count ?? 0) + 1 })
       }
@@ -532,39 +614,49 @@ export const compareEffective = async ({
       const left = best ? ofKind.length - best.count : Number.POSITIVE_INFINITY
 
       /** Place a fix once: one that changed nothing the first time will not the second. */
-      const fix = (files: string[], tier: number, value: Value): void => {
-        const id = `${JSON.stringify(files)}\0${name}\0${JSON.stringify(value)}`
+      const fix = (files: string[], tier: number, value: Value, indexes: number[]): void => {
+        const id = `${JSON.stringify(files)}\0${name}\0${JSON.stringify(sortedKeys(value))}`
 
         if (tried.has(id)) return
 
         tried.add(id)
         place(files, tier, kind, name, value)
+        lastFixes.push({ key: `${tier}:${JSON.stringify(files)}`, name, indexes })
         fixed += 1
       }
 
       // The tier keeps each fix after every compact override, in the order it was found.
       if (best && new Set(ofKind.map(other => samples[other]?.dir)).size > 1 && left < items.length) {
-        fix(globsIn('', kind), 4 + round * 2, best.value)
+        fix(
+          globsIn('', kind),
+          4 + round * 2,
+          best.value,
+          items.map(item => item.index)
+        )
         continue
       }
 
       for (const { index, value } of items) {
         const sample = samples[index]
 
-        if (sample) fix(exactGlobs(sample), 5 + round * 2, value)
+        if (sample) fix(exactGlobs(sample), 5 + round * 2, value, [index])
       }
     }
 
     fixes += fixed
 
     if (fixed === 0) {
-      for (const { index, name, stricter: tighter } of wrong) {
-        if (tighter) stricterRules.add(name)
-        else unmatched.add(`${name} in ${samples[index]?.file ?? ''}`)
-      }
-
+      classify(wrong)
+      classified = true
       break
     }
+  }
+
+  if (!classified) classify(await evaluate())
+
+  // A rule a fix was taken back for, but that came out right in the end, needs no mention.
+  for (const name of [...ineffective]) {
+    if (![...unmatched].some(item => item.startsWith(`${name} in `))) ineffective.delete(name)
   }
 
   return {
@@ -580,6 +672,8 @@ export const compareEffective = async ({
     cannotRun: [...cannotRun].sort(),
     unmatched: [...unmatched].sort(),
     rejectedOptions: [...rejected].sort(),
+    ineffective: [...ineffective].sort(),
+    adopted: [...adopted.values()].sort((a, b) => a.rule.localeCompare(b.rule)),
     formatting: [...formatting].sort(),
     importSorting: [...importSorting].sort(),
     changed: changed.sort((a, b) => a.rule.localeCompare(b.rule))

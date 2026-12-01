@@ -9,4 +9,7 @@
 - Repeated workspace entries are folded away, so each project keeps only the rules it changes.
 - A config with more than 24 file-scoped entries is compared by its effect instead of replayed. `migrate` lints one file of each kind in each package with the old config and with pawl. It keeps only real differences, as root `rules` and a few overrides by package or kind of file, and checks that no sampled file ends up looser. The report counts what matched, what was kept and why.
 
+- New `pawl migrate --adopt-standard` (`adoptStandard` in `planMigrate`) keeps only what pawl would not enforce. It takes pawl's standard where both run a rule at different levels, and for rules the old config turned off. The report lists the adopted rules. Without the flag, `migrate` behaves as before.
+- An override that changes nothing, because pawl turns the rule off or renames it after the policy, is no longer written. The report names those rules.
+
 Migration: nothing to change. If a migration was stopped by one of these errors before, run `pawl migrate` again and review the "Left out" section of the report.

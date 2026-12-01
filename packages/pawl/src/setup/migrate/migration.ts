@@ -12,6 +12,12 @@ export interface MigrateOptions {
   keepConfig?: boolean
   /** A policy to build on: a package name or a relative path. Only what differs from it is carried over. */
   extends?: string
+  /**
+   * Take pawl's standard instead of the old levels wherever pawl runs the rule too, and where the
+   * old config turned off a rule pawl runs. Only what pawl would not enforce is kept. The config
+   * is compared by its effect on sample files. Not with `extends`.
+   */
+  adoptStandard?: boolean
 }
 
 export interface RuleChange {
@@ -85,4 +91,6 @@ export interface EffectiveSummary {
   stricter: string[]
   /** Rules the old config ran on some sampled file that pawl does not run there, such as type-aware rules inside .astro files. */
   elsewhere: string[]
+  /** With `adoptStandard`: rules that take pawl's level instead of the old one, with both levels. */
+  adopted: Array<{ rule: string; old: Level; standard: Level }>
 }

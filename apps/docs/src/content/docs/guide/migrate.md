@@ -37,6 +37,19 @@ The report's "Compared by effect" section counts what matched, what was kept, th
 
 A sample stands for its folder and kind. Review the overrides for files unlike the sample, such as a folder's scripts. With `--extends`, `migrate` replays the entries instead.
 
+## Adopting the standard
+
+```sh
+npx @santi020k/pawl migrate --adopt-standard
+```
+
+By default, `migrate` keeps every level of the old config that differs from pawl's. With `--adopt-standard` it keeps only what pawl would not enforce: a rule the old config ran that pawl doesn't, or a rule pawl runs with other options. Everywhere else it takes pawl's standard:
+
+- A rule both run at another level, such as `warn` against `error`, takes pawl's level.
+- A rule the old config turned off that pawl runs stays on. Its existing findings go into the baseline.
+
+Nothing the old config enforced is dropped. The report lists the rules under "Adopted from the standard", with both levels, and names the ones that will now report findings. The flag always compares by effect, as for a large scoped config, and doesn't work with `--extends`. The library option is `adoptStandard`.
+
 ## Partial migrations
 
 Some parts of an ESLint config have no place in the policy. Migration carries everything else, lists each part it left out under "Left out" in `.pawl/migration.md`, and says what to do about it:
@@ -97,12 +110,13 @@ Parent file overrides are supported with the precedence described below. Unsuppo
 
 ## Options
 
-| Option          | Meaning                                                 |
-| --------------- | ------------------------------------------------------- |
-| `--dry-run`     | Show the plan and change nothing                        |
-| `--keep-config` | Write the policy and leave the ESLint config file alone |
-| `--extends`     | Build on a policy and carry over only what differs      |
-| `--yes`         | Do not ask before writing                               |
+| Option             | Meaning                                                                              |
+| ------------------ | ------------------------------------------------------------------------------------ |
+| `--dry-run`        | Show the plan and change nothing                                                     |
+| `--keep-config`    | Write the policy and leave the ESLint config file alone                              |
+| `--extends`        | Build on a policy and carry over only what differs                                   |
+| `--adopt-standard` | Take pawl's levels where it runs the rule too; keep only what pawl would not enforce |
+| `--yes`            | Do not ask before writing                                                            |
 
 `pawl init` does not read an ESLint config: with an `.eslintrc` it says so and points here, because migrating is the only way that file's rules reach the policy. Run `pawl migrate` first, in place of `init`.
 

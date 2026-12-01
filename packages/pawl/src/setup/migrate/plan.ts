@@ -456,8 +456,12 @@ const policyPackageOf = (parent: string | undefined, policyPath: string): string
 export const planMigrate = async ({
   root,
   keepConfig = false,
-  extends: parent
+  extends: parent,
+  adoptStandard = false
 }: MigrateOptions): Promise<MigratePlan> => {
+  if (adoptStandard && parent !== undefined)
+    throw new Error('--adopt-standard compares with pawl alone, so it does not work with --extends. Use one of them.')
+
   const source = findSource(root)
   const eslint = await loadEslint(root, source)
   const policyPath = join(root, 'pawl.config.ts')
@@ -554,7 +558,7 @@ export const planMigrate = async ({
       `Could not read the ignore patterns of ${source.name}. Add the folders to skip to "ignore" in the policy.`
     )
 
-  const effectiveMode = parent === undefined && scopes.scopedEntries > REPLAY_LIMIT
+  const effectiveMode = adoptStandard || (parent === undefined && scopes.scopedEntries > REPLAY_LIMIT)
   let notEnforced: MigratePlan['notEnforced'] = []
   let biomeOptionNames: string[] = []
   let effectiveSummary: EffectiveSummary | undefined
@@ -576,6 +580,7 @@ export const planMigrate = async ({
     delete policy.rules
 
     const result = await compareEffective({
+      adoptStandard,
       samples: pickGroupSamples(root, projectFolders(root, detection, files)),
       old: new eslint.Reader({ cwd: root }),
       engineFor,
@@ -616,7 +621,8 @@ export const planMigrate = async ({
       overrides: result.overrides.length,
       fixes: result.fixes,
       stricter: result.stricter,
-      elsewhere: result.cannotRun
+      elsewhere: result.cannotRun,
+      adopted: result.adopted
     }
 
     if (result.cannotRun.length > 0)
@@ -631,11 +637,16 @@ export const planMigrate = async ({
 
     if (result.unmatched.length > 0)
       leftOut.push(
-        `${plural(result.unmatched.length, 'rule')} stayed looser than the old config for a sampled file even with an exact override (${result.unmatched.slice(0, 4).join(', ')}${result.unmatched.length > 4 ? ' and more' : ''}). Set them in an override for those files.`
+        `${plural(result.unmatched.length, 'rule')} stayed looser than the old config for a sampled file (${result.unmatched.slice(0, 4).join(', ')}${result.unmatched.length > 4 ? ' and more' : ''}).${result.ineffective.length > 0 ? ` An override for ${result.ineffective.slice(0, 4).join(', ')}${result.ineffective.length > 4 ? ' and more' : ''} changed nothing and was left out: pawl turns the rule off, or runs it under another name, after the policy.` : ''} Check those files by hand.`
+      )
+
+    if (result.adopted.length > 0)
+      notes.push(
+        `Adopted the standard for ${plural(result.adopted.length, 'rule')} that pawl runs as well. See "Adopted from the standard" in ${MIGRATION_REPORT}.`
       )
 
     notes.push(
-      `Compared the old config with pawl on ${plural(result.samples.length, 'sample file')} in ${plural(result.folders, 'folder')} instead of replaying its ${scopes.scopedEntries} scoped entries: the policy keeps ${plural(Object.keys(result.rules).length, 'root rule')} and ${plural(result.overrides.length, 'override')}. See ${MIGRATION_REPORT}.`
+      `Compared the old config with pawl on ${plural(result.samples.length, 'sample file')} in ${plural(result.folders, 'folder')} instead of replaying its ${scopes.scopedEntries} scoped ${scopes.scopedEntries === 1 ? 'entry' : 'entries'}: the policy keeps ${plural(Object.keys(result.rules).length, 'root rule')} and ${plural(result.overrides.length, 'override')}. See ${MIGRATION_REPORT}.`
     )
   } else {
     const compared = await compareOptions(migration, policy, packs, rules)

@@ -114,12 +114,13 @@ In a terminal, when no option says what to set up, `init` asks: how to set up th
 
 ## Options for migrate
 
-`migrate` takes the options for `init`, and two of its own.
+`migrate` takes the options for `init`, and three of its own.
 
-| Option               | Meaning                                                                     |
-| -------------------- | --------------------------------------------------------------------------- |
-| `--keep-config`      | Write the policy and leave the ESLint config file alone                     |
-| `--extends <policy>` | Build on a policy package or file, and carry over only what differs from it |
+| Option               | Meaning                                                                                |
+| -------------------- | -------------------------------------------------------------------------------------- |
+| `--keep-config`      | Write the policy and leave the ESLint config file alone                                |
+| `--extends <policy>` | Build on a policy package or file, and carry over only what differs from it            |
+| `--adopt-standard`   | Take pawl's levels where pawl runs the rule too; keep only what pawl would not enforce |
 
 ## Exit codes
 

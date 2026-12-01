@@ -46,6 +46,28 @@ export const reportFile = (plan: Omit<MigratePlan, 'actions'>, backup: string | 
           ''
         ]
       : []),
+    ...(plan.effective?.adopted.length
+      ? [
+          '## Adopted from the standard',
+          '',
+          `With \`--adopt-standard\`, ${plural(plan.effective.adopted.length, 'rule')} take pawl's level instead of the old one: pawl runs them too, at another level, or the old config had them off. Anything the old config enforced that pawl would not is still in the policy.`,
+          '',
+          ...(() => {
+            const reporting = plan.effective.adopted.filter(item => item.old === 'off').map(item => item.rule)
+
+            return reporting.length > 0
+              ? [
+                  `${plural(reporting.length, 'rule')} the old config had off will now report findings, which go into the baseline: ${reporting.map(rule => `\`${rule}\``).join(', ')}.`,
+                  ''
+                ]
+              : []
+          })(),
+          '| Rule | Old config | Standard |',
+          '| --- | --- | --- |',
+          ...plan.effective.adopted.map(item => `| \`${item.rule}\` | ${item.old} | ${item.standard} |`),
+          ''
+        ]
+      : []),
     '## Levels kept from the old config',
     '',
     'These are in `rules` in the policy file. Delete a line to take the standard level.',

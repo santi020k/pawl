@@ -17,7 +17,8 @@ describe("the standard's off for component files", () => {
     const config = biomeProjectConfig(
       policyWith({
         rules: { [IMPORT_TYPE]: 'warn', 'no-unused-vars': 'warn' },
-        biomeOptions: { [IMPORT_TYPE]: { style: 'auto' } },
+        // Options other than the standard's, so the project config restates the rule.
+        biomeOptions: { [IMPORT_TYPE]: { style: 'separatedType' } },
         overrides: [{ files: ['legacy/**/*.astro'], rules: { [IMPORT_TYPE]: 'warn' } }]
       })
     )
@@ -30,7 +31,7 @@ describe("the standard's off for component files", () => {
       // An override that names component files explicitly still turns it back on, after the guard.
       {
         includes: ['legacy/**/*.astro'],
-        linter: { rules: { style: { useImportType: { level: 'warn', options: { style: 'auto' } } } } }
+        linter: { rules: { style: { useImportType: { level: 'warn', options: { style: 'separatedType' } } } } }
       }
     ])
   })
@@ -48,7 +49,10 @@ describe('root rules and Astro files, with the real Biome', { timeout: 60_000 },
     const root = project({
       'package.json': { name: 'fixture', private: true, type: 'module', dependencies: { astro: '*' } },
       'tsconfig.json': {},
-      'pawl.config.json': { rules: { [IMPORT_TYPE]: 'warn' }, biomeOptions: { [IMPORT_TYPE]: { style: 'auto' } } },
+      'pawl.config.json': {
+        rules: { [IMPORT_TYPE]: 'warn' },
+        biomeOptions: { [IMPORT_TYPE]: { style: 'separatedType' } }
+      },
       'src/types.ts': "export enum Status { Active = 'active' }\n",
       'src/view.astro': view,
       'src/use.ts': "import { Status } from './types'\n\nexport const pick = (status: Status): Status => status\n"

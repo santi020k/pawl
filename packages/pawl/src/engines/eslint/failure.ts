@@ -1,5 +1,6 @@
 /** The heap ESLint runs with, and what to say when it still runs out or crashes. */
 import { totalmem } from 'node:os'
+import { getHeapStatistics } from 'node:v8'
 import { plural } from '../../utils/text.ts'
 
 /** The smallest heap pawl gives ESLint, in MiB: about what Node starts with on a 64-bit machine. */
@@ -48,17 +49,27 @@ export const heapSize = (memory: number = availableMemory()): number => {
   return Math.min(MAX_HEAP_MB, Math.floor(mib * MAX_SHARE), Math.max(MIN_HEAP_MB, Math.floor(mib / 2)))
 }
 
+/** The heap Node gives a process by default here, in MiB, as V8 reports it. */
+export const defaultHeap = (): number => Math.floor(getHeapStatistics().heap_size_limit / MIB)
+
 /**
  * The NODE_OPTIONS ESLint runs with: the user's own, with a larger heap unless they already set
- * one. Undefined leaves the environment as it is.
+ * one, or the heap pawl would set is no larger than Node's default. Undefined leaves the
+ * environment as it is.
  */
 export const eslintNodeOptions = (
   current: string | undefined = process.env.NODE_OPTIONS,
-  memory: number = availableMemory()
+  memory: number = availableMemory(),
+  nodeDefault: number = defaultHeap()
 ): string | undefined => {
   if (current !== undefined && HEAP_OPTION.test(current)) return undefined
 
-  return [current?.trim(), `--max-old-space-size=${heapSize(memory)}`].filter(Boolean).join(' ')
+  const size = heapSize(memory)
+
+  // On a small memory limit the share pawl allows can be below what Node takes by itself.
+  if (size <= nodeDefault) return undefined
+
+  return [current?.trim(), `--max-old-space-size=${size}`].filter(Boolean).join(' ')
 }
 
 /** The heap size set in NODE_OPTIONS, in MiB, if any. */

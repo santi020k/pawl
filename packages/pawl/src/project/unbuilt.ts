@@ -3,8 +3,8 @@
  * Type-aware lint rules read a dependency's types through its declared entry points; before the
  * package is built they resolve to nothing, and every use of it is reported as `any`.
  */
-import { existsSync, readFileSync } from 'node:fs'
-import { join, normalize } from 'node:path'
+import { existsSync, readFileSync, statSync } from 'node:fs'
+import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path'
 import type { SetupIssue } from '../types.ts'
 import { toPosix } from '../utils/fs.ts'
 import { isRecord, readJson, readJsonc } from '../utils/json.ts'
@@ -57,46 +57,161 @@ const inside = (entry: string): boolean => !entry.startsWith('../') && entry !==
 /** A TypeScript source file, which TypeScript reads without a build: not a declaration file. */
 const SOURCE = /\.(?:[cm]?ts|tsx)$/
 
+/** The conditions TypeScript matches in `exports` without being told: `types` aside, which is the build. */
+const DEFAULT_CONDITIONS = ['import', 'require', 'node', 'default']
+
+/** The compiler options of the root tsconfig that decide where TypeScript reads a package from. */
+interface Resolution {
+  /** The conditions TypeScript matches: its defaults and the tsconfig's `customConditions`. */
+  conditions: Set<string>
+  /** The `paths` entries, with the folder their targets are relative to. */
+  paths: Record<string, unknown>
+  pathsBase: string
+}
+
+/** The compiler options a tsconfig sets, and the folder it is in. */
+const configOptions = (file: string): { options: Record<string, unknown>; extends: string[] } => {
+  const { value } = readJsonc<unknown>(file)
+  const options = isRecord(value) && isRecord(value.compilerOptions) ? value.compilerOptions : {}
+  const parents = isRecord(value) ? value.extends : undefined
+  const list: unknown[] = Array.isArray(parents) ? parents : [parents]
+
+  return { options, extends: list.filter((entry): entry is string => typeof entry === 'string') }
+}
+
 /**
- * The source files an `exports` map points at under a condition other than `types`, such as
- * `development` or `source`, which a project's `customConditions` can resolve without a build.
+ * The root tsconfig's `customConditions`, `paths` and `baseUrl`, with those of the files it extends
+ * by a relative path, one level deep. A tsconfig a package provides is not read: only the root and
+ * the files beside it count.
  */
-const exportSources = (value: unknown, depth = 0): string[] => {
-  if (depth > MAX_EXPORTS_DEPTH) return []
+const rootResolution = (root: string): Resolution => {
+  const file = join(root, 'tsconfig.json')
+  const own = configOptions(file)
+  // Each later file wins, and the root's own options win over all of them.
+  const layers = [
+    ...own.extends
+      .filter(entry => entry.startsWith('./') || entry.startsWith('../'))
+      .map(entry => {
+        const path = resolve(root, entry.endsWith('.json') ? entry : `${entry}.json`)
 
-  if (typeof value === 'string')
-    return SOURCE.test(value) && !DECLARATION.test(value) && !value.includes('*') ? [value] : []
+        return { dir: dirname(path), options: configOptions(path).options }
+      }),
+    { dir: root, options: own.options }
+  ]
+  let conditions: unknown = []
+  let paths: Record<string, unknown> = {}
+  let pathsBase = root
 
-  if (Array.isArray(value)) return value.flatMap(entry => exportSources(entry, depth + 1))
+  for (const { dir, options } of layers) {
+    if (Array.isArray(options.customConditions)) conditions = options.customConditions
+    if (isRecord(options.paths)) {
+      paths = options.paths
+      pathsBase = dir
+    }
+    if (typeof options.baseUrl === 'string') pathsBase = resolve(dir, options.baseUrl)
+  }
 
-  if (!isRecord(value)) return []
+  const custom = Array.isArray(conditions)
+    ? conditions.filter((entry): entry is string => typeof entry === 'string')
+    : []
 
-  return Object.entries(value).flatMap(([key, entry]) =>
-    key === 'types' || key.startsWith('types@') ? [] : exportSources(entry, depth + 1)
+  return { conditions: new Set([...DEFAULT_CONDITIONS, ...custom]), paths, pathsBase }
+}
+
+/**
+ * What TypeScript resolves an `exports` target to, as it does: the first key it matches, in the
+ * order of the object, where `types` always matches. Undefined when nothing matches.
+ */
+const exportTarget = (value: unknown, conditions: Set<string>, depth = 0): string | undefined => {
+  if (depth > MAX_EXPORTS_DEPTH) return undefined
+
+  if (typeof value === 'string') return value
+
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      const target = exportTarget(entry, conditions, depth + 1)
+
+      if (target !== undefined) return target
+    }
+
+    return undefined
+  }
+
+  if (!isRecord(value)) return undefined
+
+  for (const [key, entry] of Object.entries(value))
+    if (key === 'types' || key.startsWith('types@') || conditions.has(key)) {
+      const target = exportTarget(entry, conditions, depth + 1)
+
+      if (target !== undefined) return target
+    }
+
+  return undefined
+}
+
+/** The `"."` export of an `exports` field: the field itself unless it maps subpaths. */
+const mainExport = (exports: unknown): unknown => {
+  if (!isRecord(exports)) return exports
+
+  const keys = Object.keys(exports)
+
+  return keys.some(key => key.startsWith('.')) ? exports['.'] : exports
+}
+
+/** A source file TypeScript reads for a path: the path itself, with an extension, or its index. */
+const sourceAt = (path: string): string | undefined =>
+  [
+    path,
+    ...['.ts', '.tsx', '.mts', '.cts'].flatMap(extension => [`${path}${extension}`, join(path, `index${extension}`)])
+  ].find(candidate => SOURCE.test(candidate) && !DECLARATION.test(candidate) && existsSync(candidate))
+
+/** The folders a package's declared types live in, below the package itself, such as `dist`. */
+const typesFolders = (root: string, dir: string, manifest: unknown): string[] =>
+  declaredTypes(manifest)
+    .map(entry => dirname(entry))
+    .filter(folder => folder !== '.' && inside(folder))
+    .map(folder => join(root, dir, folder))
+
+const within = (path: string, folder: string): boolean => path === folder || path.startsWith(`${folder}${sep}`)
+
+/**
+ * TypeScript reads the package's main entry from its source, so it needs no build: the `"."`
+ * export resolves, by the conditions TypeScript matches, to a `.ts` file that exists; or the root
+ * tsconfig maps the package's name in `paths` to a source file that exists outside the folders its
+ * types are built to. A `name/*` entry alone covers subpaths, not the package itself, so it does not count.
+ */
+const resolvesToSource = (
+  root: string,
+  dir: string,
+  name: string,
+  manifest: unknown,
+  resolution: Resolution
+): boolean => {
+  const built = typesFolders(root, dir, manifest)
+  const targets = resolution.paths[name]
+
+  if (
+    Array.isArray(targets) &&
+    targets.some(target => {
+      if (typeof target !== 'string' || target.includes('*')) return false
+
+      const source = sourceAt(resolve(resolution.pathsBase, target))
+
+      return source !== undefined && !built.some(folder => within(source, folder))
+    })
   )
+    return true
+
+  if (!isRecord(manifest)) return false
+
+  const target = exportTarget(mainExport(manifest.exports), resolution.conditions)
+
+  if (target === undefined || target.includes('*') || DECLARATION.test(target) || !SOURCE.test(target)) return false
+
+  const path = toPosix(normalize(target))
+
+  return inside(path) && existsSync(join(root, dir, path))
 }
-
-/**
- * The package names the root tsconfig maps with `compilerOptions.paths`, alone or with `/*`.
- * TypeScript resolves them to wherever the paths point, without the package's build.
- */
-const mappedNames = (root: string): Set<string> => {
-  const { value } = readJsonc<unknown>(join(root, 'tsconfig.json'))
-  const options = isRecord(value) ? value.compilerOptions : undefined
-  const paths = isRecord(options) && isRecord(options.paths) ? Object.keys(options.paths) : []
-
-  return new Set(paths.map(key => key.replace(/\/\*$/, '')))
-}
-
-/** TypeScript can read the package from its source: an export condition or a tsconfig path leads there. */
-const resolvesToSource = (root: string, dir: string, name: string, manifest: unknown, mapped: Set<string>): boolean =>
-  mapped.has(name) ||
-  (isRecord(manifest) &&
-    exportSources(manifest.exports).some(entry => {
-      const path = toPosix(normalize(entry))
-
-      return inside(path) && existsSync(join(root, dir, path))
-    }))
 
 /** Every dependency a package.json names, of every kind. */
 const dependencyNames = (manifest: unknown): string[] => {
@@ -112,8 +227,7 @@ const dependencyNames = (manifest: unknown): string[] => {
 /**
  * The workspace packages that the root or another workspace package depends on, whose declared type
  * entry points do not all exist. `packages` are the package folders relative to the root. A package
- * TypeScript can read from its source, through an export condition such as `development` that
- * points at an existing `.ts` file or a root tsconfig `paths` entry for its name, needs no build.
+ * whose main entry TypeScript reads from its source needs no build: see `resolvesToSource`.
  */
 export const unbuiltWorkspacePackages = (root: string, packages: readonly string[]): UnbuiltPackage[] => {
   const manifests = new Map(packages.map(dir => [dir, readJson<unknown>(join(root, dir, 'package.json'))]))
@@ -132,12 +246,12 @@ export const unbuiltWorkspacePackages = (root: string, packages: readonly string
     ].filter(name => byName.has(name))
   )
 
-  const mapped = mappedNames(root)
+  const resolution = rootResolution(root)
 
   return [...depended].sort().flatMap(name => {
     const dir = byName.get(name) ?? ''
 
-    if (resolvesToSource(root, dir, name, manifests.get(dir), mapped)) return []
+    if (resolvesToSource(root, dir, name, manifests.get(dir), resolution)) return []
 
     const missing = declaredTypes(manifests.get(dir)).filter(
       entry => inside(entry) && !existsSync(join(root, dir, entry))
@@ -170,22 +284,116 @@ export const describeUnbuilt = (unbuilt: readonly UnbuiltPackage[]): string =>
 /** Script files that can import a package. */
 const SCRIPT = /\.(?:[cm]?[jt]sx?|astro|vue|svelte)$/
 
+/** The most files `importedBy` reads, following relative imports, before it gives up. */
+export const IMPORT_SCAN_FILES = 2000
+
+/** The most bytes `importedBy` reads before it gives up. */
+export const IMPORT_SCAN_BYTES = 20 * 1024 * 1024
+
+/** A relative specifier in quotes: `'./a'`, `"../b/c.js"`. Linear: one class, no nesting. */
+const RELATIVE = /["'`](\.{1,2}\/[^"'`\n]*)["'`]/g
+
+/** The extensions TypeScript tries for a relative import, and the source a `.js` one stands for. */
+const EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs']
+
+const isFile = (path: string): boolean => {
+  try {
+    return statSync(path).isFile()
+  } catch {
+    return false
+  }
+}
+
+/** The file a relative import names, relative to the root, or undefined when there is none inside it. */
+const relativeFile = (root: string, from: string, specifier: string): string | undefined => {
+  const base = resolve(root, dirname(from), specifier)
+  const stem = base.replace(/\.[cm]?jsx?$/, '')
+  const candidates = [
+    base,
+    ...EXTENSIONS.map(extension => `${stem}${extension}`),
+    ...EXTENSIONS.map(extension => join(base, `index${extension}`))
+  ]
+  const found = candidates.find(isFile)
+
+  if (found === undefined) return undefined
+
+  const path = toPosix(relative(root, found))
+
+  return path.startsWith('../') || path === '..' || isAbsolute(path) ? undefined : path
+}
+
 /**
- * The packages of `unbuilt` that any of `files` names in quotes, alone or with a subpath, as an
- * import or require does. A plain search, not a parse: a quoted name in a string also counts,
- * which only keeps a check blocked that could have run.
+ * The workspace packages whose types reach an unbuilt one: the unbuilt packages, and every package
+ * that depends on one of them through workspace dependencies, since its built declarations can
+ * re-export it. Each maps to the unbuilt packages it reaches.
+ */
+const reaching = (
+  root: string,
+  packages: readonly string[],
+  unbuilt: readonly UnbuiltPackage[]
+): Map<string, UnbuiltPackage[]> => {
+  const dependencies = new Map<string, string[]>()
+
+  for (const dir of packages) {
+    const manifest = readJson<unknown>(join(root, dir, 'package.json'))
+
+    if (isRecord(manifest) && typeof manifest.name === 'string')
+      dependencies.set(manifest.name, dependencyNames(manifest))
+  }
+
+  const reached = new Map<string, UnbuiltPackage[]>()
+  const visit = (name: string, trail: Set<string>): UnbuiltPackage[] => {
+    const known = reached.get(name)
+
+    if (known) return known
+    if (trail.has(name)) return []
+
+    trail.add(name)
+
+    const own = unbuilt.filter(entry => entry.name === name)
+    const through = (dependencies.get(name) ?? []).filter(other => other !== name).flatMap(other => visit(other, trail))
+    const all = [...new Set([...own, ...through])]
+
+    trail.delete(name)
+    reached.set(name, all)
+
+    return all
+  }
+
+  for (const entry of unbuilt) reached.set(entry.name, [entry])
+  for (const name of dependencies.keys()) visit(name, new Set())
+
+  return new Map([...reached].filter(([, entries]) => entries.length > 0))
+}
+
+/**
+ * The packages of `unbuilt` that `files` reach: a file names one in quotes, alone or with a
+ * subpath, or names a workspace package that depends on one, or imports a relative module that
+ * does, followed from file to file. A plain search, not a parse: a quoted name in a string also
+ * counts, which only keeps a check blocked that could have run. Past `IMPORT_SCAN_FILES` files or
+ * `IMPORT_SCAN_BYTES` read, every unbuilt package counts as reached, so the check stays blocked.
+ * `packages` are the workspace package folders, for the dependencies between them.
  */
 export const importedBy = (
   root: string,
   files: readonly string[],
-  unbuilt: readonly UnbuiltPackage[]
+  unbuilt: readonly UnbuiltPackage[],
+  packages: readonly string[] = [],
+  limits: { files: number; bytes: number } = { files: IMPORT_SCAN_FILES, bytes: IMPORT_SCAN_BYTES }
 ): UnbuiltPackage[] => {
-  const left = new Set(unbuilt)
+  if (unbuilt.length === 0) return []
 
-  for (const file of files) {
-    if (left.size === 0) break
-    if (!SCRIPT.test(file)) continue
+  const names = reaching(root, packages, unbuilt)
+  const found = new Set<UnbuiltPackage>()
+  const queue = files.filter(file => SCRIPT.test(file))
+  const seen = new Set(queue)
+  let bytes = 0
 
+  for (let index = 0; index < queue.length; index++) {
+    if (found.size === unbuilt.length) break
+    if (index >= limits.files) return [...unbuilt]
+
+    const file = queue[index] ?? ''
     let text: string
 
     try {
@@ -194,14 +402,22 @@ export const importedBy = (
       continue
     }
 
-    for (const entry of [...left])
-      if (
-        ["'", '"', '`'].some(
-          quote => text.includes(`${quote}${entry.name}${quote}`) || text.includes(`${quote}${entry.name}/`)
-        )
-      )
-        left.delete(entry)
+    bytes += text.length
+    if (bytes > limits.bytes) return [...unbuilt]
+
+    for (const [name, entries] of names)
+      if (["'", '"', '`'].some(quote => text.includes(`${quote}${name}${quote}`) || text.includes(`${quote}${name}/`)))
+        for (const entry of entries) found.add(entry)
+
+    for (const match of text.matchAll(RELATIVE)) {
+      const next = match[1] === undefined ? undefined : relativeFile(root, file, match[1])
+
+      if (next !== undefined && SCRIPT.test(next) && !seen.has(next)) {
+        seen.add(next)
+        queue.push(next)
+      }
+    }
   }
 
-  return unbuilt.filter(entry => !left.has(entry))
+  return unbuilt.filter(entry => found.has(entry))
 }

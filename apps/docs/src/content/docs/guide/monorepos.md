@@ -35,7 +35,7 @@ So React rules apply in the React app and nowhere else. The same goes for Next.j
 
 When ESLint runs rules that need type information, the packages other packages import from must have their types on disk. A package whose `types` or `exports` point at `dist/*.d.ts` that does not exist yet stops ESLint with one setup problem that lists what to build, rather than thousands of findings about `any`. Build the packages first, in CI too. See [Troubleshooting](/guide/troubleshooting/#workspace-packages-are-not-built).
 
-A whole-repo check always stops. A narrowed check, such as `--scope root`, `--changed`, `--since`, named files or the Git hook, only stops when a file it checks imports an unbuilt package by name, so a pre-commit hook still runs before the build for commits that do not touch such imports. A package TypeScript can read from its source needs no build: one whose `exports` has a condition other than `types`, such as `development` or `source`, pointing at an existing `.ts` file, or one the root `tsconfig.json` maps in `compilerOptions.paths` by its name or `name/*`.
+A whole-repo check always stops. A narrowed check, such as `--scope root`, `--changed`, `--since`, named files or the Git hook, only stops when a file it checks reaches an unbuilt package, directly, through a workspace package that depends on it, or through relative imports, so a pre-commit hook still runs before the build for commits that do not reach one. A package TypeScript reads from its source needs no build: one whose `types` point at its source; one whose main `exports` entry resolves to an existing `.ts` file through the first condition TypeScript matches, which is `types`, `import`, `require`, `node`, `default` or one the root tsconfig lists in `customConditions`; or one the root tsconfig maps by its exact name in `compilerOptions.paths` to source that exists outside its build folder. Only the root `tsconfig.json` and a file it extends by a relative path count.
 
 ## Other languages in the repo
 
@@ -53,7 +53,7 @@ pawl check                # the whole repo
 
 The packages are the ones pawl finds in `pnpm-workspace.yaml` and the `workspaces` of the root `package.json`. The scope narrows `--changed`, `--since` and a list of files too: `pawl check --scope root --changed` checks the root files that changed.
 
-Workspace packages that are not built yet stop type-aware ESLint with `workspace-unbuilt` (see [Packages that are built first](#packages-that-are-built-first)). A root-scope check only stops when one of the root files imports such a package by name, as any narrowed check does.
+Workspace packages that are not built yet stop type-aware ESLint, and Oxlint with `oxlint-tsgolint`, with `workspace-unbuilt` (see [Packages that are built first](#packages-that-are-built-first)). A root-scope check only stops when one of the root files reaches such a package, as any narrowed check does.
 
 ## Turborepo
 

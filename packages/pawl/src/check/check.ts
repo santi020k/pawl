@@ -312,7 +312,7 @@ export const check = async (options: CheckOptions): Promise<CheckResult> => {
     const unbuilt = unbuiltWorkspacePackages(root, detection.workspace.packages)
 
     // Each file, not the folders a caller named, so a named folder is read file by file.
-    if (importedBy(root, scoped.files, unbuilt).length > 0) return state
+    if (importedBy(root, scoped.files, unbuilt, detection.workspace.packages).length > 0) return state
 
     return { ...state, runnable: true, issues: state.issues.filter(issue => issue !== blocking) }
   }

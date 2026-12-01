@@ -42,7 +42,7 @@ Then it lists each problem, or `No problems found.` A problem is:
 - a layer that tried to loosen a locked rule;
 - a `.pawl/baseline.json` that cannot be read;
 - a rule or pack ESLint cannot enforce, with the plugin it needs, or the reason an installed plugin failed to load. One plugin is named once, with the first of the rules that wait on it; `--format json` lists them all;
-- workspace packages whose types are not built yet, when ESLint runs rules that need type information.
+- workspace packages whose types are not built yet, when ESLint, or Oxlint with `oxlint-tsgolint`, runs rules that need type information.
 
 Some lines are warnings, not problems: they show up as `Coverage` lines and do not change the exit code. Those are root config files that no tsconfig includes, such as `vitest.config.ts`; packs the policy names that do not run because ESLint does not; and a rule the policy turns on that can crash ESLint in the installed version of its plugin.
 
@@ -117,7 +117,7 @@ An engine could not run, an engine is missing, the Biome or Oxlint config file i
 eslint could not run: ESLint ran out of memory with a 8192 MiB heap.
 ```
 
-Rules that need type information keep a TypeScript program of the whole project in memory, and a large monorepo needs more than Node's default heap. Pawl starts ESLint with `--max-old-space-size` set to half the memory it can use, from 2 GiB up to 16 GiB but never more than three quarters of that memory, unless `NODE_OPTIONS` already sets it. In a container, the memory it can use is the container's limit, as `process.constrainedMemory()` reports it, not the host's. If that is still not enough, set it yourself, such as `NODE_OPTIONS=--max-old-space-size=12288 pawl check`, or check one part of the repo at a time: `pawl check packages/web`. A process the system stops without a word, such as by the Linux out-of-memory killer, is reported as one that may have run out of memory.
+Rules that need type information keep a TypeScript program of the whole project in memory, and a large monorepo needs more than Node's default heap. Pawl starts ESLint with `--max-old-space-size` set to half the memory it can use, from 2 GiB up to 16 GiB but never more than three quarters of that memory, unless `NODE_OPTIONS` already sets it or that size would be no larger than Node's own default heap. In a container, the memory it can use is the container's limit, as `process.constrainedMemory()` reports it, not the host's. If that is still not enough, set it yourself, such as `NODE_OPTIONS=--max-old-space-size=12288 pawl check`, or check one part of the repo at a time: `pawl check packages/web`. A process the system stops without a word, such as by the Linux out-of-memory killer, is reported as one that may have run out of memory.
 
 When ESLint fails another way, pawl shows the first lines of what it printed and a few stack frames, and says how many lines it cut. Run the `eslint` command that `--verbose` prints to see all of it.
 
@@ -133,7 +133,7 @@ ESLint did not run: its type-aware rules need the types of workspace packages th
 
 A package's `types`, `typings` or the `types` entries of its `exports` point at declaration files its build writes, such as `dist/index.d.ts`. Until they exist, rules that need type information read everything imported from the package as `any`, and report thousands of `no-unsafe-*` findings that are not real. So when ESLint runs such rules and a workspace package another package depends on is missing them, ESLint does not run: the check reports one setup problem that lists the packages and the missing files, and exits with 2. Biome and pawl's own checks still run. Oxlint with `oxlint-tsgolint` stops the same way, since its type-aware rules read types too. Build those packages, then check again. In CI, build before `pawl check`, as a Turborepo `dependsOn: ["^build"]` does.
 
-A whole-repo check always stops. A narrowed check, such as `--scope root`, `--changed`, `--since`, named files or the Git hook, only stops when a file it checks imports an unbuilt package by name. A package TypeScript can read from its source needs no build: one whose `types` point at its source, whose `exports` has a condition other than `types`, such as `development` or `source`, that points at an existing `.ts` file, or that the root `tsconfig.json` maps in `compilerOptions.paths` by its name or `name/*`.
+A whole-repo check always stops. A narrowed check, such as `--scope root`, `--changed`, `--since`, named files or the Git hook, only stops when a file it checks reaches an unbuilt package: imports it by name, imports a workspace package that depends on it, or imports a relative module that does, followed from file to file. Past 2,000 files or 20 MiB read, it stops. A package TypeScript reads from its source needs no build: one whose `types` point at its source; one whose main `exports` entry resolves to an existing `.ts` file through the first condition TypeScript matches, which is `types`, `import`, `require`, `node`, `default` or one the root tsconfig lists in `customConditions`; or one the root tsconfig maps by its exact name in `compilerOptions.paths` to source that exists outside its build folder. Only the root `tsconfig.json` and a file it extends by a relative path count.
 
 ### A root config file is not in any tsconfig
 

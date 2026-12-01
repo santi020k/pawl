@@ -351,35 +351,92 @@ describe('workspace packages whose types are not built', () => {
     expect(exitCode(result)).toBe(2)
   }, 60_000)
 
-  it('leave out a package TypeScript can read from its source', () => {
+  describe('leave out a package TypeScript reads from its source', () => {
     const dirs = ['apps/web', 'packages/core', 'packages/ui', 'packages/source']
-    const conditions = workspace({
-      'packages/core/package.json': {
-        name: '@acme/core',
-        types: './dist/index.d.ts',
-        exports: { '.': { development: './src/index.ts', types: './dist/index.d.ts', import: './dist/index.js' } }
-      }
+    const core = (exports: unknown, tsconfig: object = {}): string[] =>
+      unbuiltWorkspacePackages(
+        workspace({
+          'tsconfig.json': { compilerOptions: { strict: true, ...tsconfig } },
+          'packages/core/package.json': { name: '@acme/core', types: './dist/index.d.ts', exports }
+        }),
+        dirs
+      ).map(entry => entry.name)
+
+    it('through a custom condition the root tsconfig lists, before types', () => {
+      const exports = { '.': { development: './src/index.ts', types: './dist/index.d.ts', import: './dist/index.js' } }
+
+      expect(core(exports, { customConditions: ['development'] })).toEqual(['@acme/ui'])
+      // TypeScript matches development only when the tsconfig asks for it.
+      expect(core(exports)).toEqual(['@acme/core', '@acme/ui'])
     })
 
-    expect(unbuiltWorkspacePackages(conditions, dirs).map(entry => entry.name)).toEqual(['@acme/ui'])
+    it('through a tsconfig the root extends, one level', () => {
+      const root = workspace({
+        'tsconfig.base.json': { compilerOptions: { customConditions: ['source'] } },
+        'tsconfig.json': { extends: './tsconfig.base.json', compilerOptions: { strict: true } },
+        'packages/core/package.json': {
+          name: '@acme/core',
+          exports: { '.': { source: './src/index.ts', types: './dist/index.d.ts' } }
+        }
+      })
 
-    // A condition that points at a source file that is not there resolves nothing.
-    write(conditions, {
-      'packages/core/package.json': {
-        name: '@acme/core',
-        exports: { '.': { source: './src/missing.ts', types: './dist/index.d.ts' } }
-      }
+      expect(unbuiltWorkspacePackages(root, dirs).map(entry => entry.name)).toEqual(['@acme/ui'])
     })
 
-    expect(unbuiltWorkspacePackages(conditions, dirs).map(entry => entry.name)).toEqual(['@acme/core', '@acme/ui'])
-
-    const paths = workspace({
-      'tsconfig.json': {
-        compilerOptions: { paths: { '@acme/core': ['./packages/core/src'], '@acme/ui/*': ['./packages/ui/src/*'] } }
-      }
+    it('not when types comes first, which TypeScript always matches', () => {
+      expect(
+        core(
+          { '.': { types: './dist/index.d.ts', development: './src/index.ts' } },
+          { customConditions: ['development'] }
+        )
+      ).toEqual(['@acme/core', '@acme/ui'])
     })
 
-    expect(unbuiltWorkspacePackages(paths, dirs)).toEqual([])
+    it('through a default condition that points at source', () => {
+      expect(core({ '.': { import: './src/index.ts', types: './dist/index.d.ts' } })).toEqual(['@acme/ui'])
+      expect(core('./src/index.ts')).toEqual(['@acme/ui'])
+    })
+
+    it('only from the main export, not another subpath', () => {
+      expect(
+        core(
+          { '.': { types: './dist/index.d.ts' }, './dev': { import: './src/index.ts' } },
+          { customConditions: ['development'] }
+        )
+      ).toEqual(['@acme/core', '@acme/ui'])
+    })
+
+    it('not when the source a condition points at is missing', () => {
+      expect(
+        core({ '.': { source: './src/missing.ts', types: './dist/index.d.ts' } }, { customConditions: ['source'] })
+      ).toEqual(['@acme/core', '@acme/ui'])
+    })
+
+    it('through tsconfig paths to source that exists, not to the build folder', () => {
+      expect(
+        core({ '.': { types: './dist/index.d.ts' } }, { paths: { '@acme/core': ['./packages/core/src'] } })
+      ).toEqual(['@acme/ui'])
+      expect(
+        core({ '.': { types: './dist/index.d.ts' } }, { paths: { '@acme/core': ['./packages/core/src/index.ts'] } })
+      ).toEqual(['@acme/ui'])
+      // A path to the missing build, or to nothing, resolves nothing.
+      expect(
+        core({ '.': { types: './dist/index.d.ts' } }, { paths: { '@acme/core': ['./packages/core/dist/index'] } })
+      ).toEqual(['@acme/core', '@acme/ui'])
+      expect(
+        core({ '.': { types: './dist/index.d.ts' } }, { paths: { '@acme/core': ['./packages/core/lib'] } })
+      ).toEqual(['@acme/core', '@acme/ui'])
+      // A name/* entry covers subpaths, not the package itself.
+      expect(
+        core({ '.': { types: './dist/index.d.ts' } }, { paths: { '@acme/core/*': ['./packages/core/src/*'] } })
+      ).toEqual(['@acme/core', '@acme/ui'])
+    })
+
+    it('with paths relative to baseUrl', () => {
+      expect(
+        core({ '.': { types: './dist/index.d.ts' } }, { baseUrl: './packages', paths: { '@acme/core': ['core/src'] } })
+      ).toEqual(['@acme/ui'])
+    })
   })
 
   it('stop Oxlint too when it runs type-aware rules with oxlint-tsgolint', async () => {
@@ -416,6 +473,66 @@ describe('workspace packages whose types are not built', () => {
       { name: '@acme/ui', dir: 'packages/ui', missing: ['dist/index.d.ts'] }
     ])
   })
+
+  it('are imported through relative modules, followed from file to file', () => {
+    const root = workspace({
+      'scripts/entry.ts': "import { helper } from './lib/helper.js'\n\nexport const value = helper\n",
+      'scripts/lib/helper.ts': "export { helper } from '../deep'\n",
+      'scripts/deep/index.ts': "import { core } from '@acme/core'\n\nexport const helper = core\n",
+      'scripts/plain.ts': "import { join } from 'node:path'\nimport './missing.js'\n\nexport const out = join('a')\n"
+    })
+    const unbuilt = unbuiltWorkspacePackages(root, ['apps/web', 'packages/core', 'packages/ui'])
+
+    expect(importedBy(root, ['scripts/entry.ts'], unbuilt).map(entry => entry.name)).toEqual(['@acme/core'])
+    expect(importedBy(root, ['scripts/plain.ts'], unbuilt)).toEqual([])
+  })
+
+  it('are reached through a built workspace package that depends on one', () => {
+    const packages = ['apps/web', 'packages/core', 'packages/ui', 'packages/kit']
+    const root = workspace({
+      // Built, but its declarations re-export @acme/core, which is not.
+      'packages/kit/package.json': {
+        name: '@acme/kit',
+        types: './dist/index.d.ts',
+        dependencies: { '@acme/core': 'workspace:*' }
+      },
+      'packages/kit/dist/index.d.ts': "export * from '@acme/core'\n",
+      'scripts/uses-kit.ts': "import { core } from '@acme/kit'\n\nexport const value = core\n"
+    })
+    const unbuilt = unbuiltWorkspacePackages(root, packages)
+
+    expect(unbuilt.map(entry => entry.name)).toEqual(['@acme/core', '@acme/ui'])
+    expect(importedBy(root, ['scripts/uses-kit.ts'], unbuilt, packages).map(entry => entry.name)).toEqual([
+      '@acme/core'
+    ])
+  })
+
+  it('all count as reached when the scan passes its limits', () => {
+    const files = Object.fromEntries(
+      Array.from({ length: 5 }, (_, index) => [`scripts/f${index}.ts`, `import './f${index + 1}.js'\n`])
+    )
+    const root = workspace(files)
+    const unbuilt = unbuiltWorkspacePackages(root, ['apps/web', 'packages/core', 'packages/ui'])
+
+    expect(importedBy(root, ['scripts/f0.ts'], unbuilt, [], { files: 3, bytes: 1_000_000 })).toEqual(unbuilt)
+    expect(importedBy(root, ['scripts/f0.ts'], unbuilt, [], { files: 100, bytes: 30 })).toEqual(unbuilt)
+    expect(importedBy(root, ['scripts/f0.ts'], unbuilt, [], { files: 100, bytes: 1_000_000 })).toEqual([])
+  })
+
+  it('stop a narrowed check whose file imports one through a relative module', async () => {
+    const root = workspace({
+      'scripts/entry.ts': "import { value } from './via'\n\nexport const out = value\n",
+      'scripts/via.ts': "import { core } from '@acme/core'\n\nexport const value = core\n"
+    })
+
+    link(root, { eslint: true })
+    linkTypescript(root)
+    commitAll(root)
+
+    const result = await check({ root, files: ['scripts/entry.ts'] })
+
+    expect(result.setup.filter(issue => issue.code === 'workspace-unbuilt')).toHaveLength(1)
+  }, 60_000)
 })
 
 describe('root config files that no tsconfig includes', () => {

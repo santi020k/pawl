@@ -59,7 +59,10 @@ export interface Sample {
   file: string
   dir: string
   kind: number
-  /** A folder such as `scripts` the file sits in, whose files often have exceptions of their own. */
+  /**
+   * The path inside `dir` up to and including a folder such as `scripts` the file sits in, like
+   * `tools/scripts`, whose files often have exceptions of their own.
+   */
   special?: string
 }
 
@@ -92,7 +95,9 @@ export const pickGroupSamples = (root: string, dirs: readonly string[]): Sample[
 
     const dir = deepest.find(candidate => file.startsWith(`${candidate}/`)) ?? ''
     const inside = (dir === '' ? file : file.slice(dir.length + 1)).split('/').slice(0, -1)
-    const special = inside.find(part => SPECIAL.test(part))
+    const at = inside.findIndex(part => SPECIAL.test(part))
+    // The whole path to the folder, so `scripts` and `tools/scripts` are sampled apart.
+    const special = at === -1 ? undefined : inside.slice(0, at + 1).join('/')
     // A special folder is sampled on its own, or its files would share the folder's sample and
     // the exceptions a config makes for them would never be compared.
     const key = `${dir}\0${kind}\0${special ?? ''}`
@@ -189,12 +194,12 @@ const valuesFor = async (
 const globsIn = (dir: string, kind: number): string[] =>
   (KINDS[kind]?.globs ?? []).map(glob => (dir === '' ? `**/${glob}` : `${dir}/**/${glob}`))
 
-/** The globs a sample stands for: its folder and kind, inside its special folder when it has one. */
+/** The globs a sample stands for: its folder and kind, inside its special folder when it has one, and no other. */
 const sampleGlobs = (sample: Sample): string[] =>
   sample.special === undefined
     ? globsIn(sample.dir, sample.kind)
     : (KINDS[sample.kind]?.globs ?? []).map(glob =>
-        sample.dir === '' ? `**/${sample.special}/**/${glob}` : `${sample.dir}/**/${sample.special}/**/${glob}`
+        sample.dir === '' ? `${sample.special}/**/${glob}` : `${sample.dir}/${sample.special}/**/${glob}`
       )
 
 /**

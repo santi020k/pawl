@@ -37,12 +37,13 @@ describe('overrides in the policy', () => {
     ])
 
     expect(policy.overrides).toEqual([
-      { files: ['scripts/**'], rules: { 'no-console': 'off' }, options: {}, biomeOptions: {} },
+      { files: ['scripts/**'], rules: { 'no-console': 'off' }, options: {}, biomeOptions: {}, globals: {} },
       {
         files: ['*.test.ts'],
         rules: { 'no-unused-vars': 'off' },
         options: { 'no-console': [{ allow: ['warn'] }] },
-        biomeOptions: {}
+        biomeOptions: {},
+        globals: {}
       }
     ])
   })

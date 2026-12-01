@@ -75,6 +75,15 @@ export type Framework =
 /** What detection can be told to leave out: a framework, Turborepo's rules, or another language. */
 export type Detectable = Framework | 'turbo' | Language
 
+/** Whether code may assign to a global variable, or only read it. */
+export type GlobalAccess = 'readonly' | 'writable'
+
+/**
+ * Global variables the code may use that no runtime defines, such as `figma` in a Figma plugin:
+ * a list of names, which are read-only, or names mapped to `readonly` or `writable`.
+ */
+export type GlobalsInput = readonly string[] | Readonly<Record<string, GlobalAccess>>
+
 /** Rule levels and options for some files only. */
 export interface OverrideInput {
   /** Glob patterns of the files. A pattern without a slash matches at any depth. */
@@ -83,8 +92,13 @@ export interface OverrideInput {
   rules?: Record<string, Level>
   /** Rule options for those files, in ESLint's shape. ESLint and Oxlint take them. */
   options?: Record<string, readonly unknown[]>
-  /** Rule options for those files, in Biome's shape. Only Biome takes them. */
+  /**
+   * Rule options for those files, in Biome's shape. Only Biome takes them. A rule only Biome has,
+   * with no level anywhere in the policy, runs at Biome's own default severity.
+   */
   biomeOptions?: Record<string, Record<string, unknown>>
+  /** More global variables for those files. Biome, Oxlint and ESLint take them. */
+  globals?: GlobalsInput
 }
 
 /** What a user or a company writes in `pawl.config.ts` or a policy package. */
@@ -116,9 +130,15 @@ export interface PolicyInput {
   options?: Record<string, readonly unknown[]>
   /**
    * Options for Biome's rules, in Biome's own shape, by the same names as `rules`.
-   * They replace the options the standard gives the rule. Only Biome takes them.
+   * They replace the options the standard gives the rule. Only Biome takes them. A rule only
+   * Biome has that the policy gives no level runs at Biome's own default severity.
    */
   biomeOptions?: Record<string, Record<string, unknown>>
+  /**
+   * Global variables the code may use that no runtime defines, such as `figma` in a Figma plugin.
+   * Biome, Oxlint and ESLint take them. Biome only knows the names, not whether they are writable.
+   */
+  globals?: GlobalsInput
   /** Rule levels and options for some files only, such as tests. Later entries win. */
   overrides?: readonly OverrideInput[]
   /** Explicit positive file globs per test runner. Unnamed runners keep existing enforcement. */
@@ -153,6 +173,8 @@ export interface Override {
   rules: Record<string, Level>
   options: Record<string, unknown[]>
   biomeOptions: Record<string, Record<string, unknown>>
+  /** More global variables for those files. */
+  globals: Record<string, GlobalAccess>
 }
 
 /** A later layer tried to loosen a locked rule. The stricter level was kept. */
@@ -176,6 +198,8 @@ export interface Policy {
   options: Record<string, unknown[]>
   /** Options by rule, in Biome's shape. */
   biomeOptions: Record<string, Record<string, unknown>>
+  /** Global variables the policy names, beyond those of the runtimes. */
+  globals: Record<string, GlobalAccess>
   overrides: Override[]
   testRunners: Partial<Record<TestRunner, string[]>>
   locked: string[]

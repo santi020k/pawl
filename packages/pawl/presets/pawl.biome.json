@@ -153,7 +153,10 @@
         "noCommonJs": "warn",
         "noInferrableTypes": "warn",
         "noNamespace": "error",
-        "noNegationElse": "warn",
+        "noNegationElse": {
+          "level": "warn",
+          "fix": "none"
+        },
         "noNestedTernary": "warn",
         "noNonNullAssertion": "warn",
         "noParameterAssign": "warn",

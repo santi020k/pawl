@@ -370,6 +370,43 @@ describe('workspace packages whose types are not built', () => {
       expect(core(exports)).toEqual(['@acme/core', '@acme/ui'])
     })
 
+    it("through the conditions of each consumer's own tsconfig, under a root solution tsconfig", () => {
+      const exports = { '.': { development: './src/index.ts', types: './dist/index.d.ts' } }
+      const root = workspace({
+        'tsconfig.json': { files: [], references: [{ path: './apps/web' }] },
+        'apps/web/tsconfig.json': { extends: './tsconfig.base', compilerOptions: { strict: true } },
+        'apps/web/tsconfig.base.json': { compilerOptions: { customConditions: ['development'] } },
+        'packages/core/package.json': { name: '@acme/core', types: './dist/index.d.ts', exports }
+      })
+
+      expect(unbuiltWorkspacePackages(root, dirs).map(entry => entry.name)).toEqual(['@acme/ui'])
+
+      // A second consumer whose tsconfig does not list the condition still needs the build.
+      write(root, {
+        'packages/ui/package.json': {
+          name: '@acme/ui',
+          types: './dist/index.d.ts',
+          dependencies: { '@acme/core': 'workspace:*' }
+        },
+        'packages/ui/tsconfig.json': { compilerOptions: { strict: true } }
+      })
+
+      expect(unbuiltWorkspacePackages(root, dirs).map(entry => entry.name)).toEqual(['@acme/core', '@acme/ui'])
+
+      // Once that consumer lists it too, no consumer needs @acme/core built.
+      write(root, { 'packages/ui/tsconfig.json': { compilerOptions: { customConditions: ['development'] } } })
+
+      expect(unbuiltWorkspacePackages(root, dirs).map(entry => entry.name)).toEqual(['@acme/ui'])
+    })
+
+    it("through paths in a consumer's tsconfig, relative to that tsconfig", () => {
+      const root = workspace({
+        'apps/web/tsconfig.json': { compilerOptions: { paths: { '@acme/core': ['../../packages/core/src'] } } }
+      })
+
+      expect(unbuiltWorkspacePackages(root, dirs).map(entry => entry.name)).toEqual(['@acme/ui'])
+    })
+
     it('through a tsconfig the root extends, one level', () => {
       const root = workspace({
         'tsconfig.base.json': { compilerOptions: { customConditions: ['source'] } },

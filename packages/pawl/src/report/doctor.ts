@@ -3,6 +3,7 @@ import { activeGuards } from '../catalog/guards.ts'
 import { getPack } from '../catalog/packs.ts'
 import { readBaseline, unreadableBaseline } from '../check/baseline.ts'
 import { BIOME_PRESET, BIOME_VERSION } from '../engines/biome/config.ts'
+import { biomeFileHints } from '../engines/biome/hints.ts'
 import { eslintPlanFor } from '../engines/eslint/plan.ts'
 import { toolStates } from '../engines/languages/check.ts'
 import {
@@ -20,7 +21,7 @@ import { loadProject } from '../policy/project.ts'
 import { OXLINT_CONFIG_FILE } from '../project/config-files.ts'
 import { describe, filePacks } from '../project/detect.ts'
 import { listFiles } from '../project/files.ts'
-import { makeIgnore } from '../project/ignores.ts'
+import { ignoreMatcher, makeIgnore } from '../project/ignores.ts'
 import { LANGUAGE_INFO, type Language } from '../project/languages.ts'
 import { analyzeLintTraversal, type LintTraversalReport } from '../project/lint-traversal.ts'
 import { analyzeTaskReachability, type TaskReachability } from '../project/task-reachability.ts'
@@ -357,6 +358,19 @@ export const doctor = async (root: string): Promise<DoctorReport> => {
 
   problems.push(...globProblems(root, policy))
 
+  // Astro and HTML files Biome reads in a way a person should know about.
+  const skipped = ignoreMatcher(root, policy, detection.ignores)
+  const fileHints = tools.biome
+    ? biomeFileHints(
+        root,
+        policy,
+        listFiles(root).filter(entry => !skipped(entry)),
+        tools.linter === 'biome'
+      )
+    : { problems: [], limitations: [] }
+
+  problems.push(...fileHints.problems)
+
   const guards = activeGuards(detection.dependencies, policy.packs)
   const named = new Set([...policy.packs.map(entry => entry.split('/')[0] ?? entry), ...activePacks])
 
@@ -388,7 +402,7 @@ export const doctor = async (root: string): Promise<DoctorReport> => {
     guardsImportsOnly: guards.some(guard => guard.syntax) && !tools.eslint && tools.linter !== 'biome',
     baseline: baseline ? { allowed } : { missing: unreadable ? 'unreadable' : 'none' },
     problems,
-    limitations: frameworkLimitations(project),
+    limitations: [...frameworkLimitations(project), ...fileHints.limitations],
     lintTraversal: analyzeLintTraversal(root, detection.workspace.packages),
     taskReachability:
       detection.workspace.tool === 'turbo'

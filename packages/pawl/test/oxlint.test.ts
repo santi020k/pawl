@@ -12,7 +12,8 @@ import {
   mergeOxlintConfig,
   oxlintConfig,
   oxlintContextFor,
-  oxlintCovers
+  oxlintCovers,
+  oxlintNodeTestHint
 } from '../src/engines/oxlint/config.ts'
 import { OXLINT_RULES, OXLINT_VERSION, TSGOLINT_VERSION } from '../src/engines/oxlint/rules.ts'
 import { runOxlint } from '../src/engines/oxlint/run.ts'
@@ -415,11 +416,12 @@ describe('Oxlint and node:test suites', () => {
     'src/sum.test.js': "import { test } from 'vitest'\n\ntest('missing assertion', () => {})\n"
   }
 
-  it('keeps Vitest rules out of the files that import node:test, and on the Vitest suites', async () => {
+  it('keeps Vitest rules out of the testRunners.node files, and on the Vitest suites', async () => {
     const root = project(suites)
+    const policy = mergeLayers([{ source: 'repo', input: { testRunners: { node: ['scripts/**'] } } }])
 
     link(root)
-    write(root, { '.oxlintrc.json': oxlintConfig(defaultPolicy(), oxlintContextFor(detect(root))) })
+    write(root, { '.oxlintrc.json': oxlintConfig(policy, oxlintContextFor(detect(root))) })
 
     const { findings } = await runOxlint({ root })
 
@@ -428,25 +430,33 @@ describe('Oxlint and node:test suites', () => {
     ])
   }, 60_000)
 
-  it('lets an explicit testRunners entry decide over detection', () => {
-    const context = oxlintContextFor(detect(project(suites)))
+  it('writes only the policy globs, and points at the suites detection finds', () => {
+    const detection = detect(project(suites))
     const overrides = (policy: ReturnType<typeof defaultPolicy>) =>
-      (oxlintConfig(policy, context) as { overrides?: { files: string[]; rules: Record<string, unknown> }[] })
-        .overrides ?? []
+      (
+        oxlintConfig(policy, oxlintContextFor(detection)) as {
+          overrides?: { files: string[]; rules: Record<string, unknown> }[]
+        }
+      ).overrides ?? []
+    const mentions = (policy: ReturnType<typeof defaultPolicy>): boolean =>
+      JSON.stringify(oxlintConfig(policy, oxlintContextFor(detection))).includes('build.test.mjs')
 
-    expect(context.nodeTests).toEqual(['./scripts/build.test.mjs'])
-    expect(overrides(defaultPolicy())).toContainEqual({
-      files: ['scripts/build.test.mjs'],
-      rules: { 'vitest/expect-expect': 'off' }
-    })
-
-    const declared = mergeLayers([{ source: 'repo', input: { testRunners: { vitest: ['**/*.test.{js,mjs}'] } } }])
-
-    expect(overrides(declared).some(override => override.files.includes('scripts/build.test.mjs'))).toBe(false)
+    // A committed .oxlintrc.json that listed detected files would go stale with each new suite.
+    expect(detection.nodeTests).toEqual(['scripts/build.test.mjs'])
+    expect(mentions(defaultPolicy())).toBe(false)
+    expect(oxlintNodeTestHint(defaultPolicy(), detection)).toBe(
+      'Oxlint applies Vitest/Jest rules to 1 node:test file; set testRunners.node to keep them out.'
+    )
 
     const node = mergeLayers([{ source: 'repo', input: { testRunners: { node: ['tools/**'] } } }])
 
     expect(overrides(node)).toContainEqual({ files: ['tools/**'], rules: { 'vitest/expect-expect': 'off' } })
-    expect(overrides(node).some(override => override.files.includes('scripts/build.test.mjs'))).toBe(false)
+    expect(oxlintNodeTestHint(node, detection)).toBeUndefined()
+
+    // A policy that scopes Vitest itself decides where its rules run, so there is nothing to point at.
+    const declared = mergeLayers([{ source: 'repo', input: { testRunners: { vitest: ['src/**'] } } }])
+
+    expect(oxlintNodeTestHint(declared, detection)).toBeUndefined()
+    expect(oxlintNodeTestHint(defaultPolicy(), { ...detection, nodeTests: [] })).toBeUndefined()
   })
 })

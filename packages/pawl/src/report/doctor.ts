@@ -13,6 +13,7 @@ import {
   NO_OXLINT_EQUIVALENT,
   oxlintContextFor,
   oxlintGaps,
+  oxlintNodeTestHint,
   rootDeclaresTsgolint,
   TYPE_AWARE_PACKAGE,
   tsgolintInstalled
@@ -327,6 +328,10 @@ export const doctor = async (root: string): Promise<DoctorReport> => {
     )
 
     engines.oxlint.notEnforced = wanted
+
+    const nodeTests = oxlintNodeTestHint(policy, detection)
+
+    if (nodeTests) hints.push(nodeTests)
 
     // A workspace package's copy, or an optional peer, is one Oxlint at the root cannot run.
     const elsewhere = detection.dependencies.includes(TYPE_AWARE_PACKAGE) && !rootDeclaresTsgolint(root)

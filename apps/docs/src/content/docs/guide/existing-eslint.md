@@ -212,20 +212,27 @@ Runner-specific rules stay at their configured levels inside their declared
 files and do not run outside those files. Policy overrides and rule options still
 apply inside the runner's scope.
 
-Without a scope for Vitest or Jest, their ESLint and Oxlint rules keep running
-everywhere except in `node:test` suites, so `vitest/no-import-node-test` and
+Without a scope for Vitest or Jest, their ESLint rules keep running everywhere
+except in `node:test` suites, so `vitest/no-import-node-test` and
 `vitest/expect-expect` leave those files alone. Biome needs no exception: its
-`useExpect` accepts Node's `assert`, and its other test rules fit any runner. The order of precedence is:
+`useExpect` accepts Node's `assert`, and its other test rules fit any runner.
+The order of precedence is:
 
 1. A runner named in `testRunners` gets exactly its files. Nothing is taken away
    from them, even a file that imports `node:test`.
 2. Otherwise Vitest's and Jest's rules skip the `node` files of `testRunners`,
-   when it names them.
-3. Otherwise they skip the test files Pawl finds importing `node:test`. It looks
-   at files whose path names a test (`a.test.mjs`, `a_test.js`, `test/a.js`,
-   `__tests__/a.ts`) and only when the repo depends on Vitest or Jest. An
-   `import` or `require` statement counts; a string that mentions the module
-   does not.
+   when it names them. This holds for ESLint and Oxlint.
+3. Otherwise ESLint skips the test files Pawl finds importing `node:test`. It
+   looks at files whose path names a test (`a.test.mjs`, `a.spec.mjs`,
+   `a_test.js`, `test/a.js`, `__tests__/a.ts`) and only when the repo depends on
+   Vitest or Jest. An `import` or `require` statement counts; a string that
+   mentions the module does not.
+
+Oxlint does not use step 3. Its `.oxlintrc.json` is committed and checked for
+staleness, so it keeps to the policy's globs rather than a list that changes with
+every new suite. When Oxlint would run Vitest's or Jest's rules on detected
+`node:test` files, `pawl doctor` says so on a `Coverage` line; set
+`testRunners.node` to cover them.
 
 Biome uses shared implementations for Vitest and Jest conventions, so
 its assertion scope is the union of declared Vitest and Jest files; declare both

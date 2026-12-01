@@ -212,6 +212,34 @@ describe('migrating a config too scoped to replay', { timeout: 120_000 }, () => 
     expect(report).toContain(`| \`${adopting.effective?.adopted[0]?.rule}\` |`)
   })
 
+  it('samples special folders apart, so their exceptions are not lost to the folder around them', async () => {
+    // More scoped entries than migrate replays, so it compares by effect.
+    const filler = Array.from({ length: 24 }, () => "{ files: ['**/*.js'], rules: { 'no-debugger': 'error' } }")
+    const root = project({
+      'package.json': { name: 'effective-scripts', private: true, type: 'module' },
+      'eslint.config.js': `export default [
+  { files: ['**/*.js'], rules: { 'no-console': 'off' } },
+  { files: ['scripts/**/*.js'], rules: { 'no-console': 'error' } },
+  ${filler.join(',\n  ')}
+]\n`,
+      'src/index.js': 'export const value = 1\n',
+      'scripts/build.js': 'export const build = 1\n'
+    })
+
+    link(root, { eslint: true })
+
+    const before = new ESLint({ cwd: root })
+    const migration = await planMigrate({ root })
+    const after = await pawlEngine(root, migration.policy)
+
+    expect(migration.effective?.entries).toBeGreaterThan(24)
+    expect(migration.samples).toContain('scripts/build.js')
+    expect(migration.leftOut.join('\n')).not.toContain('stayed looser')
+
+    for (const file of ['src/index.js', 'scripts/build.js', 'scripts/future.js'])
+      expect(await level(after, file, 'no-console'), file).toBe(await level(before, file, 'no-console'))
+  })
+
   it('refuses adoptStandard together with a policy to extend', async () => {
     await expect(planMigrate({ root: fixture(), extends: './company.js', adoptStandard: true })).rejects.toThrow(
       /--adopt-standard/

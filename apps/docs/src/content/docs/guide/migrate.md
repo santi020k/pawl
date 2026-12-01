@@ -27,7 +27,7 @@ Configs built with `defineConfig({ projects })` from `@santi020k/eslint-config-b
 
 A config with more than 24 entries scoped to some files, such as one built with `projects`, repeats the same entries for every folder. Replayed one by one, they'd make a policy nobody could read. So `migrate` compares such a config by what it does instead:
 
-1. It takes one file of each kind (TypeScript, JavaScript, tests, config files, Astro, JSON, YAML, Markdown and so on) in each workspace package and in the rest of the repo, preferring source files over scripts and fixtures.
+1. It takes one file of each kind (TypeScript, JavaScript, tests, config files, Astro, JSON, YAML, Markdown and so on) in each workspace package and in the rest of the repo, preferring source files. Files in folders such as `scripts`, `bin`, `tests`, `fixtures`, `e2e`, `examples` and `docs` get samples of their own, so their exceptions are compared too.
 2. For each of those files, it asks ESLint what the old config runs and what pawl runs, with pawl's packs and the technologies it detects in each package.
 3. Where they match, nothing is written. A framework a project turned on, such as Astro or Tailwind, is usually covered this way: pawl gives a technology's rules to the packages that use it.
 4. Where they differ, the level most files want goes under `rules`. A kind of file most folders treat alike gets one override, such as `**/*.{test,spec}.*`. A folder that differs gets `apps/web/**`, and a single kind of file in it gets `apps/web/**/*.ts`.
@@ -35,7 +35,7 @@ A config with more than 24 entries scoped to some files, such as one built with 
 
 The report's "Compared by effect" section counts what matched, what was kept, the overrides and the exact fixes. Rules the old config ran on files pawl doesn't run them on are left out with a note. Examples are type-aware rules inside `.astro` files, or a framework's rules in packages that don't use it.
 
-A sample stands for its folder and kind. Review the overrides for files unlike the sample, such as a folder's scripts. With `--extends`, `migrate` replays the entries instead.
+A sample stands for its folder and kind, and for its `scripts`, `tests` or similar folder when it sits in one. Review the overrides for files unlike their sample. With `--extends`, `migrate` replays the entries instead.
 
 ## Adopting the standard
 

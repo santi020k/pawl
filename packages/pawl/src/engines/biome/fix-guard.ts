@@ -1,6 +1,7 @@
 import { readFileSync, statSync, writeFileSync } from 'node:fs'
 import { extname, join } from 'node:path'
 import type { Finding } from '../../types.ts'
+import { EngineError } from '../engine.ts'
 import { runBiome } from './run.ts'
 
 /** The extensions of the files Biome parses, and so can tell broke under a fix. */
@@ -27,23 +28,51 @@ const PARSED = new Set([
 /** Biome skips a file larger than this by default, so no fix of its can break one. */
 const MAX_SIZE = 1024 * 1024
 
-/** The rule of the finding for a file a fix broke, which pawl put back. */
+/** How many bytes of files the guard keeps before a fix, at most, so a large monorepo stays in memory. */
+export const SNAPSHOT_BUDGET = 64 * 1024 * 1024
+
+/** The rule of the finding for a file a fix broke, which pawl put back or could not. */
 export const FIX_ROLLED_BACK = 'pawl/fix-rolled-back'
 
-/** The text of each file a fix may change, from before the fix, by project path. */
-export type FixSnapshot = ReadonlyMap<string, string>
+/**
+ * One file as it was before a fix: its bytes, kept as they are so a file in any encoding comes
+ * back unchanged, or past the budget only its size and time, which tell that it changed.
+ */
+export type SnapshotEntry = { bytes: Buffer } | { size: number; mtimeMs: number }
 
-/** Read the files a fix may change, so a file the fix leaves unparsable can be put back. */
-export const snapshotFiles = (root: string, files: readonly string[]): FixSnapshot => {
-  const snapshot = new Map<string, string>()
+/** Each file a fix may change, from before the fix, by project path. */
+export type FixSnapshot = ReadonlyMap<string, SnapshotEntry>
+
+/**
+ * Note the files a fix may change, so a file the fix leaves unparsable can be put back. Pass only
+ * the files the engines are given. Their bytes are kept up to `budget`; past it, only their size
+ * and time.
+ */
+export const snapshotFiles = (
+  root: string,
+  files: readonly string[],
+  budget: number = SNAPSHOT_BUDGET
+): FixSnapshot => {
+  const snapshot = new Map<string, SnapshotEntry>()
+  let kept = 0
 
   for (const file of files) {
     if (!PARSED.has(extname(file).toLowerCase())) continue
 
     try {
       const path = join(root, file)
+      const stat = statSync(path)
 
-      if (statSync(path).size <= MAX_SIZE) snapshot.set(file, readFileSync(path, 'utf8'))
+      if (stat.size > MAX_SIZE) continue
+
+      if (kept + stat.size <= budget) {
+        const bytes = readFileSync(path)
+
+        kept += bytes.length
+        snapshot.set(file, { bytes })
+      } else {
+        snapshot.set(file, { size: stat.size, mtimeMs: stat.mtimeMs })
+      }
     } catch {
       // Gone or unreadable: no fix can change it either.
     }
@@ -52,9 +81,28 @@ export const snapshotFiles = (root: string, files: readonly string[]): FixSnapsh
   return snapshot
 }
 
-const readOrUndefined = (path: string): string | undefined => {
+/** A changed file: its bytes before the fix when the snapshot kept them, and its bytes now. */
+interface Changed {
+  file: string
+  before: Buffer | undefined
+  after: Buffer
+}
+
+const changedFile = (root: string, file: string, entry: SnapshotEntry): Changed | undefined => {
+  const path = join(root, file)
+
   try {
-    return readFileSync(path, 'utf8')
+    if ('bytes' in entry) {
+      const after = readFileSync(path)
+
+      return after.equals(entry.bytes) ? undefined : { file, before: entry.bytes, after }
+    }
+
+    const stat = statSync(path)
+
+    return stat.size === entry.size && stat.mtimeMs === entry.mtimeMs
+      ? undefined
+      : { file, before: undefined, after: readFileSync(path) }
   } catch {
     return undefined
   }
@@ -72,37 +120,83 @@ const parseErrors = (findings: readonly Finding[]): Map<string, Finding> => {
 
 /** What the guard did after a fix. */
 export interface FixGuardResult {
-  /** The files put back as they were before the fix. */
+  /** The files put back as they were before the fix. Every finding the fix run made for them is stale. */
   rolledBack: string[]
-  /** For each file put back, what Biome finds in it now, and one finding that says it was put back. */
+  /**
+   * For each file put back, what Biome finds in it now and one finding that says so. For a file
+   * the fix broke that pawl kept no copy of, one finding that says how to put it back.
+   */
   findings: Finding[]
 }
 
+const guardFinding = (file: string, message: string): Finding => ({
+  file,
+  line: 1,
+  column: 1,
+  engine: 'pawl',
+  engineRule: FIX_ROLLED_BACK,
+  rule: FIX_ROLLED_BACK,
+  severity: 'error',
+  message,
+  fixable: false
+})
+
+const cause = (finding: Finding | undefined): string => (finding ? ` (${finding.message} at line ${finding.line})` : '')
+
 /**
  * After a fix, find the files it changed that no longer parse, and put each back as it was before
- * the fix when that text parsed. A file that did not parse before keeps what the fix wrote. Runs
- * Biome only on the files the fix changed. An EngineError from Biome reaches the caller.
+ * the fix when that text parsed. A file that did not parse before keeps what the fix wrote, and so
+ * does one the snapshot kept no bytes of, which is reported with how to restore it. Runs Biome only
+ * on the files the fix changed. An EngineError from Biome reaches the caller, with every file as
+ * the fix left it.
  */
 export const guardFix = async (root: string, snapshot: FixSnapshot): Promise<FixGuardResult> => {
-  const changed = [...snapshot].flatMap(([file, before]) => {
-    const after = readOrUndefined(join(root, file))
-
-    return after !== undefined && after !== before ? [{ file, before, after }] : []
-  })
+  const changed = [...snapshot].flatMap(([file, entry]) => changedFile(root, file, entry) ?? [])
 
   if (changed.length === 0) return { rolledBack: [], findings: [] }
 
   const broken = parseErrors((await runBiome({ root, files: changed.map(({ file }) => file) })).findings)
-  const suspects = changed.filter(({ file }) => broken.has(file))
+  const findings: Finding[] = []
+  const suspects: { file: string; before: Buffer; after: Buffer }[] = []
 
-  if (suspects.length === 0) return { rolledBack: [], findings: [] }
+  for (const { file, before, after } of changed) {
+    if (!broken.has(file)) continue
+
+    if (before) {
+      suspects.push({ file, before, after })
+      continue
+    }
+
+    findings.push(
+      guardFinding(
+        file,
+        `This file does not parse after the fix${cause(broken.get(file))}. Pawl kept no copy of it, past its memory budget, so it was not put back. If it parsed before, restore it with "git restore -- ${file}" and apply the fixes by hand.`
+      )
+    )
+  }
+
+  if (suspects.length === 0) return { rolledBack: [], findings }
 
   for (const { file, before } of suspects) writeFileSync(join(root, file), before)
 
-  const recheck = await runBiome({ root, files: suspects.map(({ file }) => file) })
+  let recheck: Awaited<ReturnType<typeof runBiome>>
+
+  try {
+    recheck = await runBiome({ root, files: suspects.map(({ file }) => file) })
+  } catch (error) {
+    // Without the recheck pawl cannot tell which files the fix broke, so all keep what it wrote.
+    for (const { file, after } of suspects) writeFileSync(join(root, file), after)
+
+    const reason = error instanceof Error ? error.message : String(error)
+
+    throw new EngineError(
+      `Biome could not recheck ${suspects.map(({ file }) => file).join(', ')}, which do not parse after the fix, so they keep what the fix wrote: ${reason}`,
+      { command: error instanceof EngineError ? error.command : 'biome check', cause: error }
+    )
+  }
+
   const stillBroken = parseErrors(recheck.findings)
   const rolledBack: string[] = []
-  const findings: Finding[] = []
 
   for (const { file, after } of suspects) {
     // It did not parse before the fix either, so the fix broke nothing: keep what it wrote.
@@ -111,21 +205,14 @@ export const guardFix = async (root: string, snapshot: FixSnapshot): Promise<Fix
       continue
     }
 
-    const cause = broken.get(file)
-    const where = cause ? ` (${cause.message} at line ${cause.line})` : ''
-
     rolledBack.push(file)
-    findings.push(...recheck.findings.filter(finding => finding.file === file), {
-      file,
-      line: 1,
-      column: 1,
-      engine: 'pawl',
-      engineRule: FIX_ROLLED_BACK,
-      rule: FIX_ROLLED_BACK,
-      severity: 'error',
-      message: `A fix left this file unparsable${where}, so pawl put it back as it was. Apply the remaining fixes by hand.`,
-      fixable: false
-    })
+    findings.push(
+      ...recheck.findings.filter(finding => finding.file === file),
+      guardFinding(
+        file,
+        `A fix left this file unparsable${cause(broken.get(file))}, so pawl put it back as it was. Only Biome's findings for it are listed; run "pawl check" again for the other engines'. Apply the remaining fixes by hand.`
+      )
+    )
   }
 
   return { rolledBack, findings }

@@ -149,10 +149,12 @@ When Prettier is the formatter and a file has a syntax error, the file is a find
 ### A fix left a file unparsable
 
 ```txt
-src/a.js:1  pawl/fix-rolled-back  A fix left this file unparsable (Expected a semicolon ... at line 5), so pawl put it back as it was. Apply the remaining fixes by hand.
+src/a.js:1  pawl/fix-rolled-back  A fix left this file unparsable (Expected a semicolon ... at line 5), so pawl put it back as it was. Only Biome's findings for it are listed; run "pawl check" again for the other engines'. Apply the remaining fixes by hand.
 ```
 
 An engine's safe fix broke the file, so `pawl fix` put back the text it had before the fix. The other files keep their fixes. Fix the findings listed for the file by hand. Biome's fix for `style/noNegationElse` did this to an `if (!a) b()` / `else c()` without braces or semicolons, so the standard no longer applies that fix, nor the one for `complexity/noUselessUndefined`, which breaks TypeScript's `noImplicitReturns`. If you see this for another rule, report it to the engine, and turn the rule off for the file in an [override](/reference/config/#overrides) meanwhile.
+
+Pawl keeps a byte-for-byte copy of at most 64 MiB of files before a fix. In a larger repo, a file past that which a fix breaks is not put back: its `pawl/fix-rolled-back` error says so. Restore it with `git restore -- <file>` and apply the fixes by hand, or run `pawl fix` on fewer files at once.
 
 ### Biome cannot parse an Astro file
 

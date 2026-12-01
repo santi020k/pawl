@@ -43,6 +43,7 @@ export default eslint({ root: import.meta.dirname })
 | Baseline  | `createBaseline`, `readBaseline`, `applyBaseline`, `scanSuppressions`, `BASELINE_FILE`                                                               |
 | Output    | `format`, `formatPretty`, `formatAgent`, `formatEditor`, `formatGithub`, `formatSarif`, `formatJson`, `CHECK_REPORT_VERSION`, `readCheckReport`      |
 | Biome     | `biomeConfig`, `biomeProjectConfig`, `biomePackageConfig`, `biomeTechConfig`, `biomeTechPreset`, `checkBiomeConfig`, `BIOME_PRESET`, `BIOME_VERSION` |
+| Format    | `formatFile`, `formatFiles`                                                                                                                          |
 | ESLint    | `eslint`, `eslintPlan`, `eslintPlanFor`                                                                                                              |
 | Oxlint    | `oxlintConfig`, `oxlintCovers`, `checkOxlintConfig`, `OXLINT_RULES`, `OXLINT_VERSION`                                                                |
 | Prettier  | `prettierConfig`, `checkPrettierConfig`                                                                                                              |
@@ -60,9 +61,34 @@ const plan = await planSync(process.cwd())
 applyPlan(plan)
 ```
 
+## Formatting generated code
+
+A code generator that writes source into the repo can format it the way `pawl fix` would, so the files it writes pass `pawl check` without a formatting run after it. `formatFile(path, content, options?)` gives back the formatted text; `formatFiles(files, options?)` takes `{ path, content }` entries and gives them back in the same order.
+
+```ts title="scripts/generate.ts"
+import { writeFileSync } from 'node:fs'
+import { formatFiles } from '@santi020k/pawl'
+
+const files = await formatFiles(
+  [
+    { path: 'src/generated/tokens.ts', content: tokensSource },
+    { path: 'src/generated/tokens.json', content: JSON.stringify(tokens) }
+  ],
+  { root: import.meta.dirname }
+)
+
+for (const { path, content } of files) writeFileSync(path, content)
+```
+
+- They run the project's own Biome with the `biome.json` pawl writes, so the policy's [style](/reference/config/#style) applies, and the path picks the language: JavaScript, TypeScript, JSON, CSS, GraphQL, and the scripts of Vue, Svelte and Astro files. Any other file, such as Markdown or Swift, comes back as it is.
+- A relative `path` is from `root`. Without `root`, it is from the current folder, and the root is the project of the first path: the nearest folder with a pawl config, else with a `package.json`.
+- `concurrency` sets how many Biome processes run at once; the number of CPUs by default. Pawl runs Biome's native binary when it can, so each file costs one process.
+- They format a path the policy ignores too: the caller chose to write it.
+- When Biome is not installed, they reject with what to install. When Biome cannot format a file, such as one that does not parse, they reject with an error that starts with `Biome could not format <path>:`, followed by what Biome said. A project that formats with Prettier has Biome's formatter switched off, so Biome refuses there too.
+
 ## Types
 
-`Policy`, `PolicyInput`, `TestRunner`, `StyleOptions`, `Level`, `Finding`, `SetupIssue`, `LockViolation`, `EngineChoice`, `EngineName`, `FormatterChoice`, `FormatterName`, `CheckOptions`, `CheckResult`, `CheckReport`, `CheckReportRead`, `ReadCheckReportOptions`, `Project`, `Baseline`, `BaselineResult`, `Suppression`, `Detection`, `DetectOptions`, `Detectable`, `FileFormat`, `Framework`, `Runtime`, `Override`, `OverrideInput`, `DoctorReport`, `Compatibility`, `JsonSchema`, `OxlintContext`, `PackageManager`, `WorkspaceTool`, `SetupAction`, `SetupPlan`, `SyncPlan`, `InitOptions`, `InitPlan`, `InitMode`, `MigrateOptions`, `MigratePlan`, `RuleChange`, `OutputFormat`, `Pack`, `RuleDef`, `RuleTag`, `RuleContext`, `Technology`, `Toolset`, `BiomeContext`, `EslintIntegrationOptions`, `EslintOptions`, `EslintPlan`, `EslintPlanOptions`, `FlatConfig`, `PackageScope`, `Language`, `LanguageInfo`, `LanguageProject`, `LanguageEngine`, `LanguagesInput`, `LanguageTools`, `LanguageCheckOptions`, `LanguageCheckResult`.
+`Policy`, `PolicyInput`, `TestRunner`, `StyleOptions`, `Level`, `Finding`, `SetupIssue`, `LockViolation`, `EngineChoice`, `EngineName`, `FormatterChoice`, `FormatterName`, `CheckOptions`, `CheckResult`, `CheckReport`, `CheckReportRead`, `ReadCheckReportOptions`, `Project`, `Baseline`, `BaselineResult`, `Suppression`, `Detection`, `DetectOptions`, `Detectable`, `FileFormat`, `Framework`, `Runtime`, `Override`, `OverrideInput`, `GlobalAccess`, `GlobalsInput`, `FormatFileInput`, `FormatFileOptions`, `DoctorReport`, `Compatibility`, `JsonSchema`, `OxlintContext`, `PackageManager`, `WorkspaceTool`, `SetupAction`, `SetupPlan`, `SyncPlan`, `InitOptions`, `InitPlan`, `InitMode`, `MigrateOptions`, `MigratePlan`, `RuleChange`, `OutputFormat`, `Pack`, `RuleDef`, `RuleTag`, `RuleContext`, `Technology`, `Toolset`, `BiomeContext`, `EslintIntegrationOptions`, `EslintOptions`, `EslintPlan`, `EslintPlanOptions`, `FlatConfig`, `PackageScope`, `Language`, `LanguageInfo`, `LanguageProject`, `LanguageEngine`, `LanguagesInput`, `LanguageTools`, `LanguageCheckOptions`, `LanguageCheckResult`.
 
 ## Biome presets
 

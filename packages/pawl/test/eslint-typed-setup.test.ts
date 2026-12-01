@@ -10,7 +10,7 @@ import { crashingRuleWarnings } from '../src/engines/eslint/known-issues.ts'
 import { eslintPlan } from '../src/engines/eslint/plan.ts'
 import { mergeLayers } from '../src/index.ts'
 import { loadProject } from '../src/policy/project.ts'
-import { declaredTypes, unbuiltWorkspacePackages } from '../src/project/unbuilt.ts'
+import { declaredTypes, importedBy, unbuiltWorkspacePackages } from '../src/project/unbuilt.ts'
 import { doctor } from '../src/report/doctor.ts'
 import { pluginRoot } from './fixtures/eslint/plugins.ts'
 import { link, project, write } from './helpers.ts'
@@ -174,6 +174,18 @@ describe('the type entry points of a workspace package', () => {
   })
 })
 
+/** Track every file in git, as a root-scope check lists the files git sees. */
+const commitAll = (root: string): void => {
+  for (const args of [
+    ['init', '-q', '-b', 'main'],
+    ['add', '-A']
+  ]) {
+    const result = spawnSync('git', args, { cwd: root, encoding: 'utf8' })
+
+    expect(result.status, result.stderr).toBe(0)
+  }
+}
+
 /** A pnpm workspace where apps/web depends on two packages whose types are built to dist. */
 const workspace = (extra: Record<string, string | object> = {}): string =>
   project({
@@ -267,6 +279,48 @@ describe('workspace packages whose types are not built', () => {
     link(root, { eslint: true })
 
     expect(eslintEngine.inspect(await loadProject(root))).toEqual({ runnable: true, issues: [] })
+  })
+
+  it('do not stop a root-scope check whose files import none of them', async () => {
+    const root = workspace({
+      'scripts/build.ts': "import { join } from 'node:path'\n\nexport const out = join('a', 'b')\n"
+    })
+
+    link(root, { eslint: true })
+    linkTypescript(root)
+    commitAll(root)
+
+    const result = await check({ root, scope: 'root' })
+
+    expect(result.setup.filter(issue => issue.code === 'workspace-unbuilt')).toEqual([])
+  }, 60_000)
+
+  it('still stop a root-scope check whose files import one of them', async () => {
+    const root = workspace({
+      'scripts/build.ts': "import { core } from '@acme/core/extra'\n\nexport const out = core\n"
+    })
+
+    link(root, { eslint: true })
+    linkTypescript(root)
+    commitAll(root)
+
+    const result = await check({ root, scope: 'root' })
+
+    expect(result.setup.filter(issue => issue.code === 'workspace-unbuilt')).toHaveLength(1)
+    expect(exitCode(result)).toBe(2)
+  }, 60_000)
+
+  it('are imported by a file that names one in quotes, with or without a subpath', () => {
+    const root = workspace({
+      'scripts/a.ts': 'const ui = await import("@acme/ui")\n',
+      'scripts/b.md': "import '@acme/core'\n",
+      'scripts/c.ts': "// @acme/core-extra is another package\nimport '@acme/core-extra'\n"
+    })
+    const unbuilt = unbuiltWorkspacePackages(root, ['apps/web', 'packages/core', 'packages/ui'])
+
+    expect(importedBy(root, ['scripts/a.ts', 'scripts/b.md', 'scripts/c.ts', 'scripts/gone.ts'], unbuilt)).toEqual([
+      { name: '@acme/ui', dir: 'packages/ui', missing: ['dist/index.d.ts'] }
+    ])
   })
 })
 

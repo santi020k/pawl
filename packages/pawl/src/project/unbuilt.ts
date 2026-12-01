@@ -3,7 +3,7 @@
  * Type-aware lint rules read a dependency's types through its declared entry points; before the
  * package is built they resolve to nothing, and every use of it is reported as `any`.
  */
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join, normalize } from 'node:path'
 import { toPosix } from '../utils/fs.ts'
 import { isRecord, readJson } from '../utils/json.ts'
@@ -98,3 +98,42 @@ export const unbuiltWorkspacePackages = (root: string, packages: readonly string
 /** One line per package, for a setup problem: `@acme/core (packages/core: dist/index.d.ts)`. */
 export const describeUnbuilt = (unbuilt: readonly UnbuiltPackage[]): string =>
   unbuilt.map(({ name, dir, missing }) => `${name} (${dir}: ${missing.join(', ')})`).join(', ')
+
+/** Script files that can import a package. */
+const SCRIPT = /\.(?:[cm]?[jt]sx?|astro|vue|svelte)$/
+
+/**
+ * The packages of `unbuilt` that any of `files` names in quotes, alone or with a subpath, as an
+ * import or require does. A plain search, not a parse: a quoted name in a string also counts,
+ * which only keeps a check blocked that could have run.
+ */
+export const importedBy = (
+  root: string,
+  files: readonly string[],
+  unbuilt: readonly UnbuiltPackage[]
+): UnbuiltPackage[] => {
+  const left = new Set(unbuilt)
+
+  for (const file of files) {
+    if (left.size === 0) break
+    if (!SCRIPT.test(file)) continue
+
+    let text: string
+
+    try {
+      text = readFileSync(join(root, file), 'utf8')
+    } catch {
+      continue
+    }
+
+    for (const entry of [...left])
+      if (
+        ["'", '"', '`'].some(
+          quote => text.includes(`${quote}${entry.name}${quote}`) || text.includes(`${quote}${entry.name}/`)
+        )
+      )
+        left.delete(entry)
+  }
+
+  return unbuilt.filter(entry => !left.has(entry))
+}

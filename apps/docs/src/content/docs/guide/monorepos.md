@@ -51,6 +51,8 @@ pawl check                # the whole repo
 
 The packages are the ones pawl finds in `pnpm-workspace.yaml` and the `workspaces` of the root `package.json`. The scope narrows `--changed`, `--since` and a list of files too: `pawl check --scope root --changed` checks the root files that changed.
 
+Workspace packages that are not built yet stop type-aware ESLint with `workspace-unbuilt` (see [Packages that are built first](#packages-that-are-built-first)). A root-scope check is the exception: it only stops when one of the root files imports such a package by name.
+
 ## Turborepo
 
 In a Turborepo, `init` also adds `check` and `fix` to `turbo.json` as root tasks, uncached, so `turbo run check` runs pawl with the rest. Pawl checks the whole repo in one run, and a cached result would hide new findings.

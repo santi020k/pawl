@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { type FixGuardResult, type FixSnapshot, guardFix, snapshotFiles } from '../engines/biome/fix-guard.ts'
 import { biomeInstalled } from '../engines/biome/run.ts'
-import { type Engine, EngineError, type RunOptions } from '../engines/engine.ts'
+import { type Engine, EngineError, type EngineState, type RunOptions } from '../engines/engine.ts'
 import { formatterOwnership } from '../engines/eslint/format-ownership.ts'
 import { checkLanguages } from '../engines/languages/check.ts'
 import { activeEngines } from '../engines/registry.ts'
@@ -19,9 +19,10 @@ import {
 } from '../project/files.ts'
 import { configIgnores, ignoreMatcher } from '../project/ignores.ts'
 import { idlePacksIssue } from '../project/toolset.ts'
+import { importedBy, unbuiltWorkspacePackages } from '../project/unbuilt.ts'
 import { runScans, scansReadIgnored } from '../scans/registry.ts'
 import { levelForFile, scanIgnores } from '../scans/scan.ts'
-import { type Finding, type Policy, type SetupIssue } from '../types.ts'
+import type { Finding, Policy, SetupIssue } from '../types.ts'
 import { isDirectory } from '../utils/fs.ts'
 import { mapAsync } from '../utils/list.ts'
 import { olderThan } from '../utils/semver.ts'
@@ -290,6 +291,22 @@ export const check = async (options: CheckOptions): Promise<CheckResult> => {
 
   if (packsIssue) setup.push(packsIssue)
 
+  // A root-scope check runs before the build. Unbuilt packages only block ESLint when a file it
+  // checks imports one of them; otherwise the type-aware rules never read their missing types.
+  const forScope = (state: EngineState): EngineState => {
+    if (options.scope !== 'root' || scoped === undefined) return state
+
+    const blocking = state.issues.find(issue => issue.code === 'workspace-unbuilt')
+
+    if (!blocking) return state
+
+    const unbuilt = unbuiltWorkspacePackages(root, detection.workspace.packages)
+
+    if (importedBy(root, scoped.targets, unbuilt).length > 0) return state
+
+    return { ...state, runnable: true, issues: state.issues.filter(issue => issue !== blocking) }
+  }
+
   const active = activeEngines(project.tools)
   // An engine that is too old cannot read the config pawl gives it, so nothing asks it anything.
   const tooOld = new Map(
@@ -334,7 +351,7 @@ export const check = async (options: CheckOptions): Promise<CheckResult> => {
   const outcomes = await mapAsync(
     active,
     async (engine): Promise<EngineOutcome> => {
-      const state = engine.inspect(project)
+      const state = forScope(engine.inspect(project))
 
       if (!engine.installed(root)) return { findings: [], setup: [...state.issues, engine.missing], commands: [] }
 

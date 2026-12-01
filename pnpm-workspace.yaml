@@ -19,7 +19,7 @@ catalog:
   astro: ^7.4.0
   cspell: ^10.5.1
   eslint: ^10.15.0
-  knip: ^6.45.1
+  knip: ^6.49.0
   oxlint: 1.94.0
   oxlint-tsgolint: 7.0.2007
   prettier: ^3.10.0

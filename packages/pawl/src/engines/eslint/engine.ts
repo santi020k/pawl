@@ -1,5 +1,5 @@
 import type { Project } from '../../policy/project.ts'
-import { describeUnbuilt, unbuiltWorkspacePackages } from '../../project/unbuilt.ts'
+import { unbuiltIssue as issueFor, unbuiltWorkspacePackages } from '../../project/unbuilt.ts'
 import type { SetupIssue } from '../../types.ts'
 import { installedVersion } from '../../utils/semver.ts'
 import { PEER_RANGES } from '../../version.ts'
@@ -24,15 +24,7 @@ export const typedLinting = ({ root, policy, detection, tools }: Project): boole
 export const unbuiltIssue = (project: Project): SetupIssue | undefined => {
   if (project.detection.workspace.packages.length === 0 || !typedLinting(project)) return undefined
 
-  const unbuilt = unbuiltWorkspacePackages(project.root, project.detection.workspace.packages)
-
-  if (unbuilt.length === 0) return undefined
-
-  return {
-    code: 'workspace-unbuilt',
-    message: `ESLint did not run: its type-aware rules need the types of workspace packages that are not built yet, and would report every use of them as \`any\`. Missing: ${describeUnbuilt(unbuilt)}.`,
-    fix: `Build these packages first (${unbuilt.map(({ name }) => name).join(', ')}), then check again.`
-  }
+  return issueFor('ESLint', unbuiltWorkspacePackages(project.root, project.detection.workspace.packages))
 }
 
 const inspect = (project: Project): EngineState => {

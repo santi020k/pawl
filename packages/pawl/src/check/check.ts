@@ -291,10 +291,11 @@ export const check = async (options: CheckOptions): Promise<CheckResult> => {
 
   if (packsIssue) setup.push(packsIssue)
 
-  // A root-scope check runs before the build. Unbuilt packages only block ESLint when a file it
-  // checks imports one of them; otherwise the type-aware rules never read their missing types.
+  // A scoped check, such as --scope root, --changed, --since, named files or a hook, can run before
+  // the build. Unbuilt packages only block ESLint there when a file it checks imports one of them;
+  // otherwise the type-aware rules never read their missing types. A whole-repo check still blocks.
   const forScope = (state: EngineState): EngineState => {
-    if (options.scope !== 'root' || scoped === undefined) return state
+    if (scoped === undefined) return state
 
     const blocking = state.issues.find(issue => issue.code === 'workspace-unbuilt')
 
@@ -302,7 +303,8 @@ export const check = async (options: CheckOptions): Promise<CheckResult> => {
 
     const unbuilt = unbuiltWorkspacePackages(root, detection.workspace.packages)
 
-    if (importedBy(root, scoped.targets, unbuilt).length > 0) return state
+    // Each file, not the folders a caller named, so a named folder is read file by file.
+    if (importedBy(root, scoped.files, unbuilt).length > 0) return state
 
     return { ...state, runnable: true, issues: state.issues.filter(issue => issue !== blocking) }
   }

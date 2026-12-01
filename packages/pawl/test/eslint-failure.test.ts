@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { EngineError } from '../src/engines/engine.ts'
 import {
+  availableMemory,
   crashHint,
   eslintNodeOptions,
   excerpt,
@@ -58,11 +59,25 @@ const stack = (frames: number): string =>
   ].join('\n')
 
 describe('the heap ESLint runs with', () => {
-  it('is half the machine memory, within 2 and 16 GiB', () => {
+  it('is half the memory, within 2 and 16 GiB, and never more than three quarters of it', () => {
     expect(heapSize(16 * GIB)).toBe(8192)
-    expect(heapSize(2 * GIB)).toBe(2048)
-    expect(heapSize(1 * GIB)).toBe(2048)
+    expect(heapSize(4 * GIB)).toBe(2048)
     expect(heapSize(64 * GIB)).toBe(16_384)
+    // The 2 GiB floor only where the memory allows it.
+    expect(heapSize(2 * GIB)).toBe(1536)
+    expect(heapSize(1 * GIB)).toBe(768)
+  })
+
+  it('comes from a container limit below the machine memory', () => {
+    const reader = (total: number, constrained: number) => ({ total: () => total, constrained: () => constrained })
+
+    expect(availableMemory(reader(64 * GIB, 4 * GIB))).toBe(4 * GIB)
+    expect(heapSize(availableMemory(reader(64 * GIB, 4 * GIB)))).toBe(2048)
+    expect(heapSize(availableMemory(reader(64 * GIB, 2 * GIB)))).toBe(1536)
+    // No limit, or one above the machine memory as Node reports on some systems.
+    expect(availableMemory(reader(16 * GIB, 0))).toBe(16 * GIB)
+    expect(availableMemory(reader(16 * GIB, 2 ** 62))).toBe(16 * GIB)
+    expect(availableMemory()).toBeGreaterThan(0)
   })
 
   it('is added to the NODE_OPTIONS the user already has', () => {

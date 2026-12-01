@@ -400,6 +400,89 @@ describe('workspace packages whose types are not built', () => {
       expect(unbuiltWorkspacePackages(root, dirs).map(entry => entry.name)).toEqual(['@acme/ui'])
     })
 
+    describe('through the files a tsconfig extends', () => {
+      const sourceFirst = { '.': { source: './src/index.ts', types: './dist/index.d.ts' } }
+      const chained = (files: Record<string, string | object>): string[] =>
+        unbuiltWorkspacePackages(
+          workspace({
+            'packages/core/package.json': { name: '@acme/core', types: './dist/index.d.ts', exports: sourceFirst },
+            ...files
+          }),
+          dirs
+        ).map(entry => entry.name)
+
+      it('along a chain of relative paths', () => {
+        expect(
+          chained({
+            'apps/web/tsconfig.json': { extends: '../../tsconfig.json' },
+            'tsconfig.json': { extends: './tsconfig.base.json', compilerOptions: { strict: true } },
+            'tsconfig.base.json': { compilerOptions: { customConditions: ['source'] } }
+          })
+        ).toEqual(['@acme/ui'])
+      })
+
+      it('in the order TypeScript applies them, the file itself last', () => {
+        expect(
+          chained({
+            'apps/web/tsconfig.json': { extends: ['./a', './b'] },
+            'apps/web/a.json': { compilerOptions: { customConditions: ['other'] } },
+            'apps/web/b.json': { compilerOptions: { customConditions: ['source'] } }
+          })
+        ).toEqual(['@acme/ui'])
+        expect(
+          chained({
+            'apps/web/tsconfig.json': { extends: './a', compilerOptions: { customConditions: ['other'] } },
+            'apps/web/a.json': { compilerOptions: { customConditions: ['source'] } }
+          })
+        ).toEqual(['@acme/core', '@acme/ui'])
+      })
+
+      it('by package name, as a file or the tsconfig.json of the package', () => {
+        const base = { compilerOptions: { customConditions: ['source'] } }
+
+        expect(
+          chained({
+            'apps/web/tsconfig.json': { extends: '@acme/tsconfig/base.json' },
+            'node_modules/@acme/tsconfig/package.json': { name: '@acme/tsconfig' },
+            'node_modules/@acme/tsconfig/base.json': base
+          })
+        ).toEqual(['@acme/ui'])
+        expect(
+          chained({
+            'apps/web/tsconfig.json': { extends: '@acme/tsconfig/base' },
+            'node_modules/@acme/tsconfig/package.json': { name: '@acme/tsconfig' },
+            'node_modules/@acme/tsconfig/base.json': base
+          })
+        ).toEqual(['@acme/ui'])
+        expect(
+          chained({
+            'apps/web/tsconfig.json': { extends: '@acme/tsconfig' },
+            'node_modules/@acme/tsconfig/package.json': { name: '@acme/tsconfig' },
+            'node_modules/@acme/tsconfig/tsconfig.json': base
+          })
+        ).toEqual(['@acme/ui'])
+      })
+
+      it('skipping what cannot be found, and stopping at a cycle', () => {
+        expect(chained({ 'apps/web/tsconfig.json': { extends: ['@acme/missing', './missing'] } })).toEqual([
+          '@acme/core',
+          '@acme/ui'
+        ])
+        expect(
+          chained({
+            'apps/web/tsconfig.json': { extends: './a.json' },
+            'apps/web/a.json': { extends: './b.json' },
+            'apps/web/b.json': { extends: './a.json', compilerOptions: { customConditions: ['source'] } }
+          })
+        ).toEqual(['@acme/ui'])
+        expect(
+          chained({
+            'apps/web/tsconfig.json': { extends: './tsconfig.json', compilerOptions: { customConditions: ['source'] } }
+          })
+        ).toEqual(['@acme/ui'])
+      })
+    })
+
     it("through paths in a consumer's tsconfig, relative to that tsconfig", () => {
       const root = workspace({
         'apps/web/tsconfig.json': { compilerOptions: { paths: { '@acme/core': ['../../packages/core/src'] } } }

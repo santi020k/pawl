@@ -459,4 +459,46 @@ describe('Oxlint and node:test suites', () => {
     expect(oxlintNodeTestHint(declared, detection)).toBeUndefined()
     expect(oxlintNodeTestHint(defaultPolicy(), { ...detection, nodeTests: [] })).toBeUndefined()
   })
+
+  it('hints from the Vitest and Jest rules the Oxlint config runs', () => {
+    const detection = detect(
+      project({
+        ...suites,
+        'package.json': { name: 'fixture', private: true, type: 'module', devDependencies: { jest: '^30.0.0' } }
+      })
+    )
+    const context = oxlintContextFor(detection)
+    const written = (policy: ReturnType<typeof defaultPolicy>) =>
+      (oxlintConfig(policy, context) as { rules: Record<string, unknown> }).rules
+
+    // A Jest-only repo: Oxlint runs the shared test rules from its vitest plugin, which reads Jest's API.
+    expect(detection.nodeTests).toEqual(['scripts/build.test.mjs'])
+    expect(written(defaultPolicy())['vitest/expect-expect']).toBe('error')
+    expect(oxlintNodeTestHint(defaultPolicy(), detection, context)).toContain('1 node:test file')
+
+    // Every runner-specific rule off: Oxlint runs none of them on the suites, so there is no hint.
+    const rules = [
+      'consistent-test-it',
+      'expect-expect',
+      'max-nested-describe',
+      'no-duplicate-hooks',
+      'no-identical-title',
+      'prefer-to-be',
+      'prefer-to-have-length',
+      'valid-expect'
+    ]
+    const off = { rules: Object.fromEntries(rules.map(rule => [`vitest/${rule}`, 'off' as const])) }
+
+    expect(oxlintNodeTestHint(mergeLayers([{ source: 'repo', input: off }]), detection, context)).toBeUndefined()
+
+    // An override that turns one back on runs it, and the hint says so.
+    const override = mergeLayers([
+      {
+        source: 'repo',
+        input: { ...off, overrides: [{ files: ['scripts/**'], rules: { 'vitest/expect-expect': 'error' } }] }
+      }
+    ])
+
+    expect(oxlintNodeTestHint(override, detection, context)).toContain('1 node:test file')
+  })
 })

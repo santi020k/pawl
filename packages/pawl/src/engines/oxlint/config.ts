@@ -125,29 +125,58 @@ export const oxlintContextFor = (
   }
 }
 
-/**
- * The node:test suites Oxlint gives Vitest's or Jest's rules: those detection found, when the policy
- * has no `testRunners.node` and Oxlint runs a rule of a runner the policy does not scope itself.
- * The config keeps to the policy's globs, so these are reported rather than written into it.
- */
-export const oxlintNodeTestHint = (policy: Policy, detection: Detection): string | undefined => {
-  if (policy.testRunners.node || detection.nodeTests.length === 0) return undefined
-
-  const misread = [...effectiveRules(policy).entries()].some(
-    ([name, level]) =>
-      level !== 'off' &&
-      OXLINT_RULES[name] !== undefined &&
-      testRunnerExclusions(policy, name, detection.nodeTests).length > 0
-  )
-
-  return misread
-    ? `Oxlint applies Vitest/Jest rules to ${plural(detection.nodeTests.length, 'node:test file')}; set testRunners.node to keep them out.`
-    : undefined
-}
-
 /** Oxlint's name for a rule of the standard, or undefined when Oxlint does not have it. */
 const oxlintRule = (name: string, typeAware = false): string | undefined =>
   scopedRule(name, 'oxlint') ?? OXLINT_RULES[name] ?? (typeAware ? OXLINT_TYPE_AWARE_RULES[name] : undefined)
+
+/** Every rule the policy names or the standard has: the ones a test runner's scope can apply to. */
+const runnerRuleNames = (policy: Policy): Set<string> =>
+  new Set([
+    ...effectiveRules(policy).keys(),
+    ...policy.overrides.flatMap(override => [...Object.keys(override.rules), ...Object.keys(override.options)])
+  ])
+
+/**
+ * Vitest's and Jest's rules Oxlint runs, each with the files it keeps them from: the policy's
+ * `testRunners.node`, else `nodeTests`. The config passes no `nodeTests`, the doctor's hint does.
+ */
+const nodeTestExclusions = (
+  policy: Policy,
+  context?: OxlintContext,
+  nodeTests: readonly string[] = []
+): { name: string; rule: string; excluded: string[] }[] =>
+  [...runnerRuleNames(policy)].flatMap(name => {
+    const excluded = testRunnerExclusions(policy, name, nodeTests)
+    const rule = oxlintRule(name, context?.typeAware)
+
+    return excluded.length > 0 && rule ? [{ name, rule, excluded }] : []
+  })
+
+/** Whether a rule is on anywhere the policy puts it: its own level, or one of its overrides. */
+const ruleIsOn = (policy: Policy, name: string, context?: OxlintContext): boolean =>
+  (effectiveRules(policy, everywhere(context)).get(name) ?? 'off') !== 'off' ||
+  policy.overrides.some(override => override.rules[name] !== undefined && override.rules[name] !== 'off')
+
+/**
+ * The node:test suites Oxlint gives Vitest's or Jest's rules: those detection found, when the policy
+ * has no `testRunners.node` and the config Oxlint runs switches on a rule of a runner the policy does
+ * not scope itself. The config keeps to the policy's globs, so these are reported, not written into it.
+ */
+export const oxlintNodeTestHint = (
+  policy: Policy,
+  detection: Detection,
+  context: OxlintContext = oxlintContextFor(detection)
+): string | undefined => {
+  if (policy.testRunners.node || detection.nodeTests.length === 0) return undefined
+
+  const runs = nodeTestExclusions(policy, context, detection.nodeTests).some(({ name }) =>
+    ruleIsOn(policy, name, context)
+  )
+
+  return runs
+    ? `Oxlint applies Vitest/Jest rules to ${plural(detection.nodeTests.length, 'node:test file')}; set testRunners.node to keep them out.`
+    : undefined
+}
 
 /**
  * Names a framework's compiler hands a component file, which no import declares. Oxlint reads the
@@ -276,10 +305,7 @@ export const oxlintConfig = (policy: Policy, context?: OxlintContext): Record<st
         }))
       : []
   })
-  const runnerRules = new Set([
-    ...effectiveRules(policy).keys(),
-    ...policy.overrides.flatMap(override => [...Object.keys(override.rules), ...Object.keys(override.options)])
-  ])
+  const runnerRules = runnerRuleNames(policy)
   const runnerOverrides = [...runnerRules].flatMap(name => {
     const files = testRunnerFiles(policy, name)
     const rule = oxlintRule(name, context?.typeAware)
@@ -290,12 +316,10 @@ export const oxlintConfig = (policy: Policy, context?: OxlintContext): Record<st
   // testRunners.node globs: .oxlintrc.json is committed, and the files detection finds would make it
   // stale whenever a suite is added; `pawl doctor` points at those instead. Before the policy's own
   // overrides, so one that turns such a rule on for those files still does.
-  const nodeTestOverrides = [...runnerRules].flatMap(name => {
-    const excluded = testRunnerExclusions(policy, name)
-    const rule = oxlintRule(name, context?.typeAware)
-
-    return excluded.length > 0 && rule ? [{ files: excluded.map(toEngineGlob), rules: { [rule]: 'off' } }] : []
-  })
+  const nodeTestOverrides = nodeTestExclusions(policy, context).map(({ rule, excluded }) => ({
+    files: excluded.map(toEngineGlob),
+    rules: { [rule]: 'off' }
+  }))
   const overrides = [
     ...standardOverrides(everyTechnology(context)),
     ...(Object.keys(typeAware).length > 0 ? [{ files: TYPESCRIPT_FILES, rules: sortKeys(typeAware) }] : []),

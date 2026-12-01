@@ -45,6 +45,22 @@ describe('formatFile and formatFiles, with the real Biome', { timeout: 60_000 },
     expect(await formatFiles([])).toEqual([])
   })
 
+  it('format each file with its own project when no root is given, keeping the order', async () => {
+    const single = await initialized({ 'pawl.config.json': { style: { quotes: 'single' } } })
+    const double = await initialized({ 'pawl.config.json': { style: { quotes: 'double' } } })
+    const formatted = await formatFiles([
+      { path: join(single, 'a.ts'), content: 'export const a = "x"' },
+      { path: join(double, 'b.ts'), content: "export const b = 'x'" },
+      { path: join(single, 'c.ts'), content: 'export const c = "x"' }
+    ])
+
+    expect(formatted.map(file => file.content)).toEqual([
+      "export const a = 'x'\n",
+      'export const b = "x"\n',
+      "export const c = 'x'\n"
+    ])
+  })
+
   it('reject with the path of a file that does not parse', async () => {
     const root = await initialized()
 

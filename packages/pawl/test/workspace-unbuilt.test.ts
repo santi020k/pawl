@@ -1650,3 +1650,60 @@ describe('the resolution options pawl reads itself', () => {
     expect(reachedBoth(root, ['packages/app/src/entry.ts'])).toEqual({ fallback: ['@a/core'], typescript: ['@a/core'] })
   })
 })
+
+describe('an import that resolves to a built declaration', () => {
+  const PACKAGES_HERE = ['packages/core', 'packages/util', 'packages/app']
+
+  it.each([
+    ['checked', makeIgnore([])],
+    ['ignored', makeIgnore(['packages/core/**'])]
+  ])('follows what it re-exports, %s, whatever kind of dependency that is', (_, ignored) => {
+    const root = pair({
+      'packages/util/package.json': { name: '@a/util', type: 'module', exports: TYPED_EXPORT },
+      'packages/core/package.json': {
+        name: '@a/core',
+        type: 'module',
+        exports: TYPED_EXPORT,
+        devDependencies: { '@a/util': 'workspace:*' }
+      },
+      'packages/core/src/index.ts': 'export const x = 1\n',
+      'packages/core/dist/index.d.ts': "export * from '@a/util'\n",
+      'packages/core/node_modules/@a/util/package.json': { name: '@a/util', type: 'module', exports: TYPED_EXPORT },
+      'packages/app/src/entry.ts': "import { x } from '@a/core'\n\nexport const y = x\n"
+    })
+    const run = (typescript: null | undefined) => {
+      const whole = unbuiltWorkspacePackages(root, PACKAGES_HERE, typescript, undefined, { ignored })
+      const narrowed = importedBy(root, ['packages/app/src/entry.ts'], whole, PACKAGES_HERE, undefined, typescript, {
+        ignored
+      })
+
+      return { whole: summary(whole), narrowed: narrowed.map(entry => entry.name) }
+    }
+    const fallback = run(null)
+
+    linkTypescript(root)
+
+    const expected = { whole: [['@a/util', ['@a/util']]], narrowed: ['@a/util'] }
+
+    expect({ fallback, typescript: run(undefined) }).toEqual({ fallback: expected, typescript: expected })
+  })
+})
+
+describe('a conditional # import whose package target does not resolve', () => {
+  it('passes to the next target, as TypeScript does, in both scans', () => {
+    const root = pair({
+      'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT },
+      'packages/app/package.json': {
+        name: 'app',
+        type: 'module',
+        dependencies: { '@a/core': 'workspace:*' },
+        imports: { '#core': { types: '@a/core', default: './src/helper.ts' } }
+      },
+      'packages/app/src/a.ts': "import { x } from '#core'\n\nexport const y = x\n",
+      'packages/app/src/helper.ts': 'export const x = 1\n'
+    })
+
+    expect(both(root)).toEqual(same([]))
+    expect(reachedBoth(root, ['packages/app/src/a.ts'])).toEqual({ fallback: [], typescript: [] })
+  })
+})

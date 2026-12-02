@@ -13,7 +13,8 @@ import {
   inlineOverridesConflict,
   nestedBiomeConfigs,
   switchedOff,
-  syncBiomeGlobals
+  syncBiomeGlobals,
+  withProjectGlobals
 } from '../engines/biome/state.ts'
 import {
   checkOxlintConfig,
@@ -178,7 +179,12 @@ export const planBiomeConfig = (
     return []
   }
 
-  const expected = biomeProjectConfig(policy, context, state.preset ?? BIOME_PRESET)
+  const ownedGlobals = biomeOwnedGlobals(root, file, value, policy)
+  const expected = biomeProjectConfig(
+    policy,
+    withProjectGlobals(context, value, ownedGlobals),
+    state.preset ?? BIOME_PRESET
+  )
   const owned = ownsBiomeOverrides(root, file, value)
 
   if (state.status === 'stale') {
@@ -193,7 +199,7 @@ export const planBiomeConfig = (
     const merged = syncBiomeGlobals(
       { ...mergeDeep(value, expected), extends: mergeExtends(expected.extends, value.extends) },
       expected,
-      biomeOwnedGlobals(root, file, value, policy),
+      ownedGlobals,
       value
     )
 

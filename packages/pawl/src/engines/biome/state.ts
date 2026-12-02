@@ -124,6 +124,21 @@ const globalsOf = (config: JsonRecord): string[] => {
   return Array.isArray(list) ? list.filter((name): name is string => typeof name === 'string') : []
 }
 
+/**
+ * The context with the root globals the project added to this biome.json itself, which sync keeps,
+ * so the overrides pawl writes repeat them. They come from the file as it is, so the check and the
+ * sync expect the same overrides, and a second sync changes nothing.
+ */
+export const withProjectGlobals = (
+  context: BiomeContext,
+  config: JsonRecord,
+  owned: ReadonlySet<string>
+): BiomeContext => {
+  const projectGlobals = globalsOf(config).filter(name => !owned.has(name))
+
+  return projectGlobals.length > 0 ? { ...context, projectGlobals } : context
+}
+
 /** The globals pawl owns in a config, sorted: the order of the list does not matter to Biome. */
 const ownedGlobals = (config: JsonRecord, owned: ReadonlySet<string>): string[] =>
   globalsOf(config)
@@ -218,7 +233,12 @@ export const checkBiomeConfig = (root: string, policy: Policy, context: BiomeCon
     }
   }
 
-  const { extends: expectedExtends, ...expected } = biomeProjectConfig(policy, context, preset)
+  const owned = biomeOwnedGlobals(root, file, value, policy)
+  const { extends: expectedExtends, ...expected } = biomeProjectConfig(
+    policy,
+    withProjectGlobals(context, value, owned),
+    preset
+  )
   const ownedOverrides = ownsBiomeOverrides(root, file, value)
 
   if (inlineOverridesConflict(value, expected) && !ownedOverrides) {
@@ -236,7 +256,6 @@ export const checkBiomeConfig = (root: string, policy: Policy, context: BiomeCon
 
   const present = extendsList(value)
   const extendsOk = (expectedExtends as Json[]).every(entry => present.includes(entry))
-  const owned = biomeOwnedGlobals(root, file, value, policy)
   const globalsOk = sameJson(ownedGlobals(value, owned), ownedGlobals(expected, owned))
 
   const overridesOk = !ownedOverrides || sameJson(value.overrides ?? [], expected.overrides ?? [])

@@ -34,6 +34,17 @@ const BEFORE_REGEX = new Set([
   '^'
 ])
 
+/** The words before a quoted string that make it a module specifier: `from '...'`, `import '...'`, `require('...')`, `import('...')`. */
+const SPECIFIER_BEFORE = /\b(?:from|import|require)\s*\(?\s*$/
+
+/** The strings of an import attribute that set its resolution mode, which a scan of imports reads. */
+const ATTRIBUTE_WORDS: ReadonlySet<string> = new Set(['resolution-mode', 'import', 'require'])
+
+/** True when the quoted string from `start` to `end` is a module specifier or a resolution-mode word. */
+const moduleString = (text: string, start: number, end: number): boolean =>
+  SPECIFIER_BEFORE.test(text.slice(Math.max(0, start - CALL_WINDOW), start)) ||
+  ATTRIBUTE_WORDS.has(text.slice(start + 1, end))
+
 /** A run of text with every character but line ends turned into a space, so offsets and lines stay. */
 const blank = (text: string): string => text.replace(/[^\n]/g, ' ')
 
@@ -50,9 +61,10 @@ interface Interpolation {
  * templates nest inside them: a stack keeps each open one and the braces open in it. A single
  * linear pass that reads quoted strings as they are, so a `//`, a brace or a quote in a string or
  * a comment is not mistaken for code. A string ends at its line's end, so a quote the pass
- * misreads costs one line at most.
+ * misreads costs one line at most. With `specifiersOnly`, as a scan of imports asks, the text of a
+ * string blanks too, unless it is a module specifier or a `resolution-mode` word.
  */
-export const codeOf = (text: string): string => {
+export const codeOf = (text: string, { specifiersOnly = false }: { specifiersOnly?: boolean } = {}): string => {
   const parts: string[] = []
   let kept = 0
   let previous = ''
@@ -105,6 +117,9 @@ export const codeOf = (text: string): string => {
       let end = index + 1
 
       while (end < text.length && text[end] !== char && text[end] !== '\n') end += text[end] === '\\' ? 2 : 1
+
+      // For a scan of imports, a string that names no module, as a fixture's source, is no code either.
+      if (specifiersOnly && !moduleString(text, index, end)) skip(index + 1, Math.min(end, text.length))
 
       index = end + 1
       previous = char

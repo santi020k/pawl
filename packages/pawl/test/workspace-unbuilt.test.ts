@@ -1940,3 +1940,30 @@ describe('a type reference', () => {
     expect(run('custom', 'types-custom', 'custom', 'types', true)).toEqual({ fallback: expected, typescript: expected })
   })
 })
+
+describe('a type reference and a paths entry for its package', () => {
+  it('ignores paths, as type reference resolution never reads them', () => {
+    const root = pair(
+      {
+        'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT },
+        ...BUILT,
+        'packages/types-custom/package.json': { name: '@types/custom', types: './index.d.ts' },
+        'packages/app/tsconfig.json': {
+          compilerOptions: {
+            strict: true,
+            module: 'nodenext',
+            types: ['custom'],
+            paths: { '@types/custom': ['./helper.ts'] }
+          }
+        },
+        'packages/app/helper.ts': 'export const h = 1\n',
+        'packages/app/src/a.ts': 'export const a = 1\n'
+      },
+      { ...LINKED, 'packages/app/node_modules/@types/custom': 'packages/types-custom' }
+    )
+
+    expect(both(root, ['packages/core', 'packages/types-custom', 'packages/app'])).toEqual(
+      same([['@types/custom', ['@types/custom']]])
+    )
+  })
+})

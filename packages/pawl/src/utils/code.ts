@@ -3,12 +3,6 @@
  * regular expressions and the text of template literals blanked out, offsets and lines kept.
  */
 
-/** The end of the code before a template literal that `import(` or `require(` takes as its specifier. */
-const CALL_BEFORE = /\b(?:import|require)\s*\(\s*$/
-
-/** How far back pawl looks for that call: far enough for the call and the space after it. */
-const CALL_WINDOW = 32
-
 /** The characters after which a `/` starts a regular expression rather than a division. */
 const BEFORE_REGEX = new Set([
   '',
@@ -34,17 +28,11 @@ const BEFORE_REGEX = new Set([
   '^'
 ])
 
-/** The words before a quoted string that make it a module specifier: `from '...'`, `import '...'`, `require('...')`, `import('...')`. */
-const SPECIFIER_BEFORE = /\b(?:from|import|require)\s*\(?\s*$/
-
 /** The strings of an import attribute that set its resolution mode, which a scan of imports reads. */
 const ATTRIBUTE_WORDS: ReadonlySet<string> = new Set(['resolution-mode', 'import', 'require'])
 
-/** True when the quoted string from `start` to `end` is a module specifier or a resolution-mode word. */
-const moduleString = (text: string, start: number, end: number): boolean =>
-  SPECIFIER_BEFORE.test(text.slice(Math.max(0, start - CALL_WINDOW), start)) ||
-  ATTRIBUTE_WORDS.has(text.slice(start + 1, end))
-
+/** A character of an identifier or keyword. */
+const WORD = /[\w$]/
 /** A run of text with every character but line ends turned into a space, so offsets and lines stay. */
 const blank = (text: string): string => text.replace(/[^\n]/g, ' ')
 
@@ -62,12 +50,26 @@ interface Interpolation {
  * linear pass that reads quoted strings as they are, so a `//`, a brace or a quote in a string or
  * a comment is not mistaken for code. A string ends at its line's end, so a quote the pass
  * misreads costs one line at most. With `specifiersOnly`, as a scan of imports asks, the text of a
- * string blanks too, unless it is a module specifier or a `resolution-mode` word.
+ * string blanks too, unless it is a module specifier or a `resolution-mode` word. Whether a string
+ * or template names a module is decided by the tokens before it, past whitespace and comments:
+ * `from`, `import`, or `import(` and `require(`, so a comment in between changes nothing.
  */
 export const codeOf = (text: string, { specifiersOnly = false }: { specifiersOnly?: boolean } = {}): string => {
   const parts: string[] = []
   let kept = 0
   let previous = ''
+  // The last two tokens of code, past whitespace and comments: a keyword, a word or one punctuation
+  // character. What a string or template follows decides whether it names a module.
+  let last = ''
+  let beforeLast = ''
+  const token = (value: string): void => {
+    beforeLast = last
+    last = value
+  }
+  // Right after `import(` or `require(`, as a module specifier is.
+  const inCall = (): boolean => last === '(' && (beforeLast === 'import' || beforeLast === 'require')
+  // Right after `from`, `import` or one of those calls.
+  const afterSpecifierWord = (): boolean => last === 'from' || last === 'import' || inCall()
   const skip = (from: number, to: number): void => {
     if (to <= from) return
 
@@ -98,6 +100,7 @@ export const codeOf = (text: string, { specifiersOnly = false }: { specifiersOnl
         inTemplate = false
         index = to + (interpolation ? 0 : 1)
         previous = interpolation ? '{' : '`'
+        token(previous)
       } else {
         index++
       }
@@ -119,12 +122,15 @@ export const codeOf = (text: string, { specifiersOnly = false }: { specifiersOnl
       while (end < text.length && text[end] !== char && text[end] !== '\n') end += text[end] === '\\' ? 2 : 1
 
       // For a scan of imports, a string that names no module, as a fixture's source, is no code either.
-      if (specifiersOnly && !moduleString(text, index, end)) skip(index + 1, Math.min(end, text.length))
+      const named = afterSpecifierWord() || ATTRIBUTE_WORDS.has(text.slice(index + 1, end))
+
+      if (specifiersOnly && !named) skip(index + 1, Math.min(end, text.length))
 
       index = end + 1
       previous = char
+      token(char)
     } else if (char === '`') {
-      keep = CALL_BEFORE.test(text.slice(Math.max(0, index - CALL_WINDOW), index))
+      keep = inCall()
       inTemplate = true
       index++
       literal = index
@@ -151,15 +157,30 @@ export const codeOf = (text: string, { specifiersOnly = false }: { specifiersOnl
 
       index = end + 1
       previous = '/'
+      token('/')
     } else {
       const top = open.at(-1)
 
       if (top && char === '{') top.depth++
       else if (top && char === '}') top.depth--
 
-      if (!/\s/.test(char)) previous = char
+      if (WORD.test(char)) {
+        // A whole word at once, so each character is still read once.
+        let end = index + 1
 
-      index++
+        while (end < text.length && WORD.test(text[end] ?? '')) end++
+
+        token(text.slice(index, end))
+        previous = text[end - 1] ?? char
+        index = end
+      } else {
+        if (!/\s/.test(char)) {
+          previous = char
+          token(char)
+        }
+
+        index++
+      }
     }
   }
 

@@ -302,3 +302,39 @@ describe('globals in .oxlintrc.json, after a policy change', { timeout: 60_000 }
     expect(config(root).globals).toEqual({ myOwn: 'writable', __html__: 'readonly' })
   })
 })
+
+describe('globals the project added to biome.json, with an override', { timeout: 60_000 }, () => {
+  it('reach the files of the override too, and a second sync changes nothing', async () => {
+    const root = project({
+      'package.json': { name: 'fixture', private: true, type: 'module' },
+      'plugin/main.js': 'export const both = [projectGlobal, figma]\n',
+      'web/main.js': 'export const own = projectGlobal\n',
+      'pawl.config.json': { overrides: [{ files: ['plugin/**'], globals: ['figma'] }] }
+    })
+
+    link(root)
+    applyPlan(await planInit({ root, install: false, editor: false }))
+
+    const config = JSON.parse(readFileSync(join(root, 'biome.json'), 'utf8')) as Record<string, unknown>
+
+    write(root, { 'biome.json': { ...config, javascript: { globals: ['projectGlobal'] } } })
+    applyPlan(await planSync(root))
+
+    const synced = JSON.parse(readFileSync(join(root, 'biome.json'), 'utf8')) as {
+      javascript?: { globals?: unknown }
+      overrides?: unknown[]
+    }
+
+    expect(synced.javascript?.globals).toEqual(['projectGlobal'])
+    expect(synced.overrides).toContainEqual({
+      includes: ['plugin/**'],
+      javascript: { globals: ['projectGlobal', 'figma'] }
+    })
+    expect((await planSync(root)).actions.map(action => action.path)).not.toContain('biome.json')
+
+    const result = await check({ root })
+
+    expect(result.setup).toEqual([])
+    expect(result.findings.filter(finding => finding.rule === 'no-undef')).toEqual([])
+  })
+})

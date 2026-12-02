@@ -41,6 +41,11 @@ export interface BiomeContext {
   runtimes?: readonly Runtime[]
   /** Patterns to skip that detection found, such as the target folder of a Rust project. */
   ignores?: readonly string[]
+  /**
+   * Root globals the project added to its biome.json itself, which sync keeps. Biome replaces the
+   * root list in an override, so each override that names globals repeats these too.
+   */
+  projectGlobals?: readonly string[]
 }
 
 /**
@@ -165,13 +170,15 @@ const rootGlobals = (policy: Policy, runtimes: readonly Runtime[]): string[] => 
 /**
  * The policy's overrides as Biome's: one per override that sets a rule Biome has, gives one options,
  * or names globals. Biome replaces the global list for the files of an override rather than adding
- * to it, so an override's list repeats the ones every file has and those of earlier overrides it may share files with.
+ * to it, so an override's list repeats the ones every file has, the project's own root names, and
+ * those of earlier overrides it may share files with.
  */
 const biomeOverrides = (
   policy: Policy,
   include: (tag: RuleTag) => boolean,
   packages: NonNullable<BiomeContext['packages']> = {},
-  runtimes: readonly Runtime[] = []
+  runtimes: readonly Runtime[] = [],
+  projectGlobals: readonly string[] = []
 ): JsonObject[] =>
   policy.overrides.flatMap((override, index) => {
     const leveled = overrideRules(override, undefined, policy, override.biomeOptions)
@@ -208,7 +215,11 @@ const biomeOverrides = (
       .flatMap(other => Object.keys(other.globals))
     const javascript =
       globals.length > 0
-        ? { javascript: { globals: [...new Set([...rootGlobals(policy, runtimes), ...earlier, ...globals])] } }
+        ? {
+            javascript: {
+              globals: [...new Set([...rootGlobals(policy, runtimes), ...projectGlobals, ...earlier, ...globals])]
+            }
+          }
         : {}
 
     return [
@@ -494,7 +505,7 @@ export const biomeProjectConfig = (
       ? []
       : [
           ...templateGuard(delta, include),
-          ...biomeOverrides(policy, include, context.packages, context.runtimes),
+          ...biomeOverrides(policy, include, context.packages, context.runtimes, context.projectGlobals),
           ...testRunnerOverrides(policy)
         ])
   ]

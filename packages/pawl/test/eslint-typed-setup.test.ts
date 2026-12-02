@@ -1162,6 +1162,25 @@ describe('root config files that no tsconfig includes', () => {
     expect(outsideTsconfigSync(root)).toEqual(['vitest.config.ts'])
   })
 
+  it('leave out a config a type package a reference directive reaches imports', async () => {
+    const root = rootConfigs(['src'], ['vite.config.ts', 'vitest.config.ts'])
+
+    write(root, {
+      'tsconfig.json': {
+        compilerOptions: { strict: true, noEmit: true, module: 'preserve', types: [], typeRoots: ['./types'] },
+        include: ['src']
+      },
+      'src/index.ts': '/// <reference types="custom" />\nexport const value = 1\n',
+      'types/custom/index.d.ts': "import config from '../../vite.config.js'\n\nexport type Config = typeof config\n"
+    })
+
+    expect(await outsideTsconfig(root, [pluginRoot])).toEqual(['vitest.config.ts'])
+
+    linkTypescript(root)
+
+    expect(outsideTsconfigSync(root)).toEqual(['vitest.config.ts'])
+  })
+
   it('are none when TypeScript cannot be found to tell', async () => {
     expect(await outsideTsconfig(rootConfigs(['src']))).toEqual([])
   })

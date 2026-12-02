@@ -22,6 +22,8 @@ export interface Resolution {
   /** The `paths` entries, with the folder their targets are relative to. */
   paths: Record<string, unknown>
   pathsBase: string
+  /** The `rootDirs`, as absolute folders, in their order. */
+  rootDirs: string[]
 }
 
 /** One tsconfig file as written: its compiler options, what it extends and the files it lists. */
@@ -239,6 +241,7 @@ export const configResolution = (file: string, cache: ConfigCache, major: number
   let paths: Record<string, unknown> = {}
   let pathsDir = dirname(file)
   let baseUrl: string | undefined
+  let rootDirs: string[] = []
 
   // As TypeScript does: the last layer to set each option wins, a baseUrl resolves from the folder
   // of the file that sets it, and paths resolve against that baseUrl when there is one, else
@@ -254,6 +257,7 @@ export const configResolution = (file: string, cache: ConfigCache, major: number
       pathsDir = dir
     }
     if (typeof options.baseUrl === 'string') baseUrl = resolve(dir, options.baseUrl)
+    if (Array.isArray(options.rootDirs)) rootDirs = strings(options.rootDirs).map(entry => resolve(dir, entry))
   }
 
   return {
@@ -261,7 +265,8 @@ export const configResolution = (file: string, cache: ConfigCache, major: number
     kind: resolutionKind(moduleResolution, module, major),
     commonjs: lower(module) === 'commonjs',
     paths,
-    pathsBase: baseUrl ?? pathsDir
+    pathsBase: baseUrl ?? pathsDir,
+    rootDirs
   }
 }
 

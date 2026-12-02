@@ -2007,3 +2007,43 @@ describe('the type packages a tsconfig loads by itself', () => {
     expect(summary(unbuiltWorkspacePackages(root, PACKAGES_HERE, null))).toEqual(reported)
   })
 })
+
+describe('the mode of a type reference', () => {
+  const dual = { '.': { import: { types: './dist/index.d.mts' }, require: { types: './dist/index.d.cts' } } }
+  const repo = (built: 'mts' | 'cts', files: Files): string =>
+    pair({
+      'packages/core/package.json': { name: '@a/core', exports: dual },
+      [`packages/core/dist/index.d.${built}`]: 'export declare const x: number\n',
+      ...files
+    })
+  const directive = (mode: string, type?: string): Files => ({
+    'packages/app/package.json': {
+      name: 'app',
+      dependencies: { '@a/core': 'workspace:*' },
+      ...(type === undefined ? {} : { type })
+    },
+    'packages/app/src/a.ts': `/// <reference types="@a/core" resolution-mode="${mode}" />\nexport const a = 1\n`
+  })
+  const reported: [string, string[]][] = [['@a/core', ['@a/core']]]
+
+  it('is its resolution-mode attribute: import in a CommonJS file', () => {
+    expect(both(repo('mts', directive('import')))).toEqual(same([]))
+    expect(both(repo('cts', directive('import')))).toEqual(same(reported))
+  })
+
+  it('is its resolution-mode attribute: require in an ESM file', () => {
+    expect(both(repo('cts', directive('require', 'module')))).toEqual(same([]))
+    expect(both(repo('mts', directive('require', 'module')))).toEqual(same(reported))
+  })
+
+  it('is require for a tsconfig types entry under Node resolution, import under bundler resolution', () => {
+    const types = (options: object): Files => ({
+      'packages/app/tsconfig.json': { compilerOptions: { strict: true, types: ['@a/core'], ...options } },
+      'packages/app/src/a.ts': 'export const a = 1\n'
+    })
+
+    expect(both(repo('cts', types({ module: 'nodenext' })))).toEqual(same([]))
+    expect(both(repo('mts', types({ module: 'nodenext' })))).toEqual(same(reported))
+    expect(both(repo('mts', types({ module: 'preserve', moduleResolution: 'bundler' })))).toEqual(same([]))
+  })
+})

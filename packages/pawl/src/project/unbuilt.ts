@@ -1462,13 +1462,13 @@ const packageFiles = (ctx: Context, dir: string): string[] =>
 
 /**
  * The workspace packages `files` reach, with the specifiers of each that fail, or undefined when
- * pawl cannot tell, past `limits` or at a bare specifier it cannot place. A file reaches a package
- * by an import of it that resolves to nothing, when it consumes the package (see `consumes`) and
- * a build would fix that (see `buildFixes`),
- * and through relative imports and aliases, followed from file to file. An import of a workspace
- * package that resolves reaches what that package's own built declarations would: the imports in
- * its scripts of the packages it depends on at runtime, not in `devDependencies`, read the same
- * way, package after package.
+ * pawl cannot tell, past `limits` or at a bare specifier in `files`' imports it cannot place. A
+ * file reaches a package by an import of it that resolves to nothing, when it consumes the package
+ * (see `consumes`) and a build would fix that (see `buildFixes`), and through relative imports,
+ * aliases and `#` imports, followed from file to file (see `traverse`). An import of a workspace
+ * package that resolves reaches what that package's own built declarations would: the imports, by
+ * the same traversal from its sources, of the packages it depends on at runtime, not in
+ * `devDependencies`, read the same way, package after package.
  */
 const reach = (
   ctx: Context,
@@ -1503,21 +1503,15 @@ const reach = (
 
     if (!workspace || ![...dependencies].some(other => ctx.byName.has(other))) continue
 
-    for (const file of packageFiles(ctx, workspace.dir).filter(
-      path => TYPED_FILES[engine].test(path) && !ignored(path)
-    )) {
-      const read = readWithin(ctx, file, limits, budget)
+    // From the package's own sources, the same traversal as the whole-repo scan's, so the two agree:
+    // relative imports, aliases and # imports, into ignored files too. A bare specifier there that
+    // pawl cannot place is passed over, as the whole-repo scan does.
+    const roots = packageFiles(ctx, workspace.dir).filter(path => TYPED_FILES[engine].test(path) && !ignored(path))
+    const result = traverse(ctx, roots, limits, budget, false, (file, imported, other, dependency) => {
+      if (dependencies.has(other)) visit(file, imported, other, dependency)
+    })
 
-      if (read === false) return undefined
-      if (read === undefined) continue
-
-      for (const imported of importsIn(read.text, read.code)) {
-        const other = packageOf(imported.specifier)
-        const dependency = ctx.byName.get(other)
-
-        if (dependency && dependencies.has(other)) visit(file, imported, other, dependency)
-      }
-    }
+    if (result !== 'done') return undefined
   }
 
   return found

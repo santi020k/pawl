@@ -303,6 +303,40 @@ describe('migrating a config too scoped to replay', { timeout: 120_000 }, () => 
       expect(await level(after, file, 'no-console'), file).toBe(await level(before, file, 'no-console'))
   })
 
+  it('keeps an exception for a special folder outside any project away from its neighbours', async () => {
+    const filler = Array.from({ length: 24 }, () => "{ files: ['**/*.js'], rules: { 'no-debugger': 'error' } }")
+    const root = project({
+      'package.json': { name: 'effective-tools', private: true, type: 'module' },
+      'eslint.config.js': `export default [
+  { files: ['**/*.js'], rules: { 'no-console': 'error' } },
+  { files: ['tools/scripts/**/*.js'], rules: { 'no-console': 'off' } },
+  ${filler.join(',\n  ')}
+]\n`,
+      'src/index.js': 'export const value = 1\n',
+      'tools/scripts/build.js': 'export const build = 1\n',
+      'tools/src/main.js': 'export const main = 1\n'
+    })
+
+    link(root, { eslint: true })
+
+    const before = new ESLint({ cwd: root })
+    const migration = await planMigrate({ root })
+    const after = await pawlEngine(root, migration.policy)
+
+    expect(migration.effective?.entries).toBeGreaterThan(24)
+    expect(migration.samples).toEqual(expect.arrayContaining(['tools/scripts/build.js', 'tools/src/main.js']))
+    expect(await level(before, 'tools/src/main.js', 'no-console')).toBe('error')
+
+    for (const file of [
+      'src/index.js',
+      'tools/scripts/build.js',
+      'tools/scripts/future.js',
+      'tools/src/main.js',
+      'tools/future.js'
+    ])
+      expect(await level(after, file, 'no-console'), file).toBe(await level(before, file, 'no-console'))
+  })
+
   it('gives up on a group after trying a bounded number of ignored files, and says so', async () => {
     const filler = Array.from({ length: 24 }, () => "{ files: ['**/*.js'], rules: { 'no-debugger': 'error' } }")
     const files: Record<string, string | object> = {

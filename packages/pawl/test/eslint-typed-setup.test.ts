@@ -513,8 +513,21 @@ describe('workspace packages whose types are not built', () => {
       ).toEqual(['@acme/core', '@acme/ui'])
     })
 
-    it('through a default condition that points at source', () => {
-      expect(core({ '.': { import: './src/index.ts', types: './dist/index.d.ts' } })).toEqual(['@acme/ui'])
+    it('through a default condition that points at source, in the mode of the consumer', () => {
+      // apps/web has no type, so it is CommonJS: require and default match, import does not.
+      expect(core({ '.': { require: './src/index.ts', types: './dist/index.d.ts' } })).toEqual(['@acme/ui'])
+      expect(core({ '.': { default: './src/index.ts', types: './dist/index.d.ts' } })).toEqual(['@acme/ui'])
+      expect(core({ '.': { import: './src/index.ts', types: './dist/index.d.ts' } })).toEqual([
+        '@acme/core',
+        '@acme/ui'
+      ])
+      // Under bundler resolution every import is ESM.
+      expect(
+        core(
+          { '.': { import: './src/index.ts', types: './dist/index.d.ts' } },
+          { module: 'preserve', moduleResolution: 'bundler' }
+        )
+      ).toEqual(['@acme/ui'])
       expect(core('./src/index.ts')).toEqual(['@acme/ui'])
     })
 
@@ -855,15 +868,24 @@ describe('workspace packages whose types are not built', () => {
         expect(consumer({}, 'nodenext', built, declarations)).toEqual(['@acme/core'])
       })
 
-      it("by pawl's own reading too, which takes the first condition that matches", () => {
+      it.each([
+        ['ESM', { type: 'module' }, []],
+        ['CommonJS', {}, ['@acme/core']]
+      ])("by pawl's own reading too, in the consumer's mode: %s", (_, web, expected) => {
         const root = workspace({
+          'apps/web/package.json': {
+            name: '@acme/web',
+            private: true,
+            dependencies: { '@acme/core': 'workspace:*' },
+            ...web
+          },
           'packages/core/package.json': { name: '@acme/core', exports: built },
           ...declarations
         })
 
         expect(
           unbuiltWorkspacePackages(root, ['apps/web', 'packages/core', 'packages/ui'], null).map(entry => entry.name)
-        ).toEqual(['@acme/ui'])
+        ).toEqual(expected)
       })
     })
 

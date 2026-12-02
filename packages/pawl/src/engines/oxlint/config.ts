@@ -1,8 +1,8 @@
-import { existsSync } from 'node:fs'
+import { existsSync, lstatSync } from 'node:fs'
 import { join } from 'node:path'
 import { IMPORTS_RULE, importRestrictions } from '../../catalog/guards.ts'
 import { getRule, isGated, isLanguageRule, scopedRule, type Technology } from '../../catalog/rules.ts'
-import { extraGlobals, oxlintEnv } from '../../catalog/runtimes.ts'
+import { extraGlobals, oxlintEnv, RUNTIMES } from '../../catalog/runtimes.ts'
 import { effectiveRules, overrideRules, type RuleContext } from '../../policy/levels.ts'
 import { testRunnerExclusions, testRunnerFiles } from '../../policy/test-runners.ts'
 import { OXLINT_CONFIG_FILE } from '../../project/config-files.ts'
@@ -356,10 +356,46 @@ export const OXLINT_MANAGED_OPTIONS = ['typeAware']
 /** Keys pawl adds entries to, keeping the ones the project added itself, such as a test framework's globals. */
 export const OXLINT_MERGED_KEYS = ['env', 'globals']
 
-/** The .oxlintrc.json to write: the project's file with pawl's part brought up to date. */
+/** Where pawl records the policy globals it last wrote into .oxlintrc.json. */
+export const OXLINT_OWNERSHIP_FILE = '.pawl/oxlint-globals.json'
+
+/** What `OXLINT_OWNERSHIP_FILE` holds for the policy's root globals. */
+export const oxlintOwnership = (policy: Pick<Policy, 'globals'>): Record<string, unknown> => ({
+  version: 1,
+  globals: Object.keys(policy.globals)
+})
+
+/**
+ * The policy globals pawl last wrote into .oxlintrc.json. Empty without a plain, readable record:
+ * then a name the policy dropped looks like one the project added, and stays.
+ */
+export const recordedOxlintGlobals = (root: string): string[] => {
+  const path = join(root, OXLINT_OWNERSHIP_FILE)
+  const stat = lstatSync(path, { throwIfNoEntry: false })
+
+  if (!stat?.isFile() || stat.isSymbolicLink()) return []
+
+  const record = readJson<unknown>(path)
+  const globals = isRecord(record) && record.version === 1 ? record.globals : undefined
+
+  return Array.isArray(globals) ? globals.filter((name): name is string => typeof name === 'string') : []
+}
+
+/**
+ * The root globals in .oxlintrc.json that pawl owns: those of every runtime, the policy's own, and
+ * the policy's own when pawl last wrote the file. Any other name is the project's, and stays.
+ */
+export const oxlintOwnedGlobals = (root: string, policy: Pick<Policy, 'globals'>): ReadonlySet<string> =>
+  new Set([...extraGlobals(RUNTIMES), ...Object.keys(policy.globals), ...recordedOxlintGlobals(root)])
+
+/**
+ * The .oxlintrc.json to write: the project's file with pawl's part brought up to date. A global
+ * in `owned` that the policy no longer gives goes; the project's own globals stay.
+ */
 export const mergeOxlintConfig = (
   current: Record<string, unknown>,
-  expected: Record<string, unknown>
+  expected: Record<string, unknown>,
+  owned: ReadonlySet<string> = new Set()
 ): Record<string, unknown> => {
   const merged: Record<string, unknown> = { ...current }
 
@@ -369,10 +405,12 @@ export const mergeOxlintConfig = (
   }
 
   for (const key of OXLINT_MERGED_KEYS) {
-    const own = isRecord(current[key]) ? current[key] : {}
+    const all = isRecord(current[key]) ? current[key] : {}
+    const own = key === 'globals' ? Object.fromEntries(Object.entries(all).filter(([name]) => !owned.has(name))) : all
     const wanted = isRecord(expected[key]) ? expected[key] : {}
 
     if (Object.keys({ ...own, ...wanted }).length > 0) merged[key] = { ...own, ...wanted }
+    else delete merged[key]
   }
 
   // `options` is the project's, except the keys pawl manages, which are set or removed as the policy calls for.
@@ -415,6 +453,15 @@ export const checkOxlintConfig = (root: string, policy: Policy, context?: Oxlint
     return Object.entries(wanted).every(([name, value]) => own[name] === value)
   }
 
+  // The globals pawl owns must be exactly the ones the policy gives: one it dropped is stale too.
+  const owned = oxlintOwnedGlobals(root, policy)
+  const globalsSame = (): boolean => {
+    const own = isRecord(current?.globals) ? current.globals : {}
+    const wanted = isRecord(expected.globals) ? expected.globals : {}
+
+    return [...owned].every(name => own[name] === wanted[name])
+  }
+
   const optionsSame = (): boolean => {
     const own = isRecord(current?.options) ? current.options : {}
     const wanted = isRecord(expected.options) ? expected.options : {}
@@ -422,7 +469,13 @@ export const checkOxlintConfig = (root: string, policy: Policy, context?: Oxlint
     return OXLINT_MANAGED_OPTIONS.every(key => own[key] === wanted[key])
   }
 
-  if (current && OXLINT_MANAGED_KEYS.every(same) && OXLINT_MERGED_KEYS.every(covers) && optionsSame()) {
+  if (
+    current &&
+    OXLINT_MANAGED_KEYS.every(same) &&
+    OXLINT_MERGED_KEYS.every(covers) &&
+    globalsSame() &&
+    optionsSame()
+  ) {
     return { status: 'ok' }
   }
 

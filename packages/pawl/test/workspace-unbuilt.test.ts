@@ -1967,3 +1967,43 @@ describe('a type reference and a paths entry for its package', () => {
     )
   })
 })
+
+describe('the type packages a tsconfig loads by itself', () => {
+  const PACKAGES_HERE = ['packages/core', 'packages/types-custom', 'packages/app']
+  const repo = (types: string[] | undefined, built = false, extra: Files = {}): string =>
+    pair(
+      {
+        'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT },
+        ...BUILT,
+        'packages/types-custom/package.json': { name: '@types/custom', types: './index.d.ts' },
+        ...(built ? { 'packages/types-custom/index.d.ts': 'export declare const t: number\n' } : {}),
+        'packages/app/tsconfig.json': {
+          compilerOptions: { strict: true, module: 'nodenext', ...(types === undefined ? {} : { types }) }
+        },
+        'packages/app/src/a.ts': 'export const a = 1\n',
+        ...extra
+      },
+      { ...LINKED, 'packages/app/node_modules/@types/custom': 'packages/types-custom' }
+    )
+  const reported: [string, string[]][] = [['@types/custom', ['@types/custom']]]
+
+  it("are every package in the type roots for types: ['*']", () => {
+    expect(both(repo(['*']), PACKAGES_HERE)).toEqual(same(reported))
+  })
+
+  it('are none once the package is built', () => {
+    expect(both(repo(['*'], true), PACKAGES_HERE)).toEqual(same([]))
+  })
+
+  it('are none without types from TypeScript 6 on, as TypeScript 6 loads none', () => {
+    expect(both(repo(undefined), PACKAGES_HERE)).toEqual(same([]))
+  })
+
+  it('are every package in the type roots without types in TypeScript 5', () => {
+    const root = repo(undefined, false, {
+      'node_modules/typescript/package.json': { name: 'typescript', version: '5.9.3' }
+    })
+
+    expect(summary(unbuiltWorkspacePackages(root, PACKAGES_HERE, null))).toEqual(reported)
+  })
+})

@@ -3,7 +3,7 @@
  * Type-aware lint rules read a dependency's types through its declared entry points; before the
  * package is built they resolve to nothing, and every use of it is reported as `any`.
  */
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { type Dirent, existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { builtinModules, createRequire } from 'node:module'
 import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path'
 import type { SetupIssue } from '../types.ts'
@@ -1453,6 +1453,45 @@ const pathsFile = (ctx: Context, file: string, specifier: string): string | unde
 const baseUrlFile = (resolution: Resolution, specifier: string): string | undefined =>
   resolution.baseUrl === undefined ? undefined : fileAt(join(resolution.baseUrl, specifier), resolution.moduleSuffixes)
 
+/** The type roots of a tsconfig: its `typeRoots`, else each `node_modules/@types` from its folder up. */
+const typeRootsOf = (config: string, resolution: Resolution): string[] =>
+  resolution.typeRoots ?? ancestors(dirname(config)).map(dir => join(dir, 'node_modules', '@types'))
+
+/**
+ * The type packages a tsconfig loads into every file, as TypeScript's
+ * `getAutomaticTypeDirectiveNames` lists them: its `types`, with `*` for every package in the type
+ * roots. Without `types`, TypeScript 6 and later load none, and TypeScript 5 every package in the
+ * type roots. A package in a type root is a folder whose name does not start with a dot and whose
+ * package.json does not set `typings` to null.
+ */
+const typeDirectives = (ctx: Context, config: string): string[] => {
+  const resolution = ctx.resolution(config)
+  const listed = resolution.types ?? (ctx.major >= 6 ? [] : ['*'])
+
+  if (!listed.includes('*')) return listed
+
+  const found = typeRootsOf(config, resolution).flatMap(root => {
+    let entries: Dirent[]
+
+    try {
+      entries = readdirSync(root, { withFileTypes: true })
+    } catch {
+      return []
+    }
+
+    return entries
+      .filter(entry => (entry.isDirectory() || entry.isSymbolicLink()) && !entry.name.startsWith('.'))
+      .filter(entry => {
+        const manifest = readJson<unknown>(join(root, entry.name, 'package.json'))
+
+        return !(isRecord(manifest) && manifest.typings === null)
+      })
+      .map(entry => entry.name)
+  })
+
+  return [...new Set(listed.flatMap(entry => (entry === '*' ? found : [entry])))]
+}
+
 /** The `@types` package name TypeScript looks for a type reference under: `@scope/name` as `scope__name`. */
 const typesPackageName = (name: string): string =>
   `@types/${name.startsWith('@') ? name.slice(1).replace('/', '__') : name}`
@@ -1489,7 +1528,7 @@ const typeReferencePackage = (ctx: Context, file: string, name: string): string 
   // TypeScript found it: the package that holds the file. Else pawl's own reading selects one.
   if (resolved !== undefined) return holding(resolved, false)
 
-  const roots = resolution.typeRoots ?? ancestors(dirname(config)).map(dir => join(dir, 'node_modules', '@types'))
+  const roots = typeRootsOf(config, resolution)
 
   for (const root of roots) {
     const candidate = join(root, folder)
@@ -1567,7 +1606,7 @@ const traverse = (
     // A package a tsconfig's `types` lists is loaded into each of its files, as a reference directive is.
     const loaded: Import[] = typed.has(config)
       ? []
-      : ctx.resolution(config).types.map(specifier => ({ specifier, usage: 'static', typeReference: true }))
+      : typeDirectives(ctx, config).map(specifier => ({ specifier, usage: 'static', typeReference: true }))
 
     typed.add(config)
 

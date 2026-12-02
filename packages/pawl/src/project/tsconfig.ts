@@ -36,8 +36,11 @@ export interface Resolution {
   packageImports: boolean
   /** The `baseUrl`, absolute, from which TypeScript also resolves bare names, when one is set. */
   baseUrl: string | undefined
-  /** The packages `types` loads into every file of the project, as a reference directive would. */
-  types: string[]
+  /**
+   * The packages `types` loads into every file of the project, as a reference directive would; `*`
+   * stands for every package in the type roots. Undefined when the tsconfig does not set it.
+   */
+  types: string[] | undefined
   /** The `typeRoots`, absolute, when set; else TypeScript looks in each `node_modules/@types` up the tree. */
   typeRoots: string[] | undefined
 }
@@ -262,7 +265,7 @@ export const configResolution = (file: string, cache: ConfigCache, major: number
   let moduleSuffixes: string[] = ['']
   let packageExports: boolean | undefined
   let packageImports: boolean | undefined
-  let types: string[] = []
+  let types: string[] | undefined
   let typeRoots: string[] | undefined
 
   // As TypeScript does: the last layer to set each option wins, a baseUrl resolves from the folder

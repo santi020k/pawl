@@ -116,6 +116,10 @@ const alternatives = (range: string): (string[] | undefined)[] =>
     return comparators.some(list => list === undefined) ? undefined : (comparators.flat() as string[])
   })
 
+/** True when pawl can read every alternative of a range. */
+export const validRange = (range: string): boolean =>
+  alternatives(range).every(comparators => comparators !== undefined)
+
 /** True when a version is in a range. A range pawl cannot read is never satisfied. */
 export const satisfies = (version: string, range: string): boolean => {
   if (!parse(version)) return false

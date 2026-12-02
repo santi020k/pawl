@@ -502,13 +502,13 @@ describe('workspace packages whose types are not built', () => {
       expect(unbuiltWorkspacePackages(root, dirs).map(entry => entry.name)).toEqual(['@acme/ui'])
     })
 
-    it('not when types comes first, which TypeScript always matches', () => {
+    it('through a condition after types whose target is missing, as TypeScript moves on to it', () => {
       expect(
         core(
           { '.': { types: './dist/index.d.ts', development: './src/index.ts' } },
           { customConditions: ['development'] }
         )
-      ).toEqual(['@acme/core', '@acme/ui'])
+      ).toEqual(['@acme/ui'])
     })
 
     it('through a default condition that points at source, in the mode of the consumer', () => {

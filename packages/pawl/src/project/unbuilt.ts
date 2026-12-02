@@ -912,27 +912,59 @@ const BEFORE_REGEX = new Set([
 /** A run of text with every character but line ends turned into a space, so offsets and lines stay. */
 const blank = (text: string): string => text.replace(/[^\n]/g, ' ')
 
+/** An open `${}` of a template literal: how many braces of its own are open, and whether its template is kept. */
+interface Interpolation {
+  depth: number
+  keep: boolean
+}
+
 /**
  * The code of a file with what cannot import anything blanked out: comments, the text of regular
- * expressions, and template literals, except one that `import(` or `require(` takes as its
- * specifier. A single linear pass that reads quoted strings as they are, so a `//` or a quote in a
- * string or a comment is not mistaken for code. A string ends at its line's end, so a quote the
- * pass misreads costs one line at most.
+ * expressions, and the literal text of template literals, except a template that `import(` or
+ * `require(` takes as its specifier. The `${}` expressions of a template stay code, however deep
+ * templates nest inside them: a stack keeps each open one and the braces open in it. A single
+ * linear pass that reads quoted strings as they are, so a `//`, a brace or a quote in a string or
+ * a comment is not mistaken for code. A string ends at its line's end, so a quote the pass
+ * misreads costs one line at most.
  */
 export const codeOf = (text: string): string => {
   const parts: string[] = []
   let kept = 0
   let previous = ''
   const skip = (from: number, to: number): void => {
+    if (to <= from) return
+
     parts.push(text.slice(kept, from), blank(text.slice(from, to)))
     kept = to
   }
+  const open: Interpolation[] = []
+  // Inside the literal text of a template, from `literal`, and whether that template is kept.
+  let inTemplate = false
+  let keep = false
+  let literal = 0
+  let index = 0
 
-  for (let index = 0; index < text.length; ) {
+  while (index < text.length) {
     const char = text[index] ?? ''
     const next = text[index + 1]
 
-    if (char === '/' && next === '/') {
+    if (inTemplate) {
+      if (char === '\\') {
+        index += 2
+      } else if (char === '`' || (char === '$' && next === '{')) {
+        const interpolation = char === '$'
+        const to = interpolation ? index + 2 : index
+
+        if (!keep) skip(literal, to)
+        if (interpolation) open.push({ depth: 0, keep })
+
+        inTemplate = false
+        index = to + (interpolation ? 0 : 1)
+        previous = interpolation ? '{' : '`'
+      } else {
+        index++
+      }
+    } else if (char === '/' && next === '/') {
       const end = text.indexOf('\n', index)
       const to = end === -1 ? text.length : end
 
@@ -952,15 +984,16 @@ export const codeOf = (text: string): string => {
       index = end + 1
       previous = char
     } else if (char === '`') {
-      let end = index + 1
-
-      while (end < text.length && text[end] !== '`') end += text[end] === '\\' ? 2 : 1
-
-      if (!CALL_BEFORE.test(text.slice(Math.max(0, index - CALL_WINDOW), index)))
-        skip(index + 1, Math.min(end, text.length))
-
-      index = end + 1
-      previous = char
+      keep = CALL_BEFORE.test(text.slice(Math.max(0, index - CALL_WINDOW), index))
+      inTemplate = true
+      index++
+      literal = index
+    } else if (char === '}' && open.length > 0 && open.at(-1)?.depth === 0) {
+      // The end of a `${}`: back to the literal text of its template.
+      keep = open.pop()?.keep ?? false
+      inTemplate = true
+      index++
+      literal = index - 1
     } else if (char === '/' && BEFORE_REGEX.has(previous)) {
       let end = index + 1
       let inClass = false
@@ -979,11 +1012,18 @@ export const codeOf = (text: string): string => {
       index = end + 1
       previous = '/'
     } else {
+      const top = open.at(-1)
+
+      if (top && char === '{') top.depth++
+      else if (top && char === '}') top.depth--
+
       if (!/\s/.test(char)) previous = char
 
       index++
     }
   }
+
+  if (inTemplate && !keep) skip(literal, text.length)
 
   parts.push(text.slice(kept))
 

@@ -1213,7 +1213,10 @@ const traverse = (
 
     const followed: (string | undefined)[] = relativeImports(ctx, file, read.code)
 
-    for (const found of importsIn(read.text, read.code)) {
+    for (const written of importsIn(read.text, read.code)) {
+      // A `#` import the package.json maps to a package, as `"#core": "@a/core"`, imports that package.
+      const mapped = written.specifier.startsWith('#') ? importsPackage(ctx, file, written) : undefined
+      const found = mapped === undefined ? written : { ...written, specifier: mapped }
       const { specifier, usage } = found
 
       // Relative ones are followed above.
@@ -1387,6 +1390,68 @@ const SCHEME = /^[a-z][a-z\d+.-]*:/i
 const PACKAGE_NAME = /^(?:@[a-z\d-][a-z\d._-]*\/)?[a-z\d-][a-z\d._-]*$/
 
 /**
+ * The `imports` entry of the package.json nearest to a file for a `#` specifier, with the folder
+ * of that package.json, relative to the root. Undefined when the nearest one maps none.
+ */
+const importsEntry = (
+  ctx: Context,
+  file: string,
+  specifier: string
+): { folder: string; entry: { value: unknown; match?: string } } | undefined => {
+  for (let dir = toPosix(dirname(file)); ; dir = toPosix(dirname(dir))) {
+    const folder = dir === '.' ? '' : dir
+    const manifest = ctx.manifest(folder)
+
+    if (manifest !== undefined) {
+      const imports = isRecord(manifest) ? manifest.imports : undefined
+      const entry = isRecord(imports) ? mapEntry(imports, specifier) : undefined
+
+      return entry === undefined ? undefined : { folder, entry }
+    }
+
+    if (folder === '') return undefined
+  }
+}
+
+/** The targets of a `#` import, in the order TypeScript tries them, with the folder they are relative to. */
+const importsTargets = (
+  ctx: Context,
+  file: string,
+  { specifier, usage }: Import
+): { folder: string; targets: string[] } => {
+  const found = importsEntry(ctx, file, specifier)
+
+  if (found === undefined) return { folder: '', targets: [] }
+
+  const config = ctx.owner(join(ctx.root, file))
+  const parsed = ctx.parsed(config)
+  const esm = isEsm(ctx, parsed, join(ctx.root, file), usage)
+  const match = found.entry.match
+  const targets = exportTargets(found.entry.value, conditionsFor(ctx.resolution(config), parsed.kind, esm), ctx.version)
+
+  return {
+    folder: found.folder,
+    targets: targets.map(target => (match === undefined ? target : target.replaceAll('*', match)))
+  }
+}
+
+/**
+ * The package a `#` import names when its package.json maps it to one, as `"#core": "@a/core"`:
+ * the first target TypeScript would take, when that is a package rather than a file of the
+ * package. Undefined when it maps to a file, or to nothing.
+ */
+const importsPackage = (ctx: Context, file: string, imported: Import): string | undefined => {
+  const { folder, targets } = importsTargets(ctx, file, imported)
+
+  for (const target of targets) {
+    if (!target.startsWith('./')) return target.startsWith('#') || target.startsWith('/') ? undefined : target
+    if (fileAt(join(ctx.root, folder, target)) !== undefined) return undefined
+  }
+
+  return undefined
+}
+
+/**
  * The file a `#` subpath import leads to, from the `imports` field of the package.json nearest to
  * the importing file, with the conditions of its mode. Undefined when it leads to no file in the
  * repo, or to a package.
@@ -1398,37 +1463,17 @@ const subpathImport = (
   usage: Usage,
   canonicalRoot: string
 ): string | undefined => {
-  for (let dir = toPosix(dirname(file)); ; dir = toPosix(dirname(dir))) {
-    const folder = dir === '.' ? '' : dir
-    const manifest = ctx.manifest(folder)
+  const { folder, targets } = importsTargets(ctx, file, { specifier, usage })
 
-    if (manifest !== undefined) {
-      const imports = isRecord(manifest) ? manifest.imports : undefined
-      const entry = isRecord(imports) ? mapEntry(imports, specifier) : undefined
+  // The first target that leads to a source file in the repo, as TypeScript tries them in turn.
+  for (const target of targets) {
+    const source = target.startsWith('./') ? fileAt(join(ctx.root, folder, target)) : undefined
+    const found = source === undefined ? undefined : repoFile(canonicalRoot, source)
 
-      if (entry === undefined) return undefined
-
-      const config = ctx.owner(join(ctx.root, file))
-      const parsed = ctx.parsed(config)
-      const { kind } = parsed
-      const resolution = ctx.resolution(config)
-      const esm = isEsm(ctx, parsed, join(ctx.root, file), usage)
-      const match = entry.match
-
-      // The first target that leads to a source file in the repo, as TypeScript tries them in turn.
-      for (const target of exportTargets(entry.value, conditionsFor(resolution, kind, esm), ctx.version)) {
-        const path = match === undefined ? target : target.replaceAll('*', match)
-        const source = path.startsWith('./') ? fileAt(join(ctx.root, folder, path)) : undefined
-        const found = source === undefined ? undefined : repoFile(canonicalRoot, source)
-
-        if (found !== undefined) return found
-      }
-
-      return undefined
-    }
-
-    if (folder === '') return undefined
+    if (found !== undefined) return found
   }
+
+  return undefined
 }
 
 /**

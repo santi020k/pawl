@@ -5,6 +5,7 @@ import type { SetupIssue } from '../../types.ts'
 import { installedVersion } from '../../utils/semver.ts'
 import { PEER_RANGES } from '../../version.ts'
 import type { Engine, EngineState } from '../engine.ts'
+import { isUntypedToolConfig } from './plan.ts'
 import { eslintInstalled, eslintVersion, runEslint } from './run.ts'
 
 /**
@@ -29,7 +30,11 @@ export const unbuiltIssue = (project: Project): SetupIssue | undefined => {
 
   return issueFor(
     'ESLint',
-    workspaceUnbuilt(root, detection.workspace, 'ESLint', ignoreMatcher(root, policy, detection.ignores))
+    workspaceUnbuilt(root, detection.workspace, 'ESLint', {
+      ignored: ignoreMatcher(root, policy, detection.ignores),
+      // ESLint lints these without types, so their imports read no package's types.
+      untyped: isUntypedToolConfig
+    })
   )
 }
 

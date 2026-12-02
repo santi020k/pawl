@@ -41,7 +41,10 @@ export const oxlint: Engine = {
       context.typeAware === true && !tsgolintMissing && detection.workspace.packages.length > 0
         ? unbuiltIssue(
             'Oxlint',
-            workspaceUnbuilt(root, detection.workspace, 'Oxlint', ignoreMatcher(root, policy, detection.ignores))
+            workspaceUnbuilt(root, detection.workspace, 'Oxlint', {
+              // oxlint-tsgolint type-checks tool config files too, so only the ignores apply.
+              ignored: ignoreMatcher(root, policy, detection.ignores)
+            })
           )
         : undefined
 

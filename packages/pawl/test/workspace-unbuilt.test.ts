@@ -1241,3 +1241,62 @@ describe('a tsconfig paths entry for a name the package depends on', () => {
     expect(reachedBoth(root, ['packages/app/src/entry.ts'])).toEqual({ fallback: ['@a/core'], typescript: ['@a/core'] })
   })
 })
+
+describe('a # import the package.json maps to a workspace package', () => {
+  it.each([
+    ['a plain target', '@a/core'],
+    ['a conditional target', { import: '@a/core', default: './src/missing.ts' }],
+    ['an array of targets', ['@a/core']]
+  ])('imports that package, in both scans: %s', (_, target) => {
+    const root = pair({
+      'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT },
+      'packages/app/package.json': {
+        name: 'app',
+        type: 'module',
+        dependencies: { '@a/core': 'workspace:*' },
+        imports: { '#core': target }
+      },
+      'packages/app/src/a.ts': "import { x } from '#core'\n\nexport const y = x\n"
+    })
+
+    expect(both(root)).toEqual(same([['@a/core', ['@a/core']]]))
+    expect(reachedBoth(root, ['packages/app/src/a.ts'])).toEqual({ fallback: ['@a/core'], typescript: ['@a/core'] })
+  })
+})
+
+describe('a tsconfig that extends a package', () => {
+  // @a/core is read from its source only under the source condition the extended file lists.
+  const core = {
+    'packages/core/package.json': {
+      name: '@a/core',
+      type: 'module',
+      exports: { '.': { source: './src/index.ts', types: './dist/index.d.ts' } }
+    }
+  }
+  const base = { compilerOptions: { strict: true, module: 'nodenext', customConditions: ['source'] } }
+
+  it.each([
+    ['the file its tsconfig field names', { name: '@cfg/base', tsconfig: 'base.json' }, 'base.json'],
+    ['the file its exports name', { name: '@cfg/base', exports: { '.': './shared.json' } }, 'shared.json']
+  ])('reads %s', (_, manifest, file) => {
+    const root = pair({
+      ...core,
+      'node_modules/@cfg/base/package.json': manifest,
+      [`node_modules/@cfg/base/${file}`]: base,
+      'tsconfig.json': { extends: '@cfg/base' }
+    })
+
+    expect(both(root)).toEqual(same([]))
+  })
+
+  it('reads its tsconfig.json without either', () => {
+    const root = pair({
+      ...core,
+      'node_modules/@cfg/base/package.json': { name: '@cfg/base' },
+      'node_modules/@cfg/base/tsconfig.json': base,
+      'tsconfig.json': { extends: '@cfg/base' }
+    })
+
+    expect(both(root)).toEqual(same([]))
+  })
+})

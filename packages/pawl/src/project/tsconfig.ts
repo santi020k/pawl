@@ -4,7 +4,6 @@
  * project's TypeScript has no API pawl can call, as TypeScript 7 has none.
  */
 import { existsSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { toPosix } from '../utils/fs.ts'
 import { isRecord, readJsonc } from '../utils/json.ts'
@@ -64,10 +63,73 @@ export type ConfigCache = Map<string, ConfigFile>
 
 const isJsonFile = (path: string): boolean => path.endsWith('.json') && existsSync(path)
 
+/** The conditions TypeScript matches in `exports` when it looks up a tsconfig a package exports. */
+const CONFIG_CONDITIONS = new Set(['require', 'node', 'types', 'default'])
+
+/** The targets an `exports` entry leads to under `CONFIG_CONDITIONS`, in the order TypeScript tries them. */
+const configTargets = (value: unknown, depth = 0): string[] => {
+  if (depth > MAX_CONFIG_DEPTH) return []
+  if (typeof value === 'string') return [value]
+  if (Array.isArray(value)) return value.flatMap(entry => configTargets(entry, depth + 1))
+
+  return isRecord(value)
+    ? Object.entries(value).flatMap(([key, entry]) =>
+        CONFIG_CONDITIONS.has(key) ? configTargets(entry, depth + 1) : []
+      )
+    : []
+}
+
 /**
- * The file an `extends` entry names, as TypeScript finds it: a path relative to the tsconfig, with
- * `.json` added when it has none, or a package, its `.json` file or its `tsconfig.json`, resolved
- * from the tsconfig's folder. Undefined when there is none.
+ * The `exports` entry of a package for a subpath, `"."` or `"./base.json"`: the exact key, else
+ * the pattern with one `*` whose prefix, then whole key, is longest, as Node and TypeScript pick
+ * it, with what the `*` matched put in each target. Undefined when the package exports none.
+ */
+const exportedConfig = (exports: unknown, subpath: string): string[] | undefined => {
+  if (!isRecord(exports) || !Object.keys(exports).some(key => key.startsWith('.')))
+    return subpath === '.' && exports !== undefined && exports !== null ? configTargets(exports) : undefined
+
+  if (Object.hasOwn(exports, subpath)) return configTargets(exports[subpath])
+
+  let best: { prefix: string; key: string; match: string } | undefined
+
+  for (const key of Object.keys(exports)) {
+    const star = key.indexOf('*')
+
+    if (star === -1 || key.indexOf('*', star + 1) !== -1) continue
+
+    const prefix = key.slice(0, star)
+    const suffix = key.slice(star + 1)
+    const better =
+      best === undefined ||
+      prefix.length > best.prefix.length ||
+      (prefix.length === best.prefix.length && key.length > best.key.length)
+
+    if (subpath.length >= key.length - 1 && subpath.startsWith(prefix) && subpath.endsWith(suffix) && better)
+      best = { prefix, key, match: subpath.slice(prefix.length, subpath.length - suffix.length) }
+  }
+
+  const found = best
+
+  return found && configTargets(exports[found.key]).map(target => target.replaceAll('*', found.match))
+}
+
+/** The folder of a package Node finds from `dir`: in a node_modules folder from there up. */
+const packageFolder = (dir: string, name: string): string | undefined => {
+  for (let current = dir; ; current = dirname(current)) {
+    const folder = join(current, 'node_modules', name)
+
+    if (existsSync(join(folder, 'package.json'))) return folder
+    if (dirname(current) === current) return undefined
+  }
+}
+
+/**
+ * The file an `extends` entry names, as TypeScript 6 finds it: a path relative to the tsconfig,
+ * with `.json` added when it has none, or a package by Node's resolution for JSON. A package with
+ * `exports` is read through them for the subpath, `"."` for the package itself. Without them, the
+ * package itself is the file its package.json `tsconfig` field names, else its `tsconfig.json`,
+ * and a subpath is that file, with `.json` added when it has none, or that folder's
+ * `tsconfig.json`. Undefined when there is none.
  */
 const extendedFile = (dir: string, spec: string): string | undefined => {
   if (spec.startsWith('./') || spec.startsWith('../') || isAbsolute(spec)) {
@@ -76,19 +138,33 @@ const extendedFile = (dir: string, spec: string): string | undefined => {
     return [path, `${path}.json`].find(isJsonFile)
   }
 
-  const require = createRequire(join(dir, 'package.json'))
+  const parts = spec.split('/')
+  const length = spec.startsWith('@') ? 2 : 1
+  const name = parts.slice(0, length).join('/')
+  const rest = parts.slice(length).join('/')
+  const folder = packageFolder(dir, name)
 
-  for (const candidate of [...(spec.endsWith('.json') ? [spec] : []), `${spec}.json`, `${spec}/tsconfig.json`]) {
-    try {
-      const path = require.resolve(candidate)
+  if (folder === undefined) return undefined
 
-      if (isJsonFile(path)) return path
-    } catch {
-      // Not this one. TypeScript skips what it cannot find, and so does pawl.
-    }
+  const { value: manifest } = readJsonc<unknown>(join(folder, 'package.json'))
+  const record = isRecord(manifest) ? manifest : {}
+  const exported = exportedConfig(record.exports, rest === '' ? '.' : `./${rest}`)
+
+  if (exported !== undefined)
+    return exported
+      .filter(target => target.startsWith('./'))
+      .flatMap(target => [resolve(folder, target), `${resolve(folder, target)}.json`])
+      .find(isJsonFile)
+
+  if (rest === '') {
+    const field = typeof record.tsconfig === 'string' ? [resolve(folder, record.tsconfig)] : []
+
+    return [...field, join(folder, 'tsconfig.json')].find(isJsonFile)
   }
 
-  return undefined
+  const path = resolve(folder, rest)
+
+  return [path, `${path}.json`, join(path, 'tsconfig.json')].find(isJsonFile)
 }
 
 const read = (file: string, cache: ConfigCache): ConfigFile => {

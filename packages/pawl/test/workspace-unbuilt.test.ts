@@ -873,6 +873,41 @@ describe('the targets of an exports entry', () => {
 })
 
 describe('typesVersions', () => {
+  const mappedRoot = {
+    'packages/core/package.json': {
+      name: '@a/core',
+      type: 'module',
+      types: 'index.d.ts',
+      typesVersions: { '*': { '*': ['generated/*'] } }
+    },
+    'packages/core/index.d.ts': 'export declare const x: number\n'
+  }
+
+  // A CommonJS consumer, as TypeScript reads one under Node resolution.
+  const commonjs = { 'packages/app/package.json': { name: 'app', dependencies: { '@a/core': 'workspace:*' } } }
+
+  it('map the types entry of the package itself, so the file it names alone is not enough', () => {
+    expect(both(pair({ ...mappedRoot, ...commonjs }))).toEqual(same([['@a/core', ['@a/core']]]))
+    expect(
+      both(
+        pair({
+          ...mappedRoot,
+          'tsconfig.json': { compilerOptions: { strict: true, module: 'preserve', moduleResolution: 'bundler' } }
+        })
+      )
+    ).toEqual(same([['@a/core', ['@a/core']]]))
+  })
+
+  it('leave an ESM import under Node resolution its fallback to the index, as TypeScript 6 does', () => {
+    expect(both(pair(mappedRoot))).toEqual(same([]))
+  })
+
+  it('find the package built once the file they map it to is there', () => {
+    expect(
+      both(pair({ ...mappedRoot, 'packages/core/generated/index.d.ts': 'export declare const x: number\n' }))
+    ).toEqual(same([]))
+  })
+
   it('map a subpath of a package without exports to the declarations its build writes', () => {
     const root = pair({
       'tsconfig.json': { compilerOptions: { strict: true, module: 'commonjs', moduleResolution: 'node10' } },

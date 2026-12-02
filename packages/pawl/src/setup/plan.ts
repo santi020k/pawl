@@ -4,7 +4,7 @@ import { getGuard } from '../catalog/guards.ts'
 import { getPack, PACKS } from '../catalog/packs.ts'
 import { findConfigFile } from '../policy/load.ts'
 import type { Detection } from '../project/detect.ts'
-import { gitignoreLists, gitignorePatterns } from '../project/ignores.ts'
+import { gitignoreMatcher, gitignorePatterns } from '../project/ignores.ts'
 import type { Policy, PolicyInput } from '../types.ts'
 import { toPosix, writeText } from '../utils/fs.ts'
 import { type JsonRecord, mergeDeep, readJsonc, sameJson, writeJson } from '../utils/json.ts'
@@ -141,10 +141,12 @@ const BACKUP_PROBES = [`.pawl/backups/biome-${'0'.repeat(64)}.json`, '.pawl/back
  * git never looks inside again, or every file in it is, as with `.pawl/backups/**`. The last line
  * that matches decides, and a `!` line takes a path back in.
  */
-const backupsIgnored = (root: string): boolean =>
-  gitignoreLists(root, '.pawl') ||
-  gitignoreLists(root, '.pawl/backups') ||
-  BACKUP_PROBES.every(probe => gitignoreLists(root, probe))
+const backupsIgnored = (root: string): boolean => {
+  // One read of the .gitignore for every path asked about; no git process runs.
+  const listed = gitignoreMatcher(root)
+
+  return listed('.pawl') || listed('.pawl/backups') || BACKUP_PROBES.every(probe => listed(probe))
+}
 
 /**
  * Add `.pawl/backups/` to the root .gitignore when no line there covers it yet. Pawl appends the one

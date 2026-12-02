@@ -1240,22 +1240,17 @@ const relativeByRules = (path: string, specifier: string, rootDirs: readonly str
 }
 
 /**
- * The file a tsconfig `paths` entry maps an import of a workspace package to, when that file is
- * outside the package: TypeScript reads `paths` before `node_modules`, so such an import is one of
- * that file, not of the package. Undefined when no entry maps it, none of its targets exists, or
- * the one that does is in the package, as an alias to its source is.
+ * The file a tsconfig `paths` entry maps an import of a workspace package to: TypeScript reads
+ * `paths` before `node_modules`, so such an import is one of that file, inside the package or
+ * not, and the package's own entry points are never read. Undefined when no entry maps it or none
+ * of its targets exists.
  */
-const pathsElsewhere = (ctx: Context, file: string, specifier: string, workspace: Workspace): string | undefined => {
+const pathsFile = (ctx: Context, file: string, specifier: string): string | undefined => {
   const resolution = ctx.resolution(ctx.owner(join(ctx.root, file)))
-  const target = pathTargets(resolution.paths, specifier)
+
+  return pathTargets(resolution.paths, specifier)
     .map(path => fileAt(resolve(resolution.pathsBase, path)))
     .find(found => found !== undefined)
-
-  if (target === undefined) return undefined
-
-  const below = toPosix(relative(join(ctx.root, workspace.dir), target))
-
-  return below.startsWith('../') || below === '..' || isAbsolute(below) ? target : undefined
 }
 
 /** What a traversal has read so far, shared with what reads after it, against its limits. */
@@ -1331,8 +1326,9 @@ const traverse = (
       const workspace = ctx.byName.get(name)
 
       if (workspace) {
-        // TypeScript reads paths first: an alias with the package's name for a file outside it is that file.
-        const local = pathsElsewhere(ctx, file, specifier, workspace)
+        // TypeScript reads paths first: an alias with the package's name is the file it maps to,
+        // read in place of the package, which then needs no build, and followed like any other.
+        const local = pathsFile(ctx, file, specifier)
 
         if (local !== undefined) followed.push(repoFile(canonicalRoot, local))
         else if (consumes(ctx, file, workspace, specifier)) visit(file, found, name, workspace)

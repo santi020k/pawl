@@ -5,7 +5,7 @@
  */
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { builtinModules, createRequire } from 'node:module'
-import { dirname, isAbsolute, join, normalize, relative, resolve } from 'node:path'
+import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path'
 import type { SetupIssue } from '../types.ts'
 import { codeOf } from '../utils/code.ts'
 import { toPosix } from '../utils/fs.ts'
@@ -562,6 +562,8 @@ interface Context {
   parsed: (config: string) => Parsed
   references: (config: string) => ReferencedProject[]
   installed: (dir: string, name: string) => boolean
+  /** The file in the repo a relative import in a file leads to, as TypeScript resolves it. */
+  relative: (file: string, specifier: string) => string | undefined
   answers: Map<string, boolean>
 }
 
@@ -655,6 +657,9 @@ const context = (root: string, packages: readonly string[], ts: TypeScriptResolv
     return parent === dir ? undefined : packageType(parent)
   })
   const resolution = memo(config => configResolution(config, configs, major))
+  const owner = memo(file => ownerConfig(root, file, configs))
+  const relatives = new Map<string, { file: string | undefined }>()
+  const canonicalRoot = canonicalPath(root)
   const parsed = memo((config): Parsed => {
     if (ts === null) {
       const { kind, commonjs } = resolution(config)
@@ -687,7 +692,7 @@ const context = (root: string, packages: readonly string[], ts: TypeScriptResolv
     },
     manifest,
     packageType,
-    owner: memo(file => ownerConfig(root, file, configs)),
+    owner,
     resolution,
     parsed,
     references: memo(config => referencedProjects(config, configs)),
@@ -697,6 +702,35 @@ const context = (root: string, packages: readonly string[], ts: TypeScriptResolv
         if (existsSync(join(root, current, 'node_modules', name))) return true
         if (current === '' || current === '.') return false
       }
+    },
+    relative: (file, specifier) => {
+      const config = owner(join(root, file))
+      const key = `${config}\0${toPosix(dirname(file))}\0${specifier}`
+      const known = relatives.get(key)
+
+      if (known) return known.file
+
+      const path = join(root, file)
+      let found: string | undefined
+
+      // TypeScript resolves the import itself when pawl can call it, rootDirs and all.
+      if (ts !== null) {
+        const options = parsed(config).options
+        const resolved =
+          resolveModule(ts, options, path, specifier, true) ?? resolveModule(ts, options, path, specifier, false)
+
+        found = resolved === undefined ? undefined : repoFile(canonicalRoot, resolved)
+      }
+
+      if (found === undefined) {
+        const next = relativeByRules(path, specifier, resolution(config).rootDirs)
+
+        found = next === undefined ? undefined : repoFile(canonicalRoot, next)
+      }
+
+      relatives.set(key, { file: found })
+
+      return found
     },
     answers: new Map()
   }
@@ -1152,10 +1186,36 @@ const readCode = (ctx: Context, file: string): { text: string; code: string } | 
 /** The JavaScript and TypeScript files a file's relative imports name, relative to the root. */
 const relativeImports = (ctx: Context, file: string, code: string): string[] =>
   [...code.matchAll(RELATIVE)].flatMap(match => {
-    const next = match[1] === undefined ? undefined : relativeFile(ctx.root, file, match[1])
+    const next = match[1] === undefined ? undefined : ctx.relative(file, match[1])
 
     return next !== undefined && CODE.test(next) ? [next] : []
   })
+
+/**
+ * The file pawl's own reading of TypeScript's rules finds for a relative import: the file next to
+ * the importing one, in TypeScript's order (see `candidatesOf`), else, under `rootDirs`, the same
+ * path below each other root, in their order, from the root that holds the importing file's
+ * location, the longest when several do. Absolute. Undefined when there is none.
+ */
+const relativeByRules = (path: string, specifier: string, rootDirs: readonly string[]): string | undefined => {
+  const candidate = resolve(dirname(path), specifier)
+  const found = fileAt(candidate)
+
+  if (found !== undefined || rootDirs.length === 0) return found
+
+  const holder = rootDirs
+    .filter(root => candidate.startsWith(`${root}${sep}`) || candidate.startsWith(`${root}/`))
+    .sort((a, b) => b.length - a.length)[0]
+
+  if (holder === undefined) return undefined
+
+  const below = candidate.slice(holder.length + 1)
+
+  return rootDirs
+    .filter(root => root !== holder)
+    .map(root => fileAt(join(root, below)))
+    .find(next => next !== undefined)
+}
 
 /**
  * The file a tsconfig `paths` entry maps an import of a workspace package to, when that file is
@@ -1381,18 +1441,6 @@ export const describeUnbuilt = (unbuilt: readonly UnbuiltPackage[]): string =>
 /** A Node built-in module, with or without `node:`. */
 const isBuiltin = (specifier: string): boolean =>
   specifier.startsWith('node:') || builtinModules.includes(packageOf(specifier))
-
-/** The file a relative import names, relative to the root, or undefined when there is none inside it. */
-const relativeFile = (root: string, from: string, specifier: string): string | undefined => {
-  // As TypeScript picks it: `./helper.js` is helper.ts when both exist.
-  const found = fileAt(resolve(root, dirname(from), specifier))
-
-  if (found === undefined) return undefined
-
-  const path = toPosix(relative(root, found))
-
-  return path.startsWith('../') || path === '..' || isAbsolute(path) ? undefined : path
-}
 
 /**
  * A file in the repo as a project path, or undefined when it is outside the root or in

@@ -1360,3 +1360,36 @@ describe('a paths alias with the name of a workspace package', () => {
     expect(bothRuns(root)).toEqual({ fallback: expected, typescript: expected })
   })
 })
+
+describe('a relative import under rootDirs', () => {
+  const files = {
+    'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT },
+    'packages/app/tsconfig.json': {
+      compilerOptions: { strict: true, module: 'nodenext', rootDirs: ['./src', './generated'] }
+    },
+    'packages/app/src/entry.ts': "export { x } from './helper.js'\n",
+    'packages/app/generated/helper.ts': "export { x } from '@a/core'\n"
+  }
+
+  it.each([
+    ['checked', makeIgnore([])],
+    ['ignored', makeIgnore(['**/generated/**'])]
+  ])('leads to the file under another root, %s', (_, ignored) => {
+    const root = pair(files)
+    const run = (typescript: null | undefined) => {
+      const whole = unbuiltWorkspacePackages(root, PACKAGES, typescript, undefined, { ignored })
+      const narrowed = importedBy(root, ['packages/app/src/entry.ts'], whole, PACKAGES, undefined, typescript, {
+        ignored
+      })
+
+      return { whole: summary(whole), narrowed: narrowed.map(entry => entry.name) }
+    }
+    const fallback = run(null)
+
+    linkTypescript(root)
+
+    const expected = { whole: [['@a/core', ['@a/core']]], narrowed: ['@a/core'] }
+
+    expect({ fallback, typescript: run(undefined) }).toEqual({ fallback: expected, typescript: expected })
+  })
+})

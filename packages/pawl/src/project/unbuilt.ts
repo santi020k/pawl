@@ -864,10 +864,11 @@ const resolvesByRules = (
 
   const match = entry.match
 
+  // Node accepts only `./` targets in `exports`; TypeScript passes over any other.
   return first(
-    exportTargets(entry.value, conditionsFor(resolution, kind, esm), ctx.version).map(target =>
-      match === undefined ? target : target.replaceAll('*', match)
-    )
+    exportTargets(entry.value, conditionsFor(resolution, kind, esm), ctx.version)
+      .filter(target => target.startsWith('./'))
+      .map(target => (match === undefined ? target : target.replaceAll('*', match)))
   )
 }
 
@@ -1390,12 +1391,12 @@ const traverse = (
         else if (consumes(ctx, file, workspace, specifier)) {
           visit(file, found, name, workspace)
 
-          // An import that resolves to a source file, as an `exports` entry for `./src/index.ts`
-          // does, reads that file: it is followed like a relative import, ignored or not.
+          // An import that resolves to a file in the repo, a source file or a built declaration,
+          // reads that file, and what it re-exports: it is followed like a relative import, ignored
+          // or not. Outside the repo or in node_modules, `repoFile` leaves it out.
           const target = resolution(ctx, file, specifier, usage).file
 
-          if (target !== undefined && SOURCE.test(target) && !DECLARATION.test(target))
-            followed.push(repoFile(canonicalRoot, target))
+          if (target !== undefined) followed.push(repoFile(canonicalRoot, target))
         }
 
         continue
@@ -1601,18 +1602,36 @@ const importsTargets = (
 
 /**
  * The package a `#` import names when its package.json maps it to one, as `"#core": "@a/core"`:
- * the first target TypeScript would take, when that is a package rather than a file of the
- * package. Undefined when it maps to a file, or to nothing.
+ * the first target that resolves, in TypeScript's order, when that is a package rather than a
+ * file of the package; when none resolves, the first package among them, which may be one not
+ * built yet. Undefined when it maps to a file, or to nothing.
  */
 const importsPackage = (ctx: Context, file: string, imported: Import): string | undefined => {
   const { folder, targets, suffixes } = importsTargets(ctx, file, imported)
+  let fallback: string | undefined
 
+  // As TypeScript does, a target that resolves to nothing passes to the next one.
   for (const target of targets) {
-    if (!target.startsWith('./')) return target.startsWith('#') || target.startsWith('/') ? undefined : target
-    if (fileAt(join(ctx.root, folder, target), suffixes) !== undefined) return undefined
+    if (target.startsWith('./')) {
+      if (fileAt(join(ctx.root, folder, target), suffixes) !== undefined) return undefined
+
+      continue
+    }
+
+    if (target.startsWith('#') || target.startsWith('/')) continue
+
+    const name = packageOf(target)
+    const found = ctx.byName.has(name)
+      ? resolution(ctx, file, target, imported.usage).ok
+      : ctx.installed(toPosix(dirname(file)), name)
+
+    if (found) return target
+
+    fallback ??= target
   }
 
-  return undefined
+  // None resolves: the first package, so an unbuilt one is still reported.
+  return fallback
 }
 
 /**

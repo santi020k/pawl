@@ -24,6 +24,11 @@ export interface Resolution {
   pathsBase: string
   /** The `rootDirs`, as absolute folders, in their order. */
   rootDirs: string[]
+  /**
+   * False when `disableSourceOfProjectReferenceRedirect` is set: then the TypeScript language
+   * service reads the declarations of referenced projects, not their source.
+   */
+  sourceRedirect: boolean
 }
 
 /** One tsconfig file as written: its compiler options, what it extends and the files it lists. */
@@ -242,6 +247,7 @@ export const configResolution = (file: string, cache: ConfigCache, major: number
   let pathsDir = dirname(file)
   let baseUrl: string | undefined
   let rootDirs: string[] = []
+  let disableRedirect = false
 
   // As TypeScript does: the last layer to set each option wins, a baseUrl resolves from the folder
   // of the file that sets it, and paths resolve against that baseUrl when there is one, else
@@ -258,6 +264,8 @@ export const configResolution = (file: string, cache: ConfigCache, major: number
     }
     if (typeof options.baseUrl === 'string') baseUrl = resolve(dir, options.baseUrl)
     if (Array.isArray(options.rootDirs)) rootDirs = strings(options.rootDirs).map(entry => resolve(dir, entry))
+    if (typeof options.disableSourceOfProjectReferenceRedirect === 'boolean')
+      disableRedirect = options.disableSourceOfProjectReferenceRedirect
   }
 
   return {
@@ -266,7 +274,8 @@ export const configResolution = (file: string, cache: ConfigCache, major: number
     commonjs: lower(module) === 'commonjs',
     paths,
     pathsBase: baseUrl ?? pathsDir,
-    rootDirs
+    rootDirs,
+    sourceRedirect: !disableRedirect
   }
 }
 

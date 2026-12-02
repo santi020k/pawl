@@ -96,7 +96,10 @@ describe('an engine older than pawl works with', { timeout: 60_000 }, () => {
         env: { ...process.env, CI: '', GITHUB_ACTIONS: '', NO_COLOR: '1', PAWL_AGENT: '0' }
       })
 
-      expect(run.status).toBe(2)
+      expect(
+        run.status,
+        `${format}: signal ${String(run.signal)}, error ${String(run.error)}, stderr ${run.stderr}`
+      ).toBe(2)
       expect(run.stdout).toContain('pawl upgrade')
       expect(run.stdout.length).toBeLessThan(4000)
     }

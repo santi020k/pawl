@@ -4,7 +4,7 @@
  * package is built they resolve to nothing, and every use of it is reported as `any`.
  */
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { builtinModules, createRequire } from 'node:module'
 import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path'
 import type { SetupIssue } from '../types.ts'
 import { toPosix } from '../utils/fs.ts'
@@ -383,11 +383,23 @@ const resolvedByTypeScript = (
   root: string,
   consumer: string,
   name: string
-): string | undefined => {
-  const result = ts.resolveModuleName(name, join(root, consumer, '__pawl_resolve__.ts'), options, ts.sys)
-  const module = isRecord(result) && isRecord(result.resolvedModule) ? result.resolvedModule : undefined
+): string | undefined => resolveModule(ts, options, join(root, consumer, '__pawl_resolve__.ts'), name)
 
-  return typeof module?.resolvedFileName === 'string' ? module.resolvedFileName : undefined
+/** The file TypeScript resolves `name` to from `containingFile`, or undefined when it does not. */
+const resolveModule = (
+  ts: TypeScriptResolver,
+  options: unknown,
+  containingFile: string,
+  name: string
+): string | undefined => {
+  try {
+    const result = ts.resolveModuleName(name, containingFile, options, ts.sys)
+    const module = isRecord(result) && isRecord(result.resolvedModule) ? result.resolvedModule : undefined
+
+    return typeof module?.resolvedFileName === 'string' ? module.resolvedFileName : undefined
+  } catch {
+    return undefined
+  }
 }
 
 /** The compiler options of a tsconfig as TypeScript parses them, extends and all. Empty when it cannot. */
@@ -536,6 +548,23 @@ export const IMPORT_SCAN_BYTES = 20 * 1024 * 1024
 /** A relative specifier in quotes: `'./a'`, `"../b/c.js"`. Linear: one class, no nesting. */
 const RELATIVE = /["'`](\.{1,2}\/[^"'`\n]*)["'`]/g
 
+/**
+ * A module specifier an import, export, `import()` or `require()` names in quotes. Linear: the
+ * whitespace before an optional parenthesis and after it are separate runs.
+ */
+const SPECIFIER = /\b(?:from|import|require)\s*(?:\(\s*)?["'`]([^"'`\n]+)["'`]/g
+
+/** The package a bare specifier names: `@scope/name` or `name`, without a subpath. */
+const packageOf = (specifier: string): string => {
+  const parts = specifier.split('/')
+
+  return specifier.startsWith('@') ? parts.slice(0, 2).join('/') : (parts[0] ?? specifier)
+}
+
+/** A Node built-in module, with or without `node:`. */
+const isBuiltin = (specifier: string): boolean =>
+  specifier.startsWith('node:') || builtinModules.includes(packageOf(specifier))
+
 /** The extensions TypeScript tries for a relative import, and the source a `.js` one stands for. */
 const EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs']
 
@@ -563,6 +592,89 @@ const relativeFile = (root: string, from: string, specifier: string): string | u
   const path = toPosix(relative(root, found))
 
   return path.startsWith('../') || path === '..' || isAbsolute(path) ? undefined : path
+}
+
+/** A file in the repo as a project path, or undefined when it is outside the root or in node_modules. */
+const repoFile = (root: string, path: string): string | undefined => {
+  const file = toPosix(relative(realPath(root), realPath(path)))
+
+  if (file === '' || file.startsWith('../') || file === '..' || isAbsolute(file)) return undefined
+
+  return file.split('/').includes('node_modules') ? undefined : file
+}
+
+/**
+ * Where a bare specifier in a scanned file leads: a file in the repo to follow, undefined when it
+ * names a package (followed by name instead), or false when pawl cannot tell. With the project's
+ * TypeScript, TypeScript resolves it under the file's nearest tsconfig. Without it, pawl reads that
+ * tsconfig's `paths`; a specifier that is neither a dependency, a workspace package, a Node built-in
+ * nor one of those aliases is one pawl cannot tell.
+ */
+const aliasFollower = (
+  root: string,
+  packages: readonly string[],
+  ts: TypeScriptResolver | null
+): ((file: string, specifier: string) => string | undefined | false) => {
+  const options = new Map<string, unknown>()
+  const resolutions = new Map<string, Resolution>()
+  const configs: ConfigCache = new Map()
+  const manifests = new Map<string, unknown>()
+  const manifest = (dir: string): unknown => {
+    if (!manifests.has(dir)) manifests.set(dir, readJson<unknown>(join(root, dir, 'package.json')))
+
+    return manifests.get(dir)
+  }
+  const workspaceNames = new Set(
+    packages.flatMap(dir => {
+      const value = manifest(dir)
+
+      return isRecord(value) && typeof value.name === 'string' ? [value.name] : []
+    })
+  )
+  const rootNames = new Set(dependencyNames(manifest('')))
+  // The workspace package a file is in: the longest folder that holds it, or the root.
+  const packageDir = (file: string): string =>
+    packages.filter(dir => file.startsWith(`${dir}/`)).sort((a, b) => b.length - a.length)[0] ?? ''
+  const folderOf = (file: string): string => {
+    const dir = toPosix(dirname(file))
+
+    return dir === '.' ? '' : dir
+  }
+
+  return (file, specifier) => {
+    const config = nearestTsconfig(root, folderOf(file))
+
+    if (ts !== null) {
+      if (!options.has(config)) options.set(config, parsedOptions(ts, config))
+
+      const resolved = resolveModule(ts, options.get(config), join(root, file), specifier)
+
+      return resolved === undefined ? undefined : repoFile(root, resolved)
+    }
+
+    const name = packageOf(specifier)
+
+    if (
+      isBuiltin(specifier) ||
+      workspaceNames.has(name) ||
+      rootNames.has(name) ||
+      dependencyNames(manifest(packageDir(file))).includes(name)
+    )
+      return
+
+    const resolution = resolutions.get(config) ?? configResolution(config, configs)
+
+    resolutions.set(config, resolution)
+
+    for (const target of pathTargets(resolution.paths, specifier)) {
+      const source = sourceAt(resolve(resolution.pathsBase, target))
+      const found = source === undefined ? undefined : repoFile(root, source)
+
+      if (found !== undefined) return found
+    }
+
+    return false
+  }
 }
 
 /**
@@ -611,8 +723,9 @@ const reaching = (
 
 /**
  * The packages of `unbuilt` that `files` reach: a file names one in quotes, alone or with a
- * subpath, or names a workspace package that depends on one, or imports a relative module that
- * does, followed from file to file. A plain search, not a parse: a quoted name in a string also
+ * subpath, or names a workspace package that depends on one, or imports a relative module or a
+ * tsconfig `paths` alias that does, followed from file to file. A bare specifier pawl cannot place
+ * counts as reaching every one of them. A plain search, not a parse: a quoted name in a string also
  * counts, which only keeps a check blocked that could have run. Past `IMPORT_SCAN_FILES` files or
  * `IMPORT_SCAN_BYTES` read, every unbuilt package counts as reached, so the check stays blocked.
  * `packages` are the workspace package folders, for the dependencies between them.
@@ -622,11 +735,14 @@ export const importedBy = (
   files: readonly string[],
   unbuilt: readonly UnbuiltPackage[],
   packages: readonly string[] = [],
-  limits: { files: number; bytes: number } = { files: IMPORT_SCAN_FILES, bytes: IMPORT_SCAN_BYTES }
+  limits: { files: number; bytes: number } = { files: IMPORT_SCAN_FILES, bytes: IMPORT_SCAN_BYTES },
+  // Not public: a test passes null to use pawl's own reading of tsconfig paths instead of TypeScript.
+  typescript: TypeScriptResolver | null = projectTypeScript(root, packages) ?? null
 ): UnbuiltPackage[] => {
   if (unbuilt.length === 0) return []
 
   const names = reaching(root, packages, unbuilt)
+  const follow = aliasFollower(root, packages, typescript)
   const found = new Set<UnbuiltPackage>()
   const queue = files.filter(file => SCRIPT.test(file))
   const seen = new Set(queue)
@@ -652,14 +768,31 @@ export const importedBy = (
       if (["'", '"', '`'].some(quote => text.includes(`${quote}${name}${quote}`) || text.includes(`${quote}${name}/`)))
         for (const entry of entries) found.add(entry)
 
-    for (const match of text.matchAll(RELATIVE)) {
-      const next = match[1] === undefined ? undefined : relativeFile(root, file, match[1])
+    const followed: (string | undefined)[] = []
 
+    for (const match of text.matchAll(RELATIVE))
+      followed.push(match[1] === undefined ? undefined : relativeFile(root, file, match[1]))
+
+    // A bare specifier can be a tsconfig paths alias for a file in the repo, such as `@/helper`.
+    for (const match of text.matchAll(SPECIFIER)) {
+      const specifier = match[1] ?? ''
+
+      // Relative ones are followed above; a workspace package that reaches one is matched by name.
+      if (specifier.startsWith('.') || specifier.startsWith('/') || names.has(packageOf(specifier))) continue
+
+      const next = follow(file, specifier)
+
+      // Pawl cannot tell where it leads, so it may reach any of them: the check stays blocked.
+      if (next === false) return [...unbuilt]
+
+      followed.push(next)
+    }
+
+    for (const next of followed)
       if (next !== undefined && SCRIPT.test(next) && !seen.has(next)) {
         seen.add(next)
         queue.push(next)
       }
-    }
   }
 
   return unbuilt.filter(entry => found.has(entry))

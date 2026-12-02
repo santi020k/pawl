@@ -6,19 +6,18 @@ import { installedVersion } from '../../utils/semver.ts'
 import { PEER_RANGES } from '../../version.ts'
 import type { Engine, EngineState } from '../engine.ts'
 import { outsideTsconfigSync, splitDefaultProject } from './default-project.ts'
-import { isUntypedToolConfig } from './plan.ts'
+import { isUntypedToolConfig, planNeedsTypes } from './plan.ts'
 import { eslintInstalled, eslintVersion, runEslint } from './run.ts'
 
 /**
- * ESLint runs the TypeScript pack, whose rules read type information: the policy names the pack,
- * or ESLint is the linter of a TypeScript project, which switches it on by itself.
+ * ESLint runs rules that read type information, as its plan decides (see `planNeedsTypes`): a pack
+ * that reads types, or a typescript-eslint rule the policy turns on that no fast linter runs.
  */
-export const typedLinting = ({ root, policy, detection, tools }: Project): boolean =>
-  tools.eslint &&
-  detection.typescript &&
-  (policy.packs.some(entry => entry === 'typescript' || entry.startsWith('typescript/')) ||
-    tools.linter === 'eslint') &&
-  installedVersion(root, 'typescript-eslint') !== undefined
+export const typedLinting = (project: Project): boolean =>
+  project.tools.eslint &&
+  project.detection.typescript &&
+  planNeedsTypes(project) &&
+  installedVersion(project.root, 'typescript-eslint') !== undefined
 
 /**
  * The setup problem for workspace packages whose types are not built yet. Type-aware rules would

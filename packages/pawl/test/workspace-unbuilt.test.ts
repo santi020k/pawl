@@ -1756,3 +1756,89 @@ describe('root config files past the default project limit', () => {
     expect(await unbuiltCodes(root)).toEqual(['workspace-unbuilt'])
   })
 })
+
+describe('the relative edges of a file', () => {
+  const ignored = makeIgnore(['**/fixtures/**'])
+  const files = (source: string): Files => ({
+    'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT },
+    'packages/app/src/a.ts': source,
+    'packages/app/fixtures/helper.ts': "export const x = 1\nexport { x as y } from '@a/core'\n"
+  })
+  // The whole-repo scan with the fixtures ignored, by pawl's own reading and by TypeScript 6.
+  const reported = (source: string) => {
+    const root = pair(files(source))
+    const scan = (typescript: null | undefined): [string, string[]][] =>
+      summary(unbuiltWorkspacePackages(root, PACKAGES, typescript, undefined, { ignored }))
+    const fallback = scan(null)
+
+    linkTypescript(root)
+
+    return { fallback, typescript: scan(undefined) }
+  }
+
+  it('are no quoted path in a string', () => {
+    expect(reported("export const fixturePath = '../fixtures/helper.ts'\n")).toEqual(same([]))
+  })
+
+  it.each([
+    ["import '../fixtures/helper.js'\n"],
+    ["import { x } from '../fixtures/helper.js'\nexport const z = x\n"],
+    ["export * from '../fixtures/helper.js'\n"],
+    ["export const load = () => import('../fixtures/helper.js')\n"],
+    ["import helper = require('../fixtures/helper.js')\nexport const z = helper\n"],
+    ["export const helper = require('../fixtures/helper.js')\n"]
+  ])('are every module specifier: %s', source => {
+    expect(reported(source)).toEqual(same([['@a/core', ['@a/core']]]))
+  })
+})
+
+describe('a relative import of a folder with a package.json', () => {
+  it('reads the file its types field names before its index', () => {
+    const ignored = makeIgnore(['**/fixtures/**'])
+    const root = pair({
+      'packages/core/package.json': { name: '@a/core', exports: TYPED_EXPORT },
+      // A CommonJS consumer, where TypeScript resolves a folder import.
+      'packages/app/package.json': { name: 'app', dependencies: { '@a/core': 'workspace:*' } },
+      'packages/app/src/a.ts': "export { x } from '../fixtures/helper'\n",
+      'packages/app/fixtures/helper/package.json': { types: 'actual.d.ts' },
+      'packages/app/fixtures/helper/actual.d.ts': "export { x } from '@a/core'\n"
+    })
+    const run = (typescript: null | undefined) => {
+      const whole = unbuiltWorkspacePackages(root, PACKAGES, typescript, undefined, { ignored })
+      const narrowed = importedBy(root, ['packages/app/src/a.ts'], whole, PACKAGES, undefined, typescript, { ignored })
+
+      return { whole: summary(whole), narrowed: narrowed.map(entry => entry.name) }
+    }
+    const fallback = run(null)
+
+    linkTypescript(root)
+
+    const expected = { whole: [['@a/core', ['@a/core']]], narrowed: ['@a/core'] }
+
+    expect({ fallback, typescript: run(undefined) }).toEqual({ fallback: expected, typescript: expected })
+  })
+})
+
+describe('a single type-aware rule the policy gives ESLint', () => {
+  it('needs the types of workspace packages, without the typescript pack', async () => {
+    const root = pair(
+      {
+        'package.json': { name: 'root', private: true, type: 'module' },
+        'pnpm-workspace.yaml': 'packages:\n  - packages/*\n',
+        'pawl.config.json': { engine: 'oxlint', rules: { '@typescript-eslint/no-floating-promises': 'error' } },
+        // ESLint runs next to Oxlint where the project keeps an ESLint config.
+        'eslint.config.js': 'export default []\n',
+        'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT }
+      },
+      {}
+    )
+
+    link(root, { eslint: true })
+    linkTypescript(root)
+
+    const project = await loadProject(root)
+
+    expect(project.tools.eslint).toBe(true)
+    expect(eslintEngine.inspect(project).issues.map(issue => issue.code)).toEqual(['workspace-unbuilt'])
+  })
+})

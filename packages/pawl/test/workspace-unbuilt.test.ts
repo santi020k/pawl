@@ -1842,3 +1842,34 @@ describe('a single type-aware rule the policy gives ESLint', () => {
     expect(eslintEngine.inspect(project).issues.map(issue => issue.code)).toEqual(['workspace-unbuilt'])
   })
 })
+
+describe('a # import in folders with package.json files of their own', () => {
+  it('is answered per importing folder, each with its own imports map', () => {
+    const ignored = makeIgnore(['**/fixtures/**'])
+    const map = { imports: { '#helper': './fixtures/helper.ts' } }
+    const root = pair({
+      'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT },
+      'packages/app/src/a.ts': 'export const a = 1\n',
+      'packages/app/one/package.json': { type: 'module', ...map },
+      'packages/app/one/x.ts': "export { h } from '#helper'\n",
+      'packages/app/one/fixtures/helper.ts': 'export const h = 1\n',
+      'packages/app/two/package.json': { type: 'module', ...map },
+      'packages/app/two/x.ts': "export { h } from '#helper'\n",
+      'packages/app/two/fixtures/helper.ts': "export { x as h } from '@a/core'\n"
+    })
+    const run = (typescript: null | undefined) => {
+      const whole = unbuiltWorkspacePackages(root, PACKAGES, typescript, undefined, { ignored })
+      const narrowed = (file: string): string[] =>
+        importedBy(root, [file], whole, PACKAGES, undefined, typescript, { ignored }).map(entry => entry.name)
+
+      return { whole: summary(whole), one: narrowed('packages/app/one/x.ts'), two: narrowed('packages/app/two/x.ts') }
+    }
+    const fallback = run(null)
+
+    linkTypescript(root)
+
+    const expected = { whole: [['@a/core', ['@a/core']]], one: [], two: ['@a/core'] }
+
+    expect({ fallback, typescript: run(undefined) }).toEqual({ fallback: expected, typescript: expected })
+  })
+})

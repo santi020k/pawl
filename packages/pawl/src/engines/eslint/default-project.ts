@@ -5,7 +5,7 @@
  */
 import { type Dirent, existsSync, readdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { ESLINT_CONFIG_FILES, OXLINT_CONFIG_FILES, PAWL_CONFIG_FILES } from '../../project/config-files.ts'
 import { toPosix } from '../../utils/fs.ts'
 import { isRecord } from '../../utils/json.ts'
@@ -33,6 +33,9 @@ const MAX_REFERENCE_DEPTH = 8
 /** The part of TypeScript's API pawl uses, with what it returns read as unknown. */
 interface TypeScriptApi {
   sys: unknown
+  /** Lists the imports of a file's text without type-checking it. Absent in a TypeScript without it. */
+  preProcessFile?: unknown
+  resolveModuleName?: unknown
   readConfigFile: (path: string, read: (path: string) => string | undefined) => unknown
   parseJsonConfigFileContent: (
     json: unknown,
@@ -75,6 +78,77 @@ export const rootConfigFiles = (root: string): string[] => {
     .sort()
 }
 
+/** How many files pawl reads following imports from a tsconfig's root files. */
+const PROGRAM_FILE_LIMIT = 20_000
+
+/**
+ * The files of the repo a TypeScript program takes in through imports from its root files: each
+ * import, `import()`, `require()` and reference TypeScript's `preProcessFile` lists, resolved with
+ * the tsconfig's options, followed when it lands in the repo outside node_modules. Up to
+ * `PROGRAM_FILE_LIMIT` files, as absolute paths with forward slashes. Empty without the API.
+ */
+const importedFiles = (ts: TypeScriptApi, roots: readonly string[], options: unknown, root: string): Set<string> => {
+  const found = new Set<string>()
+  const preProcess = ts.preProcessFile
+  const resolveName = ts.resolveModuleName
+
+  if (typeof preProcess !== 'function' || typeof resolveName !== 'function') return found
+
+  const inRepo = (file: string): boolean => {
+    const below = toPosix(relative(root, file))
+
+    return !below.startsWith('../') && !isAbsolute(below) && !below.split('/').includes('node_modules')
+  }
+  const queue = [...roots]
+  const seen = new Set(queue.map(file => toPosix(resolve(file))))
+
+  for (const file of queue) {
+    if (seen.size > PROGRAM_FILE_LIMIT) break
+
+    const text = readText(file)
+
+    if (text === undefined) continue
+
+    let listed: unknown
+
+    try {
+      listed = preProcess(text, true, true)
+    } catch {
+      continue
+    }
+
+    const imports = isRecord(listed) && Array.isArray(listed.importedFiles) ? listed.importedFiles : []
+    const references = isRecord(listed) && Array.isArray(listed.referencedFiles) ? listed.referencedFiles : []
+    const next = [
+      ...imports.flatMap((entry: unknown) => {
+        if (!isRecord(entry) || typeof entry.fileName !== 'string') return []
+
+        try {
+          const result: unknown = resolveName(entry.fileName, file, options, ts.sys)
+          const module = isRecord(result) && isRecord(result.resolvedModule) ? result.resolvedModule : undefined
+
+          return typeof module?.resolvedFileName === 'string' ? [module.resolvedFileName] : []
+        } catch {
+          return []
+        }
+      }),
+      ...references.flatMap((entry: unknown) =>
+        isRecord(entry) && typeof entry.fileName === 'string' ? [resolve(dirname(file), entry.fileName)] : []
+      )
+    ]
+
+    for (const path of next.map(entry => toPosix(resolve(entry)))) {
+      if (seen.has(path) || !inRepo(path) || !existsSync(path)) continue
+
+      seen.add(path)
+      found.add(path)
+      queue.push(path)
+    }
+  }
+
+  return found
+}
+
 /** The tsconfig a project reference points at: the file itself, or the tsconfig.json in its folder. */
 const referenceConfig = (path: string): string => (path.endsWith('.json') ? path : join(path, 'tsconfig.json'))
 
@@ -82,7 +156,7 @@ const referenceConfig = (path: string): string => (path.endsWith('.json') ? path
  * Every file the tsconfig at `path` and the projects it references include, as absolute paths with
  * forward slashes. Undefined when TypeScript cannot read one of them.
  */
-const projectFiles = (ts: TypeScriptApi, path: string): Set<string> | undefined => {
+const projectFiles = (ts: TypeScriptApi, path: string, root: string): Set<string> | undefined => {
   const files = new Set<string>()
   const seen = new Set<string>()
   const visit = (config: string, depth: number): boolean => {
@@ -100,7 +174,12 @@ const projectFiles = (ts: TypeScriptApi, path: string): Set<string> | undefined 
 
     if (!isRecord(parsed) || !Array.isArray(parsed.fileNames)) return false
 
-    for (const file of parsed.fileNames) if (typeof file === 'string') files.add(toPosix(resolve(file)))
+    const roots = parsed.fileNames.filter((file: unknown): file is string => typeof file === 'string')
+
+    for (const file of roots) files.add(toPosix(resolve(file)))
+
+    // A file a root file imports is in the program too, as `src/index.ts` importing `../vite.config.ts`.
+    for (const file of importedFiles(ts, roots, parsed.options, root)) files.add(file)
 
     const references = Array.isArray(parsed.projectReferences) ? parsed.projectReferences : []
 
@@ -134,7 +213,7 @@ const outsideWith = (root: string, typescript: unknown): string[] => {
 
   if (candidates.length === 0 || !isTypeScriptApi(typescript)) return []
 
-  const files = projectFiles(typescript, join(root, 'tsconfig.json'))
+  const files = projectFiles(typescript, join(root, 'tsconfig.json'), root)
 
   if (!files) return []
 

@@ -134,6 +134,24 @@ describe('node:test suites without declared test runners', () => {
     expect(suite).toContain('vitest/expect-expect')
   })
 
+  it('keeps Vitest rules on a Vitest suite whose fixture holds a node:test file in a template', async () => {
+    const suite =
+      "import { test } from 'vitest'\n\nconst fixture = `\nimport { test } from 'node:test'\n`\n\ntest('missing assertion', () => { void fixture })\n"
+    const root = project({
+      'package.json': { name: 'fixture-runners', type: 'module', devDependencies: { vitest: '^4.0.0' } },
+      'src/fixture.test.js': suite
+    })
+    const plan = await eslintPlanFor(
+      root,
+      mergeLayers([{ source: 'repo', input: { engine: 'eslint', packs: ['vitest'] } }]),
+      { pluginRoots: [pluginRoot], plugins: { vitest } }
+    )
+    const runner = new ESLint({ cwd: root, overrideConfigFile: true, overrideConfig: plan.config })
+    const reports = await runner.lintText(suite, { filePath: 'src/fixture.test.js' })
+
+    expect(reports.flatMap(report => report.messages.map(message => message.ruleId))).toContain('vitest/expect-expect')
+  })
+
   it('lets an explicit testRunners entry decide over detection', async () => {
     // Vitest declared for every test file: the policy owns the scope, and the node:test file is Vitest's.
     const declared = await lint({ packs: ['vitest'], testRunners: { vitest: ['**/*.test.{js,mjs}'] } })

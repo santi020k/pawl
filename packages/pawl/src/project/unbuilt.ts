@@ -9,8 +9,9 @@ import { dirname, isAbsolute, join, normalize, relative, resolve } from 'node:pa
 import type { SetupIssue } from '../types.ts'
 import { toPosix } from '../utils/fs.ts'
 import { isRecord, readJson, readJsonc } from '../utils/json.ts'
+import { listFiles } from './files.ts'
 
-/** A workspace package whose declared types are missing. */
+/** A workspace package that an import of it cannot resolve until it is built. */
 export interface UnbuiltPackage {
   /** The package's name in its package.json. */
   name: string
@@ -18,6 +19,8 @@ export interface UnbuiltPackage {
   dir: string
   /** The declared type entry points that do not exist, relative to the package folder. */
   missing: string[]
+  /** The specifiers of it that are imported, or that it exports, and resolve to no file. */
+  specifiers: string[]
 }
 
 /** How deep pawl reads a nested `exports` map. */
@@ -229,14 +232,51 @@ const exportTarget = (value: unknown, conditions: Set<string>, depth = 0): strin
   return undefined
 }
 
-/** The `"."` export of an `exports` field: the field itself unless it maps subpaths. */
-const mainExport = (exports: unknown): unknown => {
-  if (!isRecord(exports)) return exports
+/** True when an `exports` field maps subpaths, such as `"."` and `"./extra"`, not conditions. */
+const mapsSubpaths = (exports: unknown): exports is Record<string, unknown> =>
+  isRecord(exports) && Object.keys(exports).some(key => key.startsWith('.'))
 
-  const keys = Object.keys(exports)
+/**
+ * The entry of an `exports` field for a subpath (`"."` or `"./extra"`), as TypeScript finds it: the
+ * exact key, else the pattern with one `*` whose prefix is longest, with what the `*` matched.
+ * Undefined when the field does not export the subpath.
+ */
+const exportEntry = (exports: unknown, subpath: string): { value: unknown; match?: string } | undefined => {
+  if (!mapsSubpaths(exports)) return subpath === '.' && exports !== undefined ? { value: exports } : undefined
 
-  return keys.some(key => key.startsWith('.')) ? exports['.'] : exports
+  if (Object.hasOwn(exports, subpath)) return { value: exports[subpath] }
+
+  let best: { prefix: string; value: unknown; match: string } | undefined
+
+  for (const [key, value] of Object.entries(exports)) {
+    const star = key.indexOf('*')
+
+    if (star === -1 || key.indexOf('*', star + 1) !== -1) continue
+
+    const prefix = key.slice(0, star)
+    const suffix = key.slice(star + 1)
+
+    if (
+      subpath.length >= prefix.length + suffix.length &&
+      subpath.startsWith(prefix) &&
+      subpath.endsWith(suffix) &&
+      (best === undefined || prefix.length > best.prefix.length)
+    )
+      best = { prefix, value, match: subpath.slice(prefix.length, subpath.length - suffix.length) }
+  }
+
+  return best && { value: best.value, match: best.match }
 }
+
+/** The subpaths a package exports by name: every key of its `exports` without a `*`, or only `"."`. */
+const exportedSubpaths = (manifest: unknown): string[] => {
+  const exports = isRecord(manifest) ? manifest.exports : undefined
+
+  return mapsSubpaths(exports) ? Object.keys(exports).filter(key => key.startsWith('.') && !key.includes('*')) : ['.']
+}
+
+/** The specifier that imports a subpath of a package: `name` for `"."`, `name/extra` for `"./extra"`. */
+const specifierOf = (name: string, subpath: string): string => (subpath === '.' ? name : `${name}${subpath.slice(1)}`)
 
 /** The TypeScript sources a JavaScript extension stands for, as TypeScript substitutes them. */
 const SUBSTITUTES: Readonly<Record<string, readonly string[]>> = {
@@ -312,27 +352,51 @@ const declarationAt = (path: string): string | undefined => {
 const typesAt = (path: string): string | undefined => sourceAt(path) ?? declarationAt(path)
 
 /**
- * TypeScript finds what the consumer imports, so the consumer needs no build: the `"."` export
- * resolves, by the conditions TypeScript matches, to a source or declaration file that exists; or
- * the consumer's tsconfig maps the package's name in `paths`, by its exact name or a wildcard
- * pattern, to one. A declared entry point the consumer does not resolve to does not count. The
- * conditions are the ones TypeScript matches in the mode of `file`, the importing file: `import`
- * for ESM, `require` for CommonJS, `node` unless bundler resolution, `default` and the tsconfig's
- * `customConditions`. This is pawl's own reading of TypeScript's rules, for when the project's
- * TypeScript cannot be loaded.
+ * True when pawl's own reading of TypeScript's rules finds a file for one import of a workspace
+ * package: a source or declaration file that exists. The tsconfig's `paths` come first, by the
+ * whole specifier. Then the package's `exports` entry for the subpath, matched with the conditions
+ * TypeScript uses in the mode of `file`, the importing file: `import` for ESM, `require` for
+ * CommonJS, `node` unless bundler resolution, `default`, `types` and the tsconfig's
+ * `customConditions`. A package without `exports` is read through `types`, `typings` and `main`
+ * for itself, and by path for a subpath. For when the project's TypeScript cannot be loaded.
  */
-const resolvesToSource = (
+const resolvesByRules = (
   root: string,
   dir: string,
   name: string,
   manifest: unknown,
+  specifier: string,
   resolution: Resolution,
   file: string
 ): boolean => {
-  if (pathTargets(resolution.paths, name).some(target => typesAt(resolve(resolution.pathsBase, target)) !== undefined))
+  if (
+    pathTargets(resolution.paths, specifier).some(
+      target => typesAt(resolve(resolution.pathsBase, target)) !== undefined
+    )
+  )
     return true
 
   if (!isRecord(manifest)) return false
+
+  const rest = specifier.slice(name.length)
+  const subpath = rest === '' ? '.' : `.${rest}`
+  const found = (target: string): boolean => {
+    const path = toPosix(normalize(target))
+
+    return inside(path) && typesAt(join(root, dir, path)) !== undefined
+  }
+
+  if (manifest.exports === undefined) {
+    if (subpath !== '.') return found(subpath)
+
+    return [manifest.types, manifest.typings, manifest.main, './index']
+      .filter((entry): entry is string => typeof entry === 'string')
+      .some(found)
+  }
+
+  const entry = exportEntry(manifest.exports, subpath)
+
+  if (entry === undefined) return false
 
   const conditions = new Set([
     isEsm(resolution.bundler, file) ? 'import' : 'require',
@@ -340,13 +404,13 @@ const resolvesToSource = (
     'default',
     ...resolution.custom
   ])
-  const target = exportTarget(mainExport(manifest.exports), conditions)
+  const target = exportTarget(entry.value, conditions)
 
-  if (target === undefined || target.includes('*')) return false
+  if (target === undefined) return false
 
-  const path = toPosix(normalize(target))
+  const match = entry.match
 
-  return inside(path) && typesAt(join(root, dir, path)) !== undefined
+  return found(match === undefined ? target : target.replaceAll('*', match))
 }
 
 /** The part of TypeScript's API pawl asks where a package resolves, with what it returns read as unknown. */
@@ -409,18 +473,6 @@ export const canonicalPath = (path: string): string => {
 
   return process.platform === 'win32' ? posix.replace(/^[A-Z]:/, drive => drive.toLowerCase()) : posix
 }
-
-/**
- * Where TypeScript resolves the package for one consumer, under that consumer's own tsconfig, as
- * TypeScript itself answers. Undefined when it does not resolve.
- */
-const resolvedByTypeScript = (
-  ts: TypeScriptResolver,
-  options: unknown,
-  root: string,
-  consumer: string,
-  name: string
-): string | undefined => resolveModule(ts, options, join(root, consumer, '__pawl_resolve__.ts'), name)
 
 /** A member of one of TypeScript's enums, or its value in TypeScript 5 when the enum is not there. */
 const enumValue = (enumeration: unknown, key: string, known: number): number => {
@@ -508,14 +560,6 @@ const parsedOptions = (ts: TypeScriptResolver, file: string): unknown => {
   }
 }
 
-/**
- * TypeScript finds what the consumer imports: the file it resolves to exists, source or a
- * declaration file, built or not. Only a resolution that fails, or a file that is not there, needs
- * the build; a declared entry point the consumer never resolves to does not.
- */
-const resolvedByTypeScriptExists = (resolved: string | undefined): boolean =>
-  resolved !== undefined && existsSync(resolved)
-
 /** Every dependency a package.json names, of every kind. */
 const dependencyNames = (manifest: unknown): string[] => {
   if (!isRecord(manifest)) return []
@@ -527,78 +571,207 @@ const dependencyNames = (manifest: unknown): string[] => {
   })
 }
 
+/** The folder of a project file, relative to the root: empty for one at the root. */
+const folderOf = (file: string): string => {
+  const dir = toPosix(dirname(file))
+
+  return dir === '.' ? '' : dir
+}
+
+/** The workspace package a file is in: the longest package folder that holds it, or the root. */
+const packageDirOf = (packages: readonly string[], file: string): string =>
+  packages.filter(dir => file.startsWith(`${dir}/`)).sort((a, b) => b.length - a.length)[0] ?? ''
+
+/** The workspace packages by name, with their folders and manifests. */
+const workspaceManifests = (
+  root: string,
+  packages: readonly string[]
+): Map<string, { dir: string; manifest: Record<string, unknown> }> => {
+  const byName = new Map<string, { dir: string; manifest: Record<string, unknown> }>()
+
+  for (const dir of packages) {
+    const manifest = readJson<unknown>(join(root, dir, 'package.json'))
+
+    if (isRecord(manifest) && typeof manifest.name === 'string') byName.set(manifest.name, { dir, manifest })
+  }
+
+  return byName
+}
+
 /**
- * The workspace packages that the root or another workspace package depends on, whose declared type
- * entry points do not all exist. `packages` are the package folders relative to the root. A package
- * needs no build when every package that depends on it reads its main entry from source under its
- * own nearest tsconfig.json, or the root's when it has none. The project's TypeScript answers that
- * when pawl can load it; otherwise pawl's own reading of the rules does: see `resolvesToSource`.
+ * A test of whether one import of a workspace package resolves to a file that exists, source or
+ * declaration, as the importing file sees it: under its own nearest tsconfig.json, or the root's,
+ * and in its module mode. The project's TypeScript answers when pawl can load it; otherwise pawl's
+ * own reading of the rules does (see `resolvesByRules`). Each tsconfig is read once, and each
+ * specifier is resolved once per tsconfig and mode.
+ */
+const importResolver = (
+  root: string,
+  packages: readonly string[],
+  ts: TypeScriptResolver | null
+): ((file: string, specifier: string) => boolean) => {
+  const byName = workspaceManifests(root, packages)
+  const parsed = new Map<string, unknown>()
+  const resolutions = new Map<string, Resolution>()
+  const configs: ConfigCache = new Map()
+  const answers = new Map<string, boolean>()
+
+  return (file, specifier) => {
+    const name = packageOf(specifier)
+    const workspace = byName.get(name)
+    const config = nearestTsconfig(root, folderOf(file))
+    const path = join(root, file)
+
+    if (ts !== null) {
+      if (!parsed.has(config)) parsed.set(config, parsedOptions(ts, config))
+
+      const options = parsed.get(config)
+      const key = `${config}\0${resolutionMode(ts, options, path)}\0${specifier}`
+      const known = answers.get(key)
+
+      if (known !== undefined) return known
+
+      const resolved = resolveModule(ts, options, path, specifier)
+      const answer = resolved !== undefined && existsSync(resolved)
+
+      answers.set(key, answer)
+
+      return answer
+    }
+
+    if (!workspace) return true
+
+    const resolution = resolutions.get(config) ?? configResolution(config, configs)
+
+    resolutions.set(config, resolution)
+
+    const key = `${config}\0${isEsm(resolution.bundler, path)}\0${specifier}`
+    const known = answers.get(key)
+
+    if (known !== undefined) return known
+
+    const answer = resolvesByRules(root, workspace.dir, name, workspace.manifest, specifier, resolution, path)
+
+    answers.set(key, answer)
+
+    return answer
+  }
+}
+
+/** The specifiers of workspace packages in a file: `name`, or `name/` and a subpath, from the import scan. */
+const workspaceSpecifiers = (text: string, names: ReadonlySet<string>): string[] => {
+  const found = new Set<string>()
+
+  for (const match of text.matchAll(SPECIFIER)) {
+    const specifier = match[1] ?? ''
+
+    if (names.has(packageOf(specifier))) found.add(specifier)
+  }
+
+  return [...found]
+}
+
+/**
+ * The workspace packages that the root or another workspace package depends on and that an
+ * import of them cannot resolve until they are built. `packages` are the package folders relative
+ * to the root. It is decided per imported entry point: every import of a depended-on package found
+ * in the script files of its consumers and of the root is resolved as the importing file sees it
+ * (see `importResolver`), and a package is unbuilt when one of them finds no file. An entry point
+ * nothing imports does not count. Past `limits` of files or bytes read, every subpath each package
+ * exports by name must resolve for each of its consumers instead. The message lists the specifiers
+ * that fail and the declared type files that are missing.
  */
 export const unbuiltWorkspacePackages = (
   root: string,
   packages: readonly string[],
   // Not public: a test passes null to use pawl's own reading of the rules instead of TypeScript.
-  typescript: TypeScriptResolver | null = projectTypeScript(root, packages) ?? null
+  typescript: TypeScriptResolver | null = projectTypeScript(root, packages) ?? null,
+  limits: { files: number; bytes: number } = { files: IMPORT_SCAN_FILES, bytes: IMPORT_SCAN_BYTES }
 ): UnbuiltPackage[] => {
-  const manifests = new Map(packages.map(dir => [dir, readJson<unknown>(join(root, dir, 'package.json'))]))
-  const byName = new Map<string, string>()
-
-  for (const [dir, manifest] of manifests)
-    if (isRecord(manifest) && typeof manifest.name === 'string') byName.set(manifest.name, dir)
+  const byName = workspaceManifests(root, packages)
 
   // Each workspace package another one depends on, with the folders of its consumers: '' for the root.
   const consumers = new Map<string, Set<string>>()
   const consume = (consumer: string, manifest: unknown): void => {
     // A package's dependency on itself is not one on another package.
     for (const name of dependencyNames(manifest))
-      if (byName.has(name) && byName.get(name) !== consumer)
+      if (byName.has(name) && byName.get(name)?.dir !== consumer)
         consumers.set(name, (consumers.get(name) ?? new Set()).add(consumer))
   }
 
   consume('', readJson<unknown>(join(root, 'package.json')))
-  for (const [dir, manifest] of manifests) consume(dir, manifest)
+  for (const { dir, manifest } of byName.values()) consume(dir, manifest)
 
-  // Each consumer reads the package under its own tsconfig; each tsconfig is read once.
-  const parsed = new Map<string, unknown>()
-  const optionsOf = (ts: TypeScriptResolver, consumer: string): unknown => {
-    const file = nearestTsconfig(root, consumer)
+  if (consumers.size === 0) return []
 
-    if (!parsed.has(file)) parsed.set(file, parsedOptions(ts, file))
+  const resolves = importResolver(root, packages, typescript)
+  const depended = new Set(consumers.keys())
+  const reading = new Set(['', ...[...consumers.values()].flatMap(dirs => [...dirs])])
+  const files = listFiles(root).filter(
+    file => SCRIPT.test(file) && reading.has(packageDirOf(packages, file)) && !file.split('/').includes('node_modules')
+  )
+  // The imports to resolve: each importing file with each specifier of a depended-on package.
+  const imports: { file: string; specifier: string }[] = []
+  let bytes = 0
+  let capped = files.length > limits.files
 
-    return parsed.get(file)
+  for (const file of capped ? [] : files) {
+    let text: string
+
+    try {
+      text = readFileSync(join(root, file), 'utf8')
+    } catch {
+      continue
+    }
+
+    bytes += text.length
+
+    if (bytes > limits.bytes) {
+      capped = true
+      break
+    }
+
+    const own = packageDirOf(packages, file)
+
+    for (const specifier of workspaceSpecifiers(text, depended))
+      if (byName.get(packageOf(specifier))?.dir !== own) imports.push({ file, specifier })
   }
-  const resolutions = new Map<string, Resolution>()
-  const configs: ConfigCache = new Map()
-  const resolutionOf = (consumer: string): Resolution => {
-    const file = nearestTsconfig(root, consumer)
-    const known = resolutions.get(file)
 
-    if (known) return known
+  // Too much to read: every subpath each package exports by name, for each of its consumers.
+  if (capped) {
+    imports.length = 0
 
-    const resolution = configResolution(file, configs)
-
-    resolutions.set(file, resolution)
-
-    return resolution
+    for (const [name, dirs] of consumers)
+      for (const consumer of dirs)
+        for (const subpath of exportedSubpaths(byName.get(name)?.manifest))
+          imports.push({ file: join(consumer, '__pawl_resolve__.ts'), specifier: specifierOf(name, subpath) })
   }
 
-  const fromSource = (consumer: string, dir: string, name: string, manifest: unknown): boolean =>
-    typescript === null
-      ? resolvesToSource(root, dir, name, manifest, resolutionOf(consumer), join(root, consumer, '__pawl_resolve__.ts'))
-      : resolvedByTypeScriptExists(
-          resolvedByTypeScript(typescript, optionsOf(typescript, consumer), root, consumer, name)
-        )
+  const failing = new Map<string, Set<string>>()
 
-  return [...consumers.keys()].sort().flatMap(name => {
-    const dir = byName.get(name) ?? ''
-    const manifest = manifests.get(dir)
+  for (const { file, specifier } of imports) {
+    const name = packageOf(specifier)
 
-    // It needs a build when any one consumer cannot read it from source.
-    if ([...(consumers.get(name) ?? [])].every(consumer => fromSource(consumer, dir, name, manifest))) return []
+    if (!resolves(file, specifier)) failing.set(name, (failing.get(name) ?? new Set()).add(specifier))
+  }
 
-    const missing = declaredTypes(manifest).filter(entry => inside(entry) && !existsSync(join(root, dir, entry)))
+  return [...failing.keys()].sort().flatMap(name => {
+    const workspace = byName.get(name)
 
-    return missing.length > 0 ? [{ name, dir, missing }] : []
+    if (!workspace) return []
+
+    const specifiers = [...(failing.get(name) ?? [])].sort()
+    const missing = declaredTypes(workspace.manifest).filter(
+      entry => inside(entry) && !existsSync(join(root, workspace.dir, entry))
+    )
+    // A build would fix it: a declared type file is missing, or the package exports what failed,
+    // as a `./*` pattern does. A package that is not installed, or an import of what it does not
+    // export, is not something a build fixes, and TypeScript reports it itself.
+    const exported = specifiers.some(
+      specifier => exportEntry(workspace.manifest.exports, `.${specifier.slice(name.length)}`) !== undefined
+    )
+
+    return missing.length > 0 || exported ? [{ name, dir: workspace.dir, missing, specifiers }] : []
   })
 }
 
@@ -618,9 +791,21 @@ export const unbuiltIssue = (
         fix: `Build these packages first (${unbuilt.map(({ name }) => name).join(', ')}), then check again.`
       }
 
-/** One line per package, for a setup problem: `@acme/core (packages/core: dist/index.d.ts)`. */
+/**
+ * One line per package, for a setup problem: the declared type files that are missing, then the
+ * imports that resolve to nothing, as in `@acme/core (packages/core: dist/index.d.ts; imports @acme/core/extra)`.
+ */
 export const describeUnbuilt = (unbuilt: readonly UnbuiltPackage[]): string =>
-  unbuilt.map(({ name, dir, missing }) => `${name} (${dir}: ${missing.join(', ')})`).join(', ')
+  unbuilt
+    .map(({ name, dir, missing, specifiers }) => {
+      const parts = [
+        ...(missing.length > 0 ? [missing.join(', ')] : []),
+        ...(specifiers.length > 0 ? [`imports ${specifiers.join(', ')}`] : [])
+      ]
+
+      return `${name} (${dir}: ${parts.join('; ')})`
+    })
+    .join(', ')
 
 /** Script files that can import a package. */
 const SCRIPT = /\.(?:[cm]?[jt]sx?|astro|vue|svelte)$/
@@ -722,14 +907,6 @@ const aliasFollower = (
     })
   )
   const rootNames = new Set(dependencyNames(manifest('')))
-  // The workspace package a file is in: the longest folder that holds it, or the root.
-  const packageDir = (file: string): string =>
-    packages.filter(dir => file.startsWith(`${dir}/`)).sort((a, b) => b.length - a.length)[0] ?? ''
-  const folderOf = (file: string): string => {
-    const dir = toPosix(dirname(file))
-
-    return dir === '.' ? '' : dir
-  }
 
   const canonicalRoot = canonicalPath(root)
 
@@ -750,7 +927,7 @@ const aliasFollower = (
       isBuiltin(specifier) ||
       workspaceNames.has(name) ||
       rootNames.has(name) ||
-      dependencyNames(manifest(packageDir(file))).includes(name)
+      dependencyNames(manifest(packageDirOf(packages, file))).includes(name)
     )
       return
 
@@ -814,11 +991,12 @@ const reaching = (
 }
 
 /**
- * The packages of `unbuilt` that `files` reach: a file names one in quotes, alone or with a
- * subpath, or names a workspace package that depends on one, or imports a relative module or a
- * tsconfig `paths` alias that does, followed from file to file. A bare specifier pawl cannot place
- * counts as reaching every one of them. A plain search, not a parse: a quoted name in a string also
- * counts, which only keeps a check blocked that could have run. Past `IMPORT_SCAN_FILES` files or
+ * The packages of `unbuilt` that `files` reach: a file imports one by a specifier that resolves to
+ * no file (see `importResolver`), or imports a workspace package that depends on one, or imports a
+ * relative module or a tsconfig `paths` alias that does, followed from file to file. An import of an
+ * unbuilt package that resolves does not reach it. A bare specifier pawl cannot place counts as
+ * reaching every one of them. A plain search, not a parse: a quoted import in a string also counts,
+ * which only keeps a check blocked that could have run. Past `IMPORT_SCAN_FILES` files or
  * `IMPORT_SCAN_BYTES` read, every unbuilt package counts as reached, so the check stays blocked.
  * `packages` are the workspace package folders, for the dependencies between them.
  */
@@ -828,13 +1006,16 @@ export const importedBy = (
   unbuilt: readonly UnbuiltPackage[],
   packages: readonly string[] = [],
   limits: { files: number; bytes: number } = { files: IMPORT_SCAN_FILES, bytes: IMPORT_SCAN_BYTES },
-  // Not public: a test passes null to use pawl's own reading of tsconfig paths instead of TypeScript.
+  // Not public: a test passes null to use pawl's own reading of the rules instead of TypeScript.
   typescript: TypeScriptResolver | null = projectTypeScript(root, packages) ?? null
 ): UnbuiltPackage[] => {
   if (unbuilt.length === 0) return []
 
   const names = reaching(root, packages, unbuilt)
+  const own = new Map(unbuilt.map(entry => [entry.name, entry]))
   const follow = aliasFollower(root, packages, typescript)
+  // The folders of the unbuilt packages too, for a caller that names none.
+  const resolves = importResolver(root, [...new Set([...packages, ...unbuilt.map(entry => entry.dir)])], typescript)
   const found = new Set<UnbuiltPackage>()
   const queue = files.filter(file => SCRIPT.test(file))
   const seen = new Set(queue)
@@ -856,22 +1037,37 @@ export const importedBy = (
     bytes += text.length
     if (bytes > limits.bytes) return [...unbuilt]
 
-    for (const [name, entries] of names)
-      if (["'", '"', '`'].some(quote => text.includes(`${quote}${name}${quote}`) || text.includes(`${quote}${name}/`)))
-        for (const entry of entries) found.add(entry)
-
     const followed: (string | undefined)[] = []
 
     for (const match of text.matchAll(RELATIVE))
       followed.push(match[1] === undefined ? undefined : relativeFile(root, file, match[1]))
 
-    // A bare specifier can be a tsconfig paths alias for a file in the repo, such as `@/helper`.
     for (const match of text.matchAll(SPECIFIER)) {
       const specifier = match[1] ?? ''
 
-      // Relative ones are followed above; a workspace package that reaches one is matched by name.
-      if (specifier.startsWith('.') || specifier.startsWith('/') || names.has(packageOf(specifier))) continue
+      // Relative ones are followed above.
+      if (specifier.startsWith('.') || specifier.startsWith('/')) continue
 
+      const name = packageOf(specifier)
+      const unbuiltOne = own.get(name)
+
+      // An unbuilt package is reached only by an import of it that resolves to nothing.
+      if (unbuiltOne) {
+        if (!resolves(file, specifier)) found.add(unbuiltOne)
+
+        continue
+      }
+
+      // A workspace package that depends on an unbuilt one can re-export it.
+      const through = names.get(name)
+
+      if (through) {
+        for (const entry of through) found.add(entry)
+
+        continue
+      }
+
+      // A bare specifier can be a tsconfig paths alias for a file in the repo, such as `@/helper`.
       const next = follow(file, specifier)
 
       // Pawl cannot tell where it leads, so it may reach any of them: the check stays blocked.

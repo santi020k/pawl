@@ -282,19 +282,40 @@ const exportedSubpaths = (manifest: Record<string, unknown> | undefined): string
 }
 
 /**
- * The paths a package's `typesVersions` maps a subpath to for a TypeScript version, as TypeScript
- * reads it for a package without `exports`: the first range that applies, then the subpath, as
- * `utils` for `./utils`, matched as a `paths` key. Empty when it maps none.
+ * The module name TypeScript maps through `typesVersions` for an import of a package without
+ * `exports`: the subpath, as `utils` for `./utils`, or for the package itself the file its
+ * `typings`, `types` or `main` names, in that order, relative to the package, else `index`.
  */
-const typesVersionsTargets = (manifest: Record<string, unknown>, subpath: string, version: string): string[] => {
+const typesVersionsName = (manifest: Record<string, unknown>, subpath: string): string => {
+  if (subpath !== '.') return subpath.slice(2)
+
+  const entry = [manifest.typings, manifest.types, manifest.main].find(
+    (field): field is string => typeof field === 'string'
+  )
+
+  return entry === undefined ? 'index' : toPosix(normalize(entry)).replace(/^\.\//, '')
+}
+
+/**
+ * The paths a package's `typesVersions` map an import to for a TypeScript version, as TypeScript
+ * reads them for a package without `exports`: the first range that applies, then the module name
+ * (see `typesVersionsName`) matched as a `paths` key. Undefined when no pattern matches, and
+ * TypeScript reads the package as if it had none; once one matches, only its targets count, even
+ * when none of them exists.
+ */
+const typesVersionsTargets = (
+  manifest: Record<string, unknown>,
+  subpath: string,
+  version: string
+): string[] | undefined => {
   const versions = manifest.typesVersions
 
-  if (!isRecord(versions) || subpath === '.') return []
+  if (!isRecord(versions)) return undefined
 
   const range = Object.keys(versions).find(key => rangeApplies(key, version))
   const map = range === undefined ? undefined : versions[range]
 
-  return isRecord(map) ? pathTargets(map, subpath.slice(2)) : []
+  return isRecord(map) ? pathMatch(map, typesVersionsName(manifest, subpath)) : undefined
 }
 
 /** The specifier that imports a subpath of a package: `name` for `"."`, `name/extra` for `"./extra"`. */
@@ -361,7 +382,10 @@ const javascriptAt = (path: string): boolean => JAVASCRIPT.test(fileAt(path) ?? 
  * The targets `paths` maps a module name to, as TypeScript picks them: an exact key first, else the
  * pattern with one `*` whose prefix is longest, with the matched part put in place of each `*`.
  */
-const pathTargets = (paths: Record<string, unknown>, name: string): string[] => {
+const pathTargets = (paths: Record<string, unknown>, name: string): string[] => pathMatch(paths, name) ?? []
+
+/** The targets of `pathTargets`, or undefined when no key of `paths` matches the name at all. */
+const pathMatch = (paths: Record<string, unknown>, name: string): string[] | undefined => {
   const strings = (value: unknown): string[] =>
     Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : []
 
@@ -369,9 +393,9 @@ const pathTargets = (paths: Record<string, unknown>, name: string): string[] => 
 
   const found = mapEntry(paths, name, 'paths')
 
-  if (found === undefined || found.match === undefined) return []
+  if (found === undefined) return undefined
 
-  const match = found.match
+  const match = found.match ?? ''
 
   return strings(found.value).map(target => target.replaceAll('*', match))
 }
@@ -763,7 +787,10 @@ const resolvesByRules = (
   if (kind === 'node10' || exports === undefined) {
     const mapped = typesVersionsTargets(manifest, subpath, ctx.version)
 
-    if (mapped.length > 0) return mapped.some(found)
+    // Once a pattern matches, only its targets count. For the package itself, an ESM import under
+    // Node resolution then falls back to its index, as TypeScript 6 does.
+    if (mapped !== undefined)
+      return mapped.some(found) || (subpath === '.' && kind === 'node16' && esm && found('./index.js'))
     if (subpath !== '.') return found(subpath)
 
     return [manifest.types, manifest.typings, manifest.main, './index']
@@ -849,9 +876,13 @@ const resolves = (ctx: Context, file: string, specifier: string, usage: Usage): 
       // A source or declaration file, `.d.css.ts` too, which SOURCE matches as well.
       (SOURCE.test(resolved) || (JAVASCRIPT.test(resolved) ? !declaresTypes(workspace.manifest, subpath, kind) : true))
 
-    // TypeScript finding nothing where the files are on disk, as before an install links the
-    // package, is not something a build fixes: it reports that itself.
-    answer = accepted || byRules()
+    // TypeScript finding nothing because it cannot find the package at all, as before an install
+    // links it, is not something a build fixes: it reports that itself. Then the files on disk
+    // decide. Where it does find the package, its answer stands, as does a referenced project's source.
+    const reachable =
+      ctx.installed(toPosix(dirname(file)), name) || pathTargets(ctx.resolution(config).paths, specifier).length > 0
+
+    answer = accepted || ((projects.length > 0 || !reachable) && byRules())
   }
 
   ctx.answers.set(key, answer)
@@ -1043,7 +1074,7 @@ const buildFixes = (ctx: Context, workspace: Workspace, name: string, specifier:
   const exports = exportsOf(manifest)
   const subpath = subpathOf(name, specifier)
 
-  if (exports === undefined) return typesVersionsTargets(manifest, subpath, ctx.version).length > 0
+  if (exports === undefined) return typesVersionsTargets(manifest, subpath, ctx.version) !== undefined
 
   const entry = exportEntry(exports, subpath)
 

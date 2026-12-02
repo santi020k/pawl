@@ -338,7 +338,17 @@ const resolvesToSource = (
 export interface TypeScriptResolver {
   sys: unknown
   getParsedCommandLineOfConfigFile: (file: string, existing: undefined, host: unknown) => unknown
-  resolveModuleName: (name: string, containingFile: string, options: unknown, host: unknown) => unknown
+  resolveModuleName: (
+    name: string,
+    containingFile: string,
+    options: unknown,
+    host: unknown,
+    cache?: undefined,
+    redirectedReference?: undefined,
+    resolutionMode?: number
+  ) => unknown
+  ModuleKind?: unknown
+  ModuleResolutionKind?: unknown
 }
 
 const isTypeScriptResolver = (value: unknown): value is TypeScriptResolver =>
@@ -385,6 +395,52 @@ const resolvedByTypeScript = (
   name: string
 ): string | undefined => resolveModule(ts, options, join(root, consumer, '__pawl_resolve__.ts'), name)
 
+/** A member of one of TypeScript's enums, or its value in TypeScript 5 when the enum is not there. */
+const enumValue = (enumeration: unknown, key: string, known: number): number => {
+  const value = isRecord(enumeration) ? enumeration[key] : undefined
+
+  return typeof value === 'number' ? value : known
+}
+
+/** The `type` of the package.json nearest to a folder, as Node and TypeScript find it. */
+const packageType = (dir: string): unknown => {
+  for (let current = dir; ; ) {
+    const manifest = readJson<unknown>(join(current, 'package.json'))
+
+    if (manifest !== undefined) return isRecord(manifest) ? manifest.type : undefined
+
+    const parent = dirname(current)
+
+    if (parent === current) return undefined
+
+    current = parent
+  }
+}
+
+/**
+ * The resolution mode TypeScript uses for an import in a file: ESM, which matches `import`
+ * conditions, or CommonJS, which matches `require`. Bundler resolution, which `module: preserve`
+ * implies, is always ESM. Otherwise the file's format decides: `.mts` and `.mjs` are ESM, `.cts`
+ * and `.cjs` CommonJS, and any other file follows the nearest package.json `type`.
+ */
+const resolutionMode = (ts: TypeScriptResolver, options: unknown, file: string): number => {
+  const esm = enumValue(ts.ModuleKind, 'ESNext', 99)
+  const commonjs = enumValue(ts.ModuleKind, 'CommonJS', 1)
+  const resolution = isRecord(options) ? options.moduleResolution : undefined
+  const module = isRecord(options) ? options.module : undefined
+
+  if (
+    resolution === enumValue(ts.ModuleResolutionKind, 'Bundler', 100) ||
+    (resolution === undefined && module === enumValue(ts.ModuleKind, 'Preserve', 200))
+  )
+    return esm
+
+  if (/\.m[jt]s$/.test(file)) return esm
+  if (/\.c[jt]s$/.test(file)) return commonjs
+
+  return packageType(dirname(file)) === 'module' ? esm : commonjs
+}
+
 /** The file TypeScript resolves `name` to from `containingFile`, or undefined when it does not. */
 const resolveModule = (
   ts: TypeScriptResolver,
@@ -393,7 +449,8 @@ const resolveModule = (
   name: string
 ): string | undefined => {
   try {
-    const result = ts.resolveModuleName(name, containingFile, options, ts.sys)
+    const mode = resolutionMode(ts, options, containingFile)
+    const result = ts.resolveModuleName(name, containingFile, options, ts.sys, undefined, undefined, mode)
     const module = isRecord(result) && isRecord(result.resolvedModule) ? result.resolvedModule : undefined
 
     return typeof module?.resolvedFileName === 'string' ? module.resolvedFileName : undefined

@@ -375,8 +375,12 @@ const typesAt = (path: string): string | undefined => {
   return found !== undefined && SOURCE.test(found) ? found : undefined
 }
 
-/** True when the file TypeScript reads for a path is JavaScript, which has no types of its own. */
-const javascriptAt = (path: string): boolean => JAVASCRIPT.test(fileAt(path) ?? '')
+/** The file TypeScript reads for a path, when it is JavaScript, which has no types of its own. */
+const javascriptAt = (path: string): string | undefined => {
+  const found = fileAt(path)
+
+  return found !== undefined && JAVASCRIPT.test(found) ? found : undefined
+}
 
 /**
  * The targets `paths` maps a module name to, as TypeScript picks them: an exact key first, else the
@@ -404,30 +408,32 @@ const pathMatch = (paths: Record<string, unknown>, name: string): string[] | und
 const SOURCES_OF: Readonly<Record<string, readonly string[]>> = { m: ['.mts'], c: ['.cts'] }
 
 /**
- * True when a file a build writes has its source in a project the consumer's tsconfig references.
+ * The source of a file a build writes, in a project the consumer's tsconfig references.
  * The TypeScript language service and oxlint-tsgolint read that source in place of the output, so
  * the output need not exist: `dist/index.d.ts` under `outDir: dist` stands for `src/index.ts`
  * under `rootDir: src`, or under the project folder, or its `src`, when `rootDir` is not set.
  */
-const redirectedSource = (path: string, projects: readonly ReferencedProject[]): boolean =>
-  projects.some(({ dir, rootDir, outDir }) => {
-    if (outDir === undefined) return false
+const redirectedSource = (path: string, projects: readonly ReferencedProject[]): string | undefined => {
+  for (const { dir, rootDir, outDir } of projects) {
+    if (outDir === undefined) continue
 
     const below = toPosix(relative(outDir, path))
 
-    if (below === '' || below.startsWith('../') || isAbsolute(below)) return false
+    if (below === '' || below.startsWith('../') || isAbsolute(below)) continue
 
     const output = /\.d\.([cm]?)ts$/.exec(below) ?? /\.([cm]?)jsx?$/.exec(below)
     const flavor = output?.[1]
     const stem = below.slice(0, below.length - (output?.[0].length ?? 0))
     const extensions = SOURCES_OF[flavor ?? ''] ?? ['.ts', '.tsx']
 
-    return (rootDir === undefined ? [dir, join(dir, 'src')] : [rootDir]).some(base =>
-      extensions.some(
-        extension => existsSync(join(base, `${stem}${extension}`)) || existsSync(join(base, stem, `index${extension}`))
-      )
-    )
-  })
+    for (const base of rootDir === undefined ? [dir, join(dir, 'src')] : [rootDir])
+      for (const extension of extensions)
+        for (const candidate of [join(base, `${stem}${extension}`), join(base, stem, `index${extension}`)])
+          if (existsSync(candidate)) return candidate
+  }
+
+  return undefined
+}
 
 /** The part of TypeScript's API pawl asks where a package resolves, with what it returns read as unknown. */
 export interface TypeScriptResolver {
@@ -564,7 +570,13 @@ interface Context {
   installed: (dir: string, name: string) => boolean
   /** The file in the repo a relative import in a file leads to, as TypeScript resolves it. */
   relative: (file: string, specifier: string) => string | undefined
-  answers: Map<string, boolean>
+  answers: Map<string, Answer>
+}
+
+/** What resolving one import found: whether TypeScript reads types for it, and from which file. */
+interface Answer {
+  ok: boolean
+  file?: string
 }
 
 /** The workspace packages by name, with their folders and manifests. */
@@ -795,26 +807,27 @@ const resolvesByRules = (
   kind: ResolutionKind,
   esm: boolean,
   projects: readonly ReferencedProject[]
-): boolean => {
-  if (
-    pathTargets(resolution.paths, specifier).some(
-      target => typesAt(resolve(resolution.pathsBase, target)) !== undefined
-    )
-  )
-    return true
+): string | undefined => {
+  const aliased = pathTargets(resolution.paths, specifier)
+    .map(target => typesAt(resolve(resolution.pathsBase, target)))
+    .find(target => target !== undefined)
+
+  if (aliased !== undefined) return aliased
 
   const { manifest } = workspace
   const subpath = subpathOf(name, specifier)
   const declared = declaresTypes(manifest, subpath, kind)
-  const found = (target: string): boolean => {
+  const found = (target: string): string | undefined => {
     const path = toPosix(normalize(target))
 
-    if (!inside(path)) return false
+    if (!inside(path)) return undefined
 
     const full = join(ctx.root, workspace.dir, path)
 
-    return typesAt(full) !== undefined || redirectedSource(full, projects) || (!declared && javascriptAt(full))
+    return typesAt(full) ?? redirectedSource(full, projects) ?? (declared ? undefined : javascriptAt(full))
   }
+  const first = (targets: readonly string[]): string | undefined =>
+    targets.map(found).find(target => target !== undefined)
 
   const exports = exportsOf(manifest)
 
@@ -824,22 +837,26 @@ const resolvesByRules = (
     // Once a pattern matches, only its targets count. For the package itself, an ESM import under
     // Node resolution then falls back to its index, as TypeScript 6 does.
     if (mapped !== undefined)
-      return mapped.some(found) || (subpath === '.' && kind === 'node16' && esm && found('./index.js'))
+      return first(mapped) ?? (subpath === '.' && kind === 'node16' && esm ? found('./index.js') : undefined)
     if (subpath !== '.') return found(subpath)
 
-    return [manifest.types, manifest.typings, manifest.main, './index']
-      .filter((entry): entry is string => typeof entry === 'string')
-      .some(found)
+    return first(
+      [manifest.types, manifest.typings, manifest.main, './index'].filter(
+        (entry): entry is string => typeof entry === 'string'
+      )
+    )
   }
 
   const entry = exportEntry(exports, subpath)
 
-  if (entry === undefined) return false
+  if (entry === undefined) return undefined
 
   const match = entry.match
 
-  return exportTargets(entry.value, conditionsFor(resolution, kind, esm), ctx.version).some(target =>
-    found(match === undefined ? target : target.replaceAll('*', match))
+  return first(
+    exportTargets(entry.value, conditionsFor(resolution, kind, esm), ctx.version).map(target =>
+      match === undefined ? target : target.replaceAll('*', match)
+    )
   )
 }
 
@@ -873,17 +890,24 @@ const resolveModule = (
  * source of a project the tsconfig references stands for the declarations its build writes. Each
  * answer is kept per tsconfig, package folder, mode and specifier.
  */
-const resolves = (ctx: Context, file: string, specifier: string, usage: Usage): boolean => {
+const resolves = (ctx: Context, file: string, specifier: string, usage: Usage): boolean =>
+  resolution(ctx, file, specifier, usage).ok
+
+/**
+ * Whether an import of a workspace package finds what TypeScript reads its types from (see
+ * `resolves`), and the file it finds, absolute, when there is one.
+ */
+const resolution = (ctx: Context, file: string, specifier: string, usage: Usage): Answer => {
   const name = packageOf(specifier)
   const workspace = ctx.byName.get(name)
 
   // A query a bundler reads, as in Vite's `?url` or `?raw`, whose types come from the bundler's
   // own declarations, or a folder, as in a template that adds the file name after it.
-  if (!workspace || specifier.includes('?') || specifier.endsWith('/')) return true
+  if (!workspace || specifier.includes('?') || specifier.endsWith('/')) return { ok: true }
 
   const subpath = subpathOf(name, specifier)
 
-  if (!typeEntryPoint(workspace.manifest, subpath)) return true
+  if (!typeEntryPoint(workspace.manifest, subpath)) return { ok: true }
 
   const path = join(ctx.root, file)
   const config = ctx.owner(path)
@@ -897,9 +921,12 @@ const resolves = (ctx: Context, file: string, specifier: string, usage: Usage): 
 
   // Unless the tsconfig turns the redirect off, a referenced project's source stands for its declarations.
   const projects = ctx.resolution(config).sourceRedirect ? projectsIn(ctx, config, workspace.dir) : []
-  const byRules = (): boolean =>
-    resolvesByRules(ctx, workspace, name, specifier, ctx.resolution(config), kind, esm, projects)
-  let answer: boolean
+  const byRules = (): Answer => {
+    const found = resolvesByRules(ctx, workspace, name, specifier, ctx.resolution(config), kind, esm, projects)
+
+    return found === undefined ? { ok: false } : { ok: true, file: found }
+  }
+  let answer: Answer
 
   if (ctx.ts === null) {
     answer = byRules()
@@ -917,7 +944,9 @@ const resolves = (ctx: Context, file: string, specifier: string, usage: Usage): 
     const reachable =
       ctx.installed(toPosix(dirname(file)), name) || pathTargets(ctx.resolution(config).paths, specifier).length > 0
 
-    answer = accepted || ((projects.length > 0 || !reachable) && byRules())
+    if (accepted && resolved !== undefined) answer = { ok: true, file: resolved }
+    else if (projects.length > 0 || !reachable) answer = byRules()
+    else answer = { ok: false }
   }
 
   ctx.answers.set(key, answer)
@@ -934,10 +963,15 @@ const CODE = /\.[cm]?[jt]sx?$/
 /** An engine whose type-aware rules read the types of workspace packages. */
 export type TypedEngine = 'ESLint' | 'Oxlint'
 
-/** Which engine's files a scan starts from, and the files the engines ignore, which it does not start from. */
+/**
+ * Which engine's files a scan starts from; the files the engines ignore, and the files the engine
+ * lints without types, such as ESLint's own config files, which it does not start from but does
+ * follow when a checked file imports them.
+ */
 export interface ScanOptions {
   engine?: TypedEngine
   ignored?: (file: string) => boolean
+  untyped?: (file: string) => boolean
 }
 
 /** No file ignored. */
@@ -1331,7 +1365,16 @@ const traverse = (
         const local = pathsFile(ctx, file, specifier)
 
         if (local !== undefined) followed.push(repoFile(canonicalRoot, local))
-        else if (consumes(ctx, file, workspace, specifier)) visit(file, found, name, workspace)
+        else if (consumes(ctx, file, workspace, specifier)) {
+          visit(file, found, name, workspace)
+
+          // An import that resolves to a source file, as an `exports` entry for `./src/index.ts`
+          // does, reads that file: it is followed like a relative import, ignored or not.
+          const target = resolution(ctx, file, specifier, usage).file
+
+          if (target !== undefined && SOURCE.test(target) && !DECLARATION.test(target))
+            followed.push(repoFile(canonicalRoot, target))
+        }
 
         continue
       }
@@ -1424,8 +1467,9 @@ export const unbuiltWorkspacePackages = (
   // Not public: a test passes null to use pawl's own reading of the rules instead of TypeScript.
   typescript: TypeScriptResolver | null = projectTypeScript(root, packages) ?? null,
   limits: ScanLimits = WORKSPACE_LIMITS,
-  { engine = 'ESLint', ignored = NONE }: ScanOptions = {}
-): UnbuiltPackage[] => fullScan(context(root, packages, typescript), limits, engine, ignored)
+  { engine = 'ESLint', ignored = NONE, untyped = NONE }: ScanOptions = {}
+): UnbuiltPackage[] =>
+  fullScan(context(root, packages, typescript), limits, engine, file => ignored(file) || untyped(file))
 
 /**
  * The setup problem for workspace packages whose types are not built, for the engine whose
@@ -1709,13 +1753,13 @@ export const importedBy = (
   limits: ScanLimits = DEFAULT_LIMITS,
   // Not public: a test passes null to use pawl's own reading of the rules instead of TypeScript.
   typescript: TypeScriptResolver | null = projectTypeScript(root, packages) ?? null,
-  { engine = 'ESLint', ignored = NONE }: ScanOptions = {}
+  { engine = 'ESLint', ignored = NONE, untyped = NONE }: ScanOptions = {}
 ): UnbuiltPackage[] => {
   if (unbuilt.length === 0) return []
 
   // The folders of the unbuilt packages too, for a caller that names none.
   const dirs = [...new Set([...packages, ...unbuilt.map(entry => entry.dir)])]
-  const reached = reach(context(root, dirs, typescript), files, limits, engine, ignored)
+  const reached = reach(context(root, dirs, typescript), files, limits, engine, file => ignored(file) || untyped(file))
 
   return reached === undefined ? [...unbuilt] : unbuilt.filter(entry => reached.has(entry.name))
 }
@@ -1783,16 +1827,18 @@ export const workspaceUnbuilt = (
   root: string,
   workspace: { readonly packages: readonly string[] },
   engine: TypedEngine,
-  // The files the engines ignore, as `ignoreMatcher` gives them for the check's policy.
-  ignored: (file: string) => boolean = NONE
+  // The files the engines ignore, as `ignoreMatcher` gives them for the check's policy, and the
+  // files the engine lints without types.
+  { ignored = NONE, untyped = NONE }: Omit<ScanOptions, 'engine'> = {}
 ): UnbuiltPackage[] => {
+  const skipped = (file: string): boolean => ignored(file) || untyped(file)
   const session = sessionFor(root, workspace)
   const answers = session.answers[engine] ?? {}
 
   session.answers[engine] = answers
 
   const whole = (): UnbuiltPackage[] => {
-    answers.full ??= fullScan(session.ctx, WORKSPACE_LIMITS, engine, ignored)
+    answers.full ??= fullScan(session.ctx, WORKSPACE_LIMITS, engine, skipped)
 
     return answers.full
   }
@@ -1800,7 +1846,7 @@ export const workspaceUnbuilt = (
   if (session.scope === undefined) return whole()
 
   if (answers.scoped === undefined) {
-    const reached = reach(session.ctx, session.scope, DEFAULT_LIMITS, engine, ignored)
+    const reached = reach(session.ctx, session.scope, DEFAULT_LIMITS, engine, skipped)
 
     answers.scoped =
       reached === undefined

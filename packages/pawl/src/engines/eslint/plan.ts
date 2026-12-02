@@ -1042,9 +1042,14 @@ const PROCESSOR_FILES = ['**/?*.astro/**', '**/?*.md/**', '**/?*.mdx/**']
  * often leaves them out, as Vite's and Svelte's templates do, and typescript-eslint's project service
  * cannot parse a file no tsconfig includes, so they are linted without a TypeScript program.
  */
-const TOOL_CONFIG_FILES = [...PAWL_CONFIG_FILES, ...ESLINT_CONFIG_FILES, ...OXLINT_CONFIG_FILES]
-  .filter(name => /\.[cm]?ts$/.test(name))
-  .map(name => `**/${name}`)
+const TOOL_CONFIG_NAMES = [...PAWL_CONFIG_FILES, ...ESLINT_CONFIG_FILES, ...OXLINT_CONFIG_FILES].filter(name =>
+  /\.[cm]?ts$/.test(name)
+)
+
+const TOOL_CONFIG_FILES = TOOL_CONFIG_NAMES.map(name => `**/${name}`)
+
+/** True when ESLint lints a file without type information, as one of the tool config files above. */
+export const isUntypedToolConfig = (file: string): boolean => TOOL_CONFIG_NAMES.includes(file.split('/').at(-1) ?? '')
 
 /** Only a path below a non-script host filename may opt out of project-aware linting. */
 const processorPattern = (pattern: string): { files: string; host: string } => {

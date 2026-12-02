@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { check } from '../src/check/check.ts'
 import { eslint as eslintEngine } from '../src/engines/eslint/engine.ts'
+import { isUntypedToolConfig } from '../src/engines/eslint/plan.ts'
 import { loadProject } from '../src/policy/project.ts'
 import { makeIgnore } from '../src/project/ignores.ts'
 import {
@@ -1480,5 +1481,87 @@ describe('disableSourceOfProjectReferenceRedirect', () => {
     ]
   ])('%s', (_, app, extra, expected) => {
     expect(both(pair(files(app, extra as Files)))).toEqual(same(expected as [string, string[]][]))
+  })
+})
+
+describe('an import that resolves to a source file', () => {
+  const PACKAGES_HERE = ['packages/core', 'packages/util', 'packages/app']
+  const files = {
+    'packages/util/package.json': { name: '@a/util', type: 'module', exports: TYPED_EXPORT },
+    'packages/core/package.json': {
+      name: '@a/core',
+      type: 'module',
+      exports: { '.': './src/index.ts' },
+      dependencies: { '@a/util': 'workspace:*' }
+    },
+    'packages/core/src/index.ts': "export { x } from '@a/util'\n",
+    'packages/core/node_modules/@a/util/package.json': { name: '@a/util', type: 'module', exports: TYPED_EXPORT },
+    'packages/app/src/entry.ts': "import { x } from '@a/core'\n\nexport const y = x\n"
+  }
+
+  it.each([
+    ['checked', makeIgnore([])],
+    ['ignored', makeIgnore(['packages/core/src/**'])]
+  ])('is followed, %s, as the file TypeScript reads', (_, ignored) => {
+    const root = pair(files)
+    const run = (typescript: null | undefined) => {
+      const whole = unbuiltWorkspacePackages(root, PACKAGES_HERE, typescript, undefined, { ignored })
+      const narrowed = importedBy(root, ['packages/app/src/entry.ts'], whole, PACKAGES_HERE, undefined, typescript, {
+        ignored
+      })
+
+      return { whole: summary(whole), narrowed: narrowed.map(entry => entry.name) }
+    }
+    const fallback = run(null)
+
+    linkTypescript(root)
+
+    const expected = { whole: [['@a/util', ['@a/util']]], narrowed: ['@a/util'] }
+
+    expect({ fallback, typescript: run(undefined) }).toEqual({ fallback: expected, typescript: expected })
+  })
+})
+
+describe('the tool config files ESLint lints without types', () => {
+  const files = {
+    'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT },
+    'packages/app/eslint.config.ts': "import type { X } from '@a/core'\n\nexport type Y = X\n",
+    'packages/app/src/a.ts': 'export const a = 1\n'
+  }
+
+  it('are no root for ESLint, but are for Oxlint, whose oxlint-tsgolint types them', () => {
+    const root = pair(files)
+
+    expect(
+      summary(unbuiltWorkspacePackages(root, PACKAGES, null, undefined, { untyped: isUntypedToolConfig }))
+    ).toEqual([])
+    expect(summary(unbuiltWorkspacePackages(root, PACKAGES, null, undefined, { engine: 'Oxlint' }))).toEqual([
+      ['@a/core', ['@a/core']]
+    ])
+  })
+
+  it('are followed when a checked file imports one', () => {
+    const root = pair({ ...files, 'packages/app/src/a.ts': "export type { Y } from '../eslint.config.ts'\n" })
+
+    expect(
+      summary(unbuiltWorkspacePackages(root, PACKAGES, null, undefined, { untyped: isUntypedToolConfig }))
+    ).toEqual([['@a/core', ['@a/core']]])
+  })
+
+  it('do not stop ESLint by themselves', async () => {
+    const root = pair(
+      {
+        ...files,
+        'package.json': { name: 'root', private: true, type: 'module' },
+        'pnpm-workspace.yaml': 'packages:\n  - packages/*\n',
+        'pawl.config.json': { engine: 'eslint', formatter: 'biome' }
+      },
+      {}
+    )
+
+    link(root, { eslint: true })
+    linkTypescript(root)
+
+    expect(eslintEngine.inspect(await loadProject(root)).issues).toEqual([])
   })
 })

@@ -15,7 +15,15 @@ import {
   switchedOff,
   syncBiomeGlobals
 } from '../engines/biome/state.ts'
-import { checkOxlintConfig, mergeOxlintConfig, oxlintConfig, oxlintContextFor } from '../engines/oxlint/config.ts'
+import {
+  checkOxlintConfig,
+  mergeOxlintConfig,
+  OXLINT_OWNERSHIP_FILE,
+  oxlintConfig,
+  oxlintContextFor,
+  oxlintOwnedGlobals,
+  oxlintOwnership
+} from '../engines/oxlint/config.ts'
 import { checkPrettierConfig, prettierConfig } from '../engines/prettier/config.ts'
 import { OXLINT_CONFIG_FILE } from '../project/config-files.ts'
 import type { Detection } from '../project/detect.ts'
@@ -319,7 +327,16 @@ export const planOxlintConfig = (
     kind: state.status === 'missing' ? 'create' : 'update',
     summary: 'the pawl standard for Oxlint',
     // Keys pawl does not manage, such as "settings", stay as the project wrote them.
-    apply: () => writeJson(path, mergeOxlintConfig(current, oxlintConfig(policy, context)))
+    // The policy's globals are recorded once the file has them, so a name the policy drops later goes.
+    apply: () => {
+      const record = lstatSync(join(root, OXLINT_OWNERSHIP_FILE), { throwIfNoEntry: false })
+
+      if (record && (record.isSymbolicLink() || !record.isFile()))
+        throw new Error(`${OXLINT_OWNERSHIP_FILE} is not a plain file. Pawl left ${OXLINT_CONFIG_FILE} unchanged.`)
+
+      writeJson(path, mergeOxlintConfig(current, oxlintConfig(policy, context), oxlintOwnedGlobals(root, policy)))
+      writeJson(join(root, OXLINT_OWNERSHIP_FILE), oxlintOwnership(policy))
+    }
   }
 }
 

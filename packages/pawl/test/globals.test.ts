@@ -232,3 +232,73 @@ describe('globals in biome.json, after a policy change', { timeout: 60_000 }, ()
     expect(written(root)).toEqual(['myOwn', 'figma', '__html__', 'counter'])
   })
 })
+
+describe('globals in .oxlintrc.json, after a policy change', { timeout: 60_000 }, () => {
+  const ready = async (policy: PolicyInput): Promise<string> => {
+    const root = project({
+      'package.json': { name: 'fixture', private: true, type: 'module' },
+      'pawl.config.json': { engine: 'oxlint', ...policy }
+    })
+
+    link(root)
+    applyPlan(await planInit({ root, engine: 'oxlint', install: false, editor: false }))
+
+    return root
+  }
+  const config = (root: string): { globals?: Record<string, string>; overrides?: { globals?: unknown }[] } =>
+    JSON.parse(readFileSync(join(root, '.oxlintrc.json'), 'utf8')) as {
+      globals?: Record<string, string>
+      overrides?: { globals?: unknown }[]
+    }
+  const stale = async (root: string): Promise<string[]> =>
+    (await check({ root })).setup.map(issue => issue.code).filter(code => code === 'oxlint-config-stale')
+
+  it('go stale when the policy drops a name pawl wrote, and sync takes it out', async () => {
+    const root = await ready({ globals: ['figma', '__html__'] })
+
+    expect(config(root).globals).toEqual({ figma: 'readonly', __html__: 'readonly' })
+
+    write(root, { 'pawl.config.json': { engine: 'oxlint', globals: ['figma'] } })
+
+    expect(await stale(root)).toEqual(['oxlint-config-stale'])
+
+    applyPlan(await planSync(root))
+
+    expect(config(root).globals).toEqual({ figma: 'readonly' })
+    expect(await stale(root)).toEqual([])
+  })
+
+  it('move a name from the root into an override', async () => {
+    const root = await ready({ globals: ['figma'] })
+
+    write(root, {
+      'pawl.config.json': { engine: 'oxlint', overrides: [{ files: ['plugin/**'], globals: ['figma'] }] }
+    })
+
+    expect(await stale(root)).toEqual(['oxlint-config-stale'])
+
+    applyPlan(await planSync(root))
+
+    expect(config(root).globals).toBeUndefined()
+    expect(config(root).overrides).toContainEqual(
+      expect.objectContaining({ files: ['plugin/**'], globals: { figma: 'readonly' } })
+    )
+    expect(await stale(root)).toEqual([])
+  })
+
+  it('keep a name the project added itself, and do not mind the order', async () => {
+    const root = await ready({ globals: ['figma', '__html__'] })
+    const current = config(root)
+
+    write(root, {
+      '.oxlintrc.json': { ...current, globals: { myOwn: 'writable', __html__: 'readonly', figma: 'readonly' } }
+    })
+
+    expect(await stale(root)).toEqual([])
+
+    write(root, { 'pawl.config.json': { engine: 'oxlint', globals: ['__html__'] } })
+    applyPlan(await planSync(root))
+
+    expect(config(root).globals).toEqual({ myOwn: 'writable', __html__: 'readonly' })
+  })
+})

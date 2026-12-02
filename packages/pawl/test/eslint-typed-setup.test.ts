@@ -689,6 +689,8 @@ describe('workspace packages whose types are not built', () => {
 
   it('are imported by a file that names one in quotes, with or without a subpath', () => {
     const root = workspace({
+      // A dependency of the root, which pawl places by name.
+      'package.json': { name: 'repo', private: true, type: 'module', dependencies: { '@acme/core-extra': '1.0.0' } },
       'scripts/a.ts': 'const ui = await import("@acme/ui")\n',
       'scripts/b.md': "import '@acme/core'\n",
       'scripts/c.ts': "// @acme/core-extra is another package\nimport '@acme/core-extra'\n"
@@ -711,6 +713,73 @@ describe('workspace packages whose types are not built', () => {
 
     expect(importedBy(root, ['scripts/entry.ts'], unbuilt).map(entry => entry.name)).toEqual(['@acme/core'])
     expect(importedBy(root, ['scripts/plain.ts'], unbuilt)).toEqual([])
+  })
+
+  describe('are reached through tsconfig paths aliases', () => {
+    const dirsHere = ['apps/web', 'packages/core', 'packages/ui']
+    const aliased = (files: Record<string, string | object>): string =>
+      workspace({
+        'tsconfig.json': { compilerOptions: { strict: true, paths: { '@/*': ['./src/*'] } } },
+        'src/entry.ts': "import { helper } from '@/helper'\n\nexport const value = helper\n",
+        ...files
+      })
+
+    it.each([
+      ['TypeScript', true],
+      ["pawl's own reading of paths", false]
+    ])('found by %s', (_, withTypescript) => {
+      const root = aliased({ 'src/helper.ts': "import { core } from '@acme/core'\n\nexport const helper = core\n" })
+
+      if (withTypescript) linkTypescript(root)
+
+      const unbuilt = unbuiltWorkspacePackages(root, dirsHere)
+      const reached = importedBy(
+        root,
+        ['src/entry.ts'],
+        unbuilt,
+        dirsHere,
+        undefined,
+        withTypescript ? undefined : null
+      ).map(entry => entry.name)
+
+      expect(reached).toEqual(['@acme/core'])
+    })
+
+    it.each([
+      ['TypeScript', true],
+      ["pawl's own reading of paths", false]
+    ])('not when the aliased file reaches none, found by %s', (_, withTypescript) => {
+      const root = aliased({ 'src/helper.ts': "import { join } from 'node:path'\n\nexport const helper = join('a')\n" })
+
+      if (withTypescript) linkTypescript(root)
+
+      const unbuilt = unbuiltWorkspacePackages(root, dirsHere)
+
+      expect(
+        importedBy(root, ['src/entry.ts'], unbuilt, dirsHere, undefined, withTypescript ? undefined : null)
+      ).toEqual([])
+    })
+
+    it('all reached when pawl cannot tell where a bare specifier leads, without TypeScript', () => {
+      const root = aliased({
+        'src/entry.ts': "import { thing } from 'virtual:unknown'\n\nexport const value = thing\n"
+      })
+      const unbuilt = unbuiltWorkspacePackages(root, dirsHere)
+
+      expect(importedBy(root, ['src/entry.ts'], unbuilt, dirsHere, undefined, null)).toEqual(unbuilt)
+    })
+
+    it('blocking a narrowed check whose file reaches one through an alias', async () => {
+      const root = aliased({ 'src/helper.ts': "import { core } from '@acme/core'\n\nexport const helper = core\n" })
+
+      link(root, { eslint: true })
+      linkTypescript(root)
+      commitAll(root)
+
+      const result = await check({ root, files: ['src/entry.ts'] })
+
+      expect(result.setup.filter(issue => issue.code === 'workspace-unbuilt')).toHaveLength(1)
+    }, 60_000)
   })
 
   it('are reached through a built workspace package that depends on one', () => {

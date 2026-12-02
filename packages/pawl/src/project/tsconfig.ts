@@ -29,6 +29,13 @@ export interface Resolution {
    * service reads the declarations of referenced projects, not their source.
    */
   sourceRedirect: boolean
+  /** The `moduleSuffixes` TypeScript tries before each extension, `['']` by default. */
+  moduleSuffixes: string[]
+  /** Whether TypeScript reads `exports` (`resolvePackageJsonExports`), and `imports` (`resolvePackageJsonImports`). */
+  packageExports: boolean
+  packageImports: boolean
+  /** The `baseUrl`, absolute, from which TypeScript also resolves bare names, when one is set. */
+  baseUrl: string | undefined
 }
 
 /** One tsconfig file as written: its compiler options, what it extends and the files it lists. */
@@ -248,6 +255,9 @@ export const configResolution = (file: string, cache: ConfigCache, major: number
   let baseUrl: string | undefined
   let rootDirs: string[] = []
   let disableRedirect = false
+  let moduleSuffixes: string[] = ['']
+  let packageExports: boolean | undefined
+  let packageImports: boolean | undefined
 
   // As TypeScript does: the last layer to set each option wins, a baseUrl resolves from the folder
   // of the file that sets it, and paths resolve against that baseUrl when there is one, else
@@ -266,16 +276,27 @@ export const configResolution = (file: string, cache: ConfigCache, major: number
     if (Array.isArray(options.rootDirs)) rootDirs = strings(options.rootDirs).map(entry => resolve(dir, entry))
     if (typeof options.disableSourceOfProjectReferenceRedirect === 'boolean')
       disableRedirect = options.disableSourceOfProjectReferenceRedirect
+    if (Array.isArray(options.moduleSuffixes)) moduleSuffixes = strings(options.moduleSuffixes)
+    if (typeof options.resolvePackageJsonExports === 'boolean') packageExports = options.resolvePackageJsonExports
+    if (typeof options.resolvePackageJsonImports === 'boolean') packageImports = options.resolvePackageJsonImports
   }
+
+  const kind = resolutionKind(moduleResolution, module, major)
 
   return {
     custom: strings(conditions),
-    kind: resolutionKind(moduleResolution, module, major),
+    kind,
     commonjs: lower(module) === 'commonjs',
     paths,
     pathsBase: baseUrl ?? pathsDir,
     rootDirs,
-    sourceRedirect: !disableRedirect
+    sourceRedirect: !disableRedirect,
+    moduleSuffixes: moduleSuffixes.length > 0 ? moduleSuffixes : [''],
+    // The old resolution reads neither and Node resolution always both. As in TypeScript 6, only
+    // bundler resolution lets `resolvePackageJsonExports` and `resolvePackageJsonImports` turn them off.
+    packageExports: kind === 'node16' || (kind === 'bundler' && packageExports !== false),
+    packageImports: kind === 'node16' || (kind === 'bundler' && packageImports !== false),
+    baseUrl
   }
 }
 

@@ -1565,3 +1565,88 @@ describe('the tool config files ESLint lints without types', () => {
     expect(eslintEngine.inspect(await loadProject(root)).issues).toEqual([])
   })
 })
+
+describe('the resolution options pawl reads itself', () => {
+  const tsconfig = (options: object): Files => ({
+    'packages/app/tsconfig.json': { compilerOptions: { strict: true, module: 'nodenext', ...options } }
+  })
+
+  describe('moduleSuffixes', () => {
+    const core = {
+      'packages/core/package.json': { name: '@a/core', type: 'module', exports: { '.': './src/main.js' } },
+      'packages/core/src/main.native.ts': 'export const x = 1\n'
+    }
+
+    it.each([
+      ['set', tsconfig({ moduleSuffixes: ['.native', ''] }), []],
+      [
+        'inherited',
+        {
+          'packages/app/tsconfig.base.json': { compilerOptions: { moduleSuffixes: ['.native', ''] } },
+          'packages/app/tsconfig.json': { extends: './tsconfig.base.json', compilerOptions: { module: 'nodenext' } }
+        },
+        []
+      ],
+      ['not set', tsconfig({}), [['@a/core', ['@a/core']]]]
+    ])('find the suffixed file before the plain one when %s', (_, files, expected) => {
+      expect(both(pair({ ...core, ...(files as Files) }))).toEqual(same(expected as [string, string[]][]))
+    })
+  })
+
+  // TypeScript 6 honours both options only under bundler resolution; Node resolution always reads both.
+  const bundler = (options: object): Files => tsconfig({ module: 'preserve', moduleResolution: 'bundler', ...options })
+
+  it('resolvePackageJsonExports: false reads a package as if it had no exports, under bundler resolution', () => {
+    const core = {
+      'packages/core/package.json': {
+        name: '@a/core',
+        type: 'module',
+        types: './src/index.ts',
+        exports: { '.': { types: './dist/index.d.ts' } }
+      }
+    }
+
+    expect(both(pair({ ...core, ...bundler({ resolvePackageJsonExports: false }) }))).toEqual(same([]))
+    expect(both(pair({ ...core, ...bundler({}) }))).toEqual(same([['@a/core', ['@a/core']]]))
+    expect(both(pair({ ...core, ...tsconfig({ resolvePackageJsonExports: false }) }))).toEqual(
+      same([['@a/core', ['@a/core']]])
+    )
+  })
+
+  it('resolvePackageJsonImports: false turns # imports off, under bundler resolution', () => {
+    const files = (options: object): Files => ({
+      'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT },
+      'packages/app/package.json': {
+        name: 'app',
+        type: 'module',
+        dependencies: { '@a/core': 'workspace:*' },
+        imports: { '#helper': './fixtures/helper.ts' }
+      },
+      'packages/app/src/entry.ts': "export { x } from '#helper'\n",
+      'packages/app/src/a.ts': 'export const a = 1\n',
+      'packages/app/fixtures/helper.ts': "export { x } from '@a/core'\n",
+      ...bundler(options)
+    })
+
+    expect(reachedBoth(pair(files({ resolvePackageJsonImports: false })), ['packages/app/src/entry.ts'])).toEqual({
+      fallback: [],
+      typescript: []
+    })
+    expect(reachedBoth(pair(files({})), ['packages/app/src/entry.ts'])).toEqual({
+      fallback: ['@a/core'],
+      typescript: ['@a/core']
+    })
+  })
+
+  it('baseUrl resolves a bare name to a file below it', () => {
+    const root = pair({
+      'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT },
+      ...tsconfig({ baseUrl: '.', ignoreDeprecations: '6.0' }),
+      'packages/app/src/entry.ts': "export { x } from 'lib/helper.js'\n",
+      'packages/app/src/a.ts': 'export const a = 1\n',
+      'packages/app/lib/helper.ts': "export { x } from '@a/core'\n"
+    })
+
+    expect(reachedBoth(root, ['packages/app/src/entry.ts'])).toEqual({ fallback: ['@a/core'], typescript: ['@a/core'] })
+  })
+})

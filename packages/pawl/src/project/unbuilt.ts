@@ -255,10 +255,10 @@ const subpathOf = (name: string, specifier: string): string => {
  * entry, or, without `exports` or under resolution that ignores them, `types` or `typings` for
  * the package itself.
  */
-const declaresTypes = (manifest: Record<string, unknown>, subpath: string, kind: ResolutionKind): boolean => {
+const declaresTypes = (manifest: Record<string, unknown>, subpath: string, readsExports: boolean): boolean => {
   const exports = exportsOf(manifest)
 
-  if (kind !== 'node10' && exports !== undefined) {
+  if (readsExports && exports !== undefined) {
     const entry = exportEntry(exports, subpath)
 
     return entry !== undefined && hasTypes(entry.value)
@@ -341,19 +341,22 @@ const WRITTEN = /\.d\.[cm]?ts$|\.[cm]?[jt]sx?$/
  * The files TypeScript tries for a path, in its order: a declaration file as it is; otherwise the
  * path without its script extension with each extension `TRY_ORDER` gives for it, so `./a.js`
  * finds `a.ts` before `a.js`; and, for a path without one, its `index` the same way. A path whose
- * extension is another one, such as `./v1.2`, is read as one without.
+ * extension is another one, such as `./v1.2`, is read as one without. Each extension is tried
+ * with each of the tsconfig's `moduleSuffixes` in turn, as TypeScript's `tryFile` does.
  */
-const candidatesOf = (path: string): string[] => {
+const candidatesOf = (path: string, suffixes: readonly string[] = ['']): string[] => {
   const written = WRITTEN.exec(path)?.[0] ?? ''
+  const stem = path.slice(0, path.length - written.length)
+  // TypeScript tries each `moduleSuffixes` entry before each extension, as `index.native.ts` for `.native`.
+  const each = (base: string, extension: string): string[] => suffixes.map(suffix => `${base}${suffix}${extension}`)
 
-  if (DECLARATION.test(written)) return [path]
+  if (DECLARATION.test(written)) return each(stem, written)
 
   const order = TRY_ORDER[written] ?? []
-  const stem = path.slice(0, path.length - written.length)
 
   return [
-    ...order.map(next => `${stem}${next}`),
-    ...(written === '' ? order.map(next => join(path, `index${next}`)) : [])
+    ...order.flatMap(next => each(stem, next)),
+    ...(written === '' ? order.flatMap(next => each(join(path, 'index'), next)) : [])
   ]
 }
 
@@ -366,18 +369,19 @@ const isFile = (path: string): boolean => {
 }
 
 /** The file TypeScript reads for a path: the first of `candidatesOf` that exists. */
-const fileAt = (path: string): string | undefined => candidatesOf(path).find(isFile)
+const fileAt = (path: string, suffixes?: readonly string[]): string | undefined =>
+  candidatesOf(path, suffixes).find(isFile)
 
 /** The source or declaration file TypeScript reads for a path, when the file it reads is one. */
-const typesAt = (path: string): string | undefined => {
-  const found = fileAt(path)
+const typesAt = (path: string, suffixes?: readonly string[]): string | undefined => {
+  const found = fileAt(path, suffixes)
 
   return found !== undefined && SOURCE.test(found) ? found : undefined
 }
 
 /** The file TypeScript reads for a path, when it is JavaScript, which has no types of its own. */
-const javascriptAt = (path: string): string | undefined => {
-  const found = fileAt(path)
+const javascriptAt = (path: string, suffixes?: readonly string[]): string | undefined => {
+  const found = fileAt(path, suffixes)
 
   return found !== undefined && JAVASCRIPT.test(found) ? found : undefined
 }
@@ -735,7 +739,7 @@ const context = (root: string, packages: readonly string[], ts: TypeScriptResolv
       }
 
       if (found === undefined) {
-        const next = relativeByRules(path, specifier, resolution(config).rootDirs)
+        const next = relativeByRules(path, specifier, resolution(config))
 
         found = next === undefined ? undefined : repoFile(canonicalRoot, next)
       }
@@ -809,14 +813,14 @@ const resolvesByRules = (
   projects: readonly ReferencedProject[]
 ): string | undefined => {
   const aliased = pathTargets(resolution.paths, specifier)
-    .map(target => typesAt(resolve(resolution.pathsBase, target)))
+    .map(target => typesAt(resolve(resolution.pathsBase, target), resolution.moduleSuffixes))
     .find(target => target !== undefined)
 
   if (aliased !== undefined) return aliased
 
   const { manifest } = workspace
   const subpath = subpathOf(name, specifier)
-  const declared = declaresTypes(manifest, subpath, kind)
+  const declared = declaresTypes(manifest, subpath, resolution.packageExports)
   const found = (target: string): string | undefined => {
     const path = toPosix(normalize(target))
 
@@ -824,14 +828,21 @@ const resolvesByRules = (
 
     const full = join(ctx.root, workspace.dir, path)
 
-    return typesAt(full) ?? redirectedSource(full, projects) ?? (declared ? undefined : javascriptAt(full))
+    const suffixes = resolution.moduleSuffixes
+
+    return (
+      typesAt(full, suffixes) ??
+      redirectedSource(full, projects) ??
+      (declared ? undefined : javascriptAt(full, suffixes))
+    )
   }
   const first = (targets: readonly string[]): string | undefined =>
     targets.map(found).find(target => target !== undefined)
 
   const exports = exportsOf(manifest)
 
-  if (kind === 'node10' || exports === undefined) {
+  // `resolvePackageJsonExports: false`, or the old resolution, reads a package as if it had no `exports`.
+  if (!resolution.packageExports || exports === undefined) {
     const mapped = typesVersionsTargets(manifest, subpath, ctx.version)
 
     // Once a pattern matches, only its targets count. For the package itself, an ESM import under
@@ -936,7 +947,10 @@ const resolution = (ctx: Context, file: string, specifier: string, usage: Usage)
       resolved !== undefined &&
       existsSync(resolved) &&
       // A source or declaration file, `.d.css.ts` too, which SOURCE matches as well.
-      (SOURCE.test(resolved) || (JAVASCRIPT.test(resolved) ? !declaresTypes(workspace.manifest, subpath, kind) : true))
+      (SOURCE.test(resolved) ||
+        (JAVASCRIPT.test(resolved)
+          ? !declaresTypes(workspace.manifest, subpath, ctx.resolution(config).packageExports)
+          : true))
 
     // TypeScript finding nothing because it cannot find the package at all, as before an install
     // links it, is not something a build fixes: it reports that itself. Then the files on disk
@@ -1253,9 +1267,10 @@ const relativeImports = (ctx: Context, file: string, code: string): string[] =>
  * path below each other root, in their order, from the root that holds the importing file's
  * location, the longest when several do. Absolute. Undefined when there is none.
  */
-const relativeByRules = (path: string, specifier: string, rootDirs: readonly string[]): string | undefined => {
+const relativeByRules = (path: string, specifier: string, resolution: Resolution): string | undefined => {
+  const { rootDirs, moduleSuffixes } = resolution
   const candidate = resolve(dirname(path), specifier)
-  const found = fileAt(candidate)
+  const found = fileAt(candidate, moduleSuffixes)
 
   if (found !== undefined || rootDirs.length === 0) return found
 
@@ -1269,7 +1284,7 @@ const relativeByRules = (path: string, specifier: string, rootDirs: readonly str
 
   return rootDirs
     .filter(root => root !== holder)
-    .map(root => fileAt(join(root, below)))
+    .map(root => fileAt(join(root, below), moduleSuffixes))
     .find(next => next !== undefined)
 }
 
@@ -1282,10 +1297,17 @@ const relativeByRules = (path: string, specifier: string, rootDirs: readonly str
 const pathsFile = (ctx: Context, file: string, specifier: string): string | undefined => {
   const resolution = ctx.resolution(ctx.owner(join(ctx.root, file)))
 
-  return pathTargets(resolution.paths, specifier)
-    .map(path => fileAt(resolve(resolution.pathsBase, path)))
+  const aliased = pathTargets(resolution.paths, specifier)
+    .map(path => fileAt(resolve(resolution.pathsBase, path), resolution.moduleSuffixes))
     .find(found => found !== undefined)
+
+  // Then `baseUrl`, which TypeScript also reads before node_modules.
+  return aliased ?? baseUrlFile(resolution, specifier)
 }
+
+/** The file TypeScript finds for a bare name below the tsconfig's `baseUrl`, when one is set. */
+const baseUrlFile = (resolution: Resolution, specifier: string): string | undefined =>
+  resolution.baseUrl === undefined ? undefined : fileAt(join(resolution.baseUrl, specifier), resolution.moduleSuffixes)
 
 /** What a traversal has read so far, shared with what reads after it, against its limits. */
 interface Budget {
@@ -1555,20 +1577,25 @@ const importsTargets = (
   ctx: Context,
   file: string,
   { specifier, usage }: Import
-): { folder: string; targets: string[] } => {
+): { folder: string; targets: string[]; suffixes: readonly string[] } => {
   const found = importsEntry(ctx, file, specifier)
 
-  if (found === undefined) return { folder: '', targets: [] }
+  if (found === undefined) return { folder: '', targets: [], suffixes: [''] }
 
   const config = ctx.owner(join(ctx.root, file))
   const parsed = ctx.parsed(config)
+
+  // `resolvePackageJsonImports: false` turns `#` imports off.
+  if (!ctx.resolution(config).packageImports) return { folder: '', targets: [], suffixes: [''] }
+
   const esm = isEsm(ctx, parsed, join(ctx.root, file), usage)
   const match = found.entry.match
   const targets = exportTargets(found.entry.value, conditionsFor(ctx.resolution(config), parsed.kind, esm), ctx.version)
 
   return {
     folder: found.folder,
-    targets: targets.map(target => (match === undefined ? target : target.replaceAll('*', match)))
+    targets: targets.map(target => (match === undefined ? target : target.replaceAll('*', match))),
+    suffixes: ctx.resolution(config).moduleSuffixes
   }
 }
 
@@ -1578,11 +1605,11 @@ const importsTargets = (
  * package. Undefined when it maps to a file, or to nothing.
  */
 const importsPackage = (ctx: Context, file: string, imported: Import): string | undefined => {
-  const { folder, targets } = importsTargets(ctx, file, imported)
+  const { folder, targets, suffixes } = importsTargets(ctx, file, imported)
 
   for (const target of targets) {
     if (!target.startsWith('./')) return target.startsWith('#') || target.startsWith('/') ? undefined : target
-    if (fileAt(join(ctx.root, folder, target)) !== undefined) return undefined
+    if (fileAt(join(ctx.root, folder, target), suffixes) !== undefined) return undefined
   }
 
   return undefined
@@ -1600,11 +1627,11 @@ const subpathImport = (
   usage: Usage,
   canonicalRoot: string
 ): string | undefined => {
-  const { folder, targets } = importsTargets(ctx, file, { specifier, usage })
+  const { folder, targets, suffixes } = importsTargets(ctx, file, { specifier, usage })
 
   // The first target that leads to a source file in the repo, as TypeScript tries them in turn.
   for (const target of targets) {
-    const source = target.startsWith('./') ? fileAt(join(ctx.root, folder, target)) : undefined
+    const source = target.startsWith('./') ? fileAt(join(ctx.root, folder, target), suffixes) : undefined
     const found = source === undefined ? undefined : repoFile(canonicalRoot, source)
 
     if (found !== undefined) return found
@@ -1662,8 +1689,12 @@ const aliasFollower = (
     // As TypeScript does, paths come before node_modules, even for a name the package depends on.
     const resolution = ctx.resolution(config)
 
-    for (const target of pathTargets(resolution.paths, specifier)) {
-      const source = fileAt(resolve(resolution.pathsBase, target))
+    for (const source of [
+      ...pathTargets(resolution.paths, specifier).map(target =>
+        fileAt(resolve(resolution.pathsBase, target), resolution.moduleSuffixes)
+      ),
+      baseUrlFile(resolution, specifier)
+    ]) {
       const found = source === undefined ? undefined : repoFile(canonicalRoot, source)
 
       if (found !== undefined) return found

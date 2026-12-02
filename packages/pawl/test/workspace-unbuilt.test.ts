@@ -1886,3 +1886,57 @@ describe('a package a tsconfig loads through types', () => {
     expect(reachedBoth(root, ['packages/app/src/a.ts'])).toEqual({ fallback: ['@a/core'], typescript: ['@a/core'] })
   })
 })
+
+describe('a type reference', () => {
+  const typesPackage = (name: string, dir: string, built: boolean): Files => ({
+    [`packages/${dir}/package.json`]: { name, types: './index.d.ts' },
+    ...(built ? { [`packages/${dir}/index.d.ts`]: 'export declare const t: number\n' } : {})
+  })
+  const run = (name: string, dir: string, folder: string, reference: 'types' | 'directive', built = false) => {
+    const files: Files = {
+      'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT },
+      ...BUILT,
+      ...typesPackage(`@types/${folder}`, dir, built),
+      'packages/app/tsconfig.json': {
+        compilerOptions: { strict: true, module: 'nodenext', ...(reference === 'types' ? { types: [name] } : {}) }
+      },
+      'packages/app/src/a.ts':
+        reference === 'directive' ? `/// <reference types="${name}" />\nexport const a = 1\n` : 'export const a = 1\n'
+    }
+    const packages = ['packages/core', `packages/${dir}`, 'packages/app']
+    const root = pair(files, { ...LINKED, [`packages/app/node_modules/@types/${folder}`]: `packages/${dir}` })
+    const scan = (typescript: null | undefined) => {
+      const whole = unbuiltWorkspacePackages(root, packages, typescript)
+      const narrowed = importedBy(root, ['packages/app/src/a.ts'], whole, packages, undefined, typescript)
+
+      return { whole: summary(whole), narrowed: narrowed.map(entry => entry.name) }
+    }
+    const fallback = scan(null)
+
+    linkTypescript(root)
+
+    return { fallback, typescript: scan(undefined) }
+  }
+  const unbuilt = (name: string) => ({ whole: [[name, [name]]], narrowed: [name] })
+
+  it.each(['types', 'directive'] as const)('selects the @types package in a type root, by %s', reference => {
+    const expected = unbuilt('@types/custom')
+
+    expect(run('custom', 'types-custom', 'custom', reference)).toEqual({ fallback: expected, typescript: expected })
+  })
+
+  it('maps a scoped name to its @types folder', () => {
+    const expected = unbuilt('@types/scope__lib')
+
+    expect(run('@scope/lib', 'types-scope-lib', 'scope__lib', 'types')).toEqual({
+      fallback: expected,
+      typescript: expected
+    })
+  })
+
+  it('needs nothing once the @types package is built', () => {
+    const expected = { whole: [], narrowed: [] }
+
+    expect(run('custom', 'types-custom', 'custom', 'types', true)).toEqual({ fallback: expected, typescript: expected })
+  })
+})

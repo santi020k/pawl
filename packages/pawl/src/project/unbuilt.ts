@@ -8,7 +8,7 @@ import { builtinModules, createRequire } from 'node:module'
 import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path'
 import type { SetupIssue } from '../types.ts'
 import { codeOf } from '../utils/code.ts'
-import { toPosix } from '../utils/fs.ts'
+import { ancestors, toPosix } from '../utils/fs.ts'
 import { isRecord, readJson } from '../utils/json.ts'
 import { installedVersion, satisfies, validRange } from '../utils/semver.ts'
 import { listFiles } from './files.ts'
@@ -506,6 +506,7 @@ export interface TypeScriptResolver {
     resolutionMode?: number
   ) => unknown
   getEmitModuleResolutionKind?: unknown
+  resolveTypeReferenceDirective?: unknown
   version?: unknown
   ModuleKind?: unknown
   ModuleResolutionKind?: unknown
@@ -589,6 +590,8 @@ export type Usage = 'static' | 'dynamic' | 'require' | 'import-mode' | 'require-
 interface Import {
   specifier: string
   usage: Usage
+  /** A `/// <reference types>` directive or a tsconfig `types` entry: a type reference, not a module. */
+  typeReference?: boolean
 }
 
 /** The compiler options a parsed tsconfig gives TypeScript, and the resolution they mean. */
@@ -1270,7 +1273,11 @@ const importsIn = (text: string, code: string): Import[] => {
     const mode = RESOLUTION_MODE.exec(attributes)?.[1]
 
     if (specifier !== undefined)
-      found.push({ specifier, usage: (mode === undefined ? undefined : MODES[mode]) ?? 'static' })
+      found.push({
+        specifier,
+        usage: (mode === undefined ? undefined : MODES[mode]) ?? 'static',
+        typeReference: true
+      })
   }
 
   return found
@@ -1418,6 +1425,68 @@ const pathsFile = (ctx: Context, file: string, specifier: string): string | unde
 const baseUrlFile = (resolution: Resolution, specifier: string): string | undefined =>
   resolution.baseUrl === undefined ? undefined : fileAt(join(resolution.baseUrl, specifier), resolution.moduleSuffixes)
 
+/** The `@types` package name TypeScript looks for a type reference under: `@scope/name` as `scope__name`. */
+const typesPackageName = (name: string): string =>
+  `@types/${name.startsWith('@') ? name.slice(1).replace('/', '__') : name}`
+
+/**
+ * The package a type reference, a `/// <reference types>` directive or a tsconfig `types` entry,
+ * selects, as TypeScript's `resolveTypeReferenceDirective` does. With the project's TypeScript, its
+ * answer: the workspace package that holds the file it finds, or, when it finds none, the one pawl
+ * would select. Pawl's own reading: the `@types` package in a type root (the tsconfig's
+ * `typeRoots`, else each `node_modules/@types` from the tsconfig's folder up), then the name
+ * itself. The name of a workspace package, or undefined when the reference selects none in the
+ * workspace, as an external `@types` package.
+ */
+const typeReferencePackage = (ctx: Context, file: string, name: string): string | undefined => {
+  const path = join(ctx.root, file)
+  const config = ctx.owner(path)
+  const resolution = ctx.resolution(config)
+  const typesName = typesPackageName(name)
+  const folder = typesName.slice('@types/'.length)
+  // The workspace package whose folder holds a file or is a folder, by their canonical paths.
+  const holding = (path: string, exact: boolean): string | undefined => {
+    const real = canonicalPath(path)
+
+    for (const [workspaceName, workspace] of ctx.byName) {
+      const dir = canonicalPath(join(ctx.root, workspace.dir))
+
+      if (real === dir || (!exact && real.startsWith(`${dir}/`))) return workspaceName
+    }
+
+    return undefined
+  }
+  const ts = ctx.ts
+
+  if (ts !== null && typeof ts.resolveTypeReferenceDirective === 'function') {
+    try {
+      const result: unknown = ts.resolveTypeReferenceDirective(name, path, ctx.parsed(config).options, ts.sys)
+      const resolved =
+        isRecord(result) && isRecord(result.resolvedTypeReferenceDirective)
+          ? result.resolvedTypeReferenceDirective.resolvedFileName
+          : undefined
+
+      if (typeof resolved === 'string') return holding(resolved, false)
+    } catch {
+      // Then pawl's own reading selects it.
+    }
+  }
+
+  const roots = resolution.typeRoots ?? ancestors(dirname(config)).map(dir => join(dir, 'node_modules', '@types'))
+
+  for (const root of roots) {
+    const candidate = join(root, folder)
+
+    if (!existsSync(candidate)) continue
+
+    // A type root in the repo holds the package itself; one in node_modules links to it.
+    return holding(candidate, true) ?? (ctx.byName.has(typesName) ? typesName : undefined)
+  }
+
+  // Then the name itself, as a package, and its `@types` package by name.
+  return [name, typesName].find(candidate => ctx.byName.has(candidate))
+}
+
 /** What a traversal has read so far, shared with what reads after it, against its limits. */
 interface Budget {
   reads: number
@@ -1481,14 +1550,19 @@ const traverse = (
     // A package a tsconfig's `types` lists is loaded into each of its files, as a reference directive is.
     const loaded: Import[] = typed.has(config)
       ? []
-      : ctx.resolution(config).types.map(specifier => ({ specifier, usage: 'static' }))
+      : ctx.resolution(config).types.map(specifier => ({ specifier, usage: 'static', typeReference: true }))
 
     typed.add(config)
 
     for (const written of [...importsIn(read.text, read.code), ...loaded]) {
       // A `#` import the package.json maps to a package, as `"#core": "@a/core"`, imports that package.
       const mapped = written.specifier.startsWith('#') ? importsPackage(ctx, file, written) : undefined
-      const found = mapped === undefined ? written : { ...written, specifier: mapped }
+      // A type reference names the package TypeScript selects for it, as `@types/custom` for `custom`.
+      const selected = written.typeReference === true ? typeReferencePackage(ctx, file, written.specifier) : undefined
+
+      if (written.typeReference === true && selected === undefined) continue
+
+      const found = { ...written, specifier: selected ?? mapped ?? written.specifier }
       const { specifier, usage } = found
 
       // A relative import leads to the file TypeScript resolves it to, followed like any other.

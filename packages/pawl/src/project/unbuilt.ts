@@ -1157,6 +1157,25 @@ const relativeImports = (ctx: Context, file: string, code: string): string[] =>
     return next !== undefined && CODE.test(next) ? [next] : []
   })
 
+/**
+ * The file a tsconfig `paths` entry maps an import of a workspace package to, when that file is
+ * outside the package: TypeScript reads `paths` before `node_modules`, so such an import is one of
+ * that file, not of the package. Undefined when no entry maps it, none of its targets exists, or
+ * the one that does is in the package, as an alias to its source is.
+ */
+const pathsElsewhere = (ctx: Context, file: string, specifier: string, workspace: Workspace): string | undefined => {
+  const resolution = ctx.resolution(ctx.owner(join(ctx.root, file)))
+  const target = pathTargets(resolution.paths, specifier)
+    .map(path => fileAt(resolve(resolution.pathsBase, path)))
+    .find(found => found !== undefined)
+
+  if (target === undefined) return undefined
+
+  const below = toPosix(relative(join(ctx.root, workspace.dir), target))
+
+  return below.startsWith('../') || below === '..' || isAbsolute(below) ? target : undefined
+}
+
 /** What a traversal has read so far, shared with what reads after it, against its limits. */
 interface Budget {
   reads: number
@@ -1201,6 +1220,7 @@ const traverse = (
   visit: (file: string, found: Import, name: string, workspace: Workspace) => void
 ): 'done' | 'capped' | 'unknown' => {
   const follow = aliasFollower(ctx)
+  const canonicalRoot = canonicalPath(ctx.root)
   const queue = [...roots]
   const seen = new Set(queue)
 
@@ -1226,7 +1246,11 @@ const traverse = (
       const workspace = ctx.byName.get(name)
 
       if (workspace) {
-        if (consumes(ctx, file, workspace, specifier)) visit(file, found, name, workspace)
+        // TypeScript reads paths first: an alias with the package's name for a file outside it is that file.
+        const local = pathsElsewhere(ctx, file, specifier, workspace)
+
+        if (local !== undefined) followed.push(repoFile(canonicalRoot, local))
+        else if (consumes(ctx, file, workspace, specifier)) visit(file, found, name, workspace)
 
         continue
       }

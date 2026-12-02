@@ -1300,3 +1300,63 @@ describe('a tsconfig that extends a package', () => {
     expect(both(root)).toEqual(same([]))
   })
 })
+
+describe('a paths alias with the name of a workspace package', () => {
+  const PACKAGES_HERE = ['packages/core', 'packages/util', 'packages/app']
+  const ignored = makeIgnore(['**/fixtures/**'])
+  const files = (helper: string, target: string, built = true): Files => ({
+    'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT },
+    ...(built ? BUILT : {}),
+    'packages/util/package.json': { name: '@a/util', type: 'module', exports: TYPED_EXPORT },
+    'packages/app/package.json': {
+      name: 'app',
+      type: 'module',
+      dependencies: { '@a/core': 'workspace:*', '@a/util': 'workspace:*' }
+    },
+    'packages/app/tsconfig.json': {
+      compilerOptions: { strict: true, module: 'nodenext', paths: { '@a/core': [target] } }
+    },
+    'packages/app/src/entry.ts': "import { x } from '@a/core'\n\nexport const y = x\n",
+    'packages/app/src/a.ts': 'export const a = 1\n',
+    [`packages/app/${helper}`]: "export { x } from '@a/util'\n"
+  })
+  const run = (root: string, typescript: null | undefined) => {
+    const whole = unbuiltWorkspacePackages(root, PACKAGES_HERE, typescript, undefined, { ignored })
+    const narrowed = importedBy(root, ['packages/app/src/entry.ts'], whole, PACKAGES_HERE, undefined, typescript, {
+      ignored
+    })
+
+    return { whole: summary(whole), narrowed: narrowed.map(entry => entry.name) }
+  }
+  const bothRuns = (root: string) => {
+    const fallback = run(root, null)
+
+    linkTypescript(root)
+
+    return { fallback, typescript: run(root, undefined) }
+  }
+
+  it.each([
+    ['a checked file', 'src/helper.ts'],
+    ['an ignored file', 'fixtures/helper.ts']
+  ])('leads to the local file it maps to, %s, not to the package', (_, helper) => {
+    const root = pair(files(helper, `./${helper}`), { 'packages/app/node_modules/@a/core': 'packages/core' })
+    const expected = { whole: [['@a/util', ['@a/util']]], narrowed: ['@a/util'] }
+
+    expect(bothRuns(root)).toEqual({ fallback: expected, typescript: expected })
+  })
+
+  it("is the package when it maps to the package's own source, which needs no build", () => {
+    const root = pair(
+      {
+        // Not built: the alias leads to the source, which TypeScript reads instead.
+        ...files('src/helper.ts', '../core/src/index.ts', false),
+        'packages/app/src/helper.ts': 'export const h = 1\n'
+      },
+      {}
+    )
+    const expected = { whole: [], narrowed: [] }
+
+    expect(bothRuns(root)).toEqual({ fallback: expected, typescript: expected })
+  })
+})

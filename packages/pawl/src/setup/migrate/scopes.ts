@@ -65,16 +65,28 @@ const patterns = (value: unknown): string[] => {
 /** Keys of a scoped entry that set up how files are read. Pawl sets parsers, globals and plugin settings itself. */
 const READING_KEYS = ['languageOptions', 'settings', 'processor', 'language'] as const
 
+/** Extensions of files a processor lints code blocks inside, as `README.md/0.js`. */
+const PROCESSED = new Set(['md', 'mdx', 'markdown', 'vue', 'svelte', 'astro', 'html', 'htm'])
+
+/**
+ * A path part that names a file rather than a folder: a glob with an extension, such as `*.md`, or
+ * a name with a processor's extension, such as `README.md`. A folder such as `.config` or `v1.2` is not one.
+ */
+const isFilePart = (part: string): boolean => {
+  const dot = part.lastIndexOf('.')
+  const extension = part.slice(dot + 1)
+
+  // A leading dot alone starts a folder name, not an extension.
+  if (dot < 1 || !/^[a-z0-9]+$/i.test(extension)) return false
+
+  return part.includes('*') || PROCESSED.has(extension.toLowerCase())
+}
+
 /**
  * An ignore pattern that only names code blocks inside other files, such as `**\/*.md/*.ts`: a
- * folder part that ends in a file extension. Pawl lints those blocks with its own packs.
+ * part followed by more of the path that names a file. Pawl lints those blocks with its own packs.
  */
-const isVirtual = (pattern: string): boolean =>
-  pattern
-    .replace(/^!/, '')
-    .split('/')
-    .slice(0, -1)
-    .some(part => /\.[a-z]+$/i.test(part))
+const isVirtual = (pattern: string): boolean => pattern.replace(/^!/, '').split('/').slice(0, -1).some(isFilePart)
 
 /** A folder name that is a plain path, so it can start a pawl glob as it is. */
 const PLAIN_BASE = /^[\w@.+-]+(\/[\w@.+-]+)*$/

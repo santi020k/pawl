@@ -782,6 +782,69 @@ describe('workspace packages whose types are not built', () => {
     }, 60_000)
   })
 
+  describe('are resolved in the mode TypeScript uses for the importing file', () => {
+    const dirsHere = ['apps/web', 'packages/core', 'packages/ui']
+    // import conditions lead to source; require conditions to a declaration file not built yet.
+    const dual = { '.': { import: './src/index.ts', require: { types: './dist/index.d.cts' } } }
+    const consumer = (web: Record<string, unknown>, module = 'nodenext'): string[] => {
+      const root = workspace({
+        'tsconfig.json': {
+          compilerOptions: { strict: true, module, moduleResolution: module === 'preserve' ? 'bundler' : module }
+        },
+        'apps/web/package.json': {
+          name: '@acme/web',
+          private: true,
+          dependencies: { '@acme/core': 'workspace:*' },
+          ...web
+        },
+        'packages/core/package.json': { name: '@acme/core', exports: dual }
+      })
+
+      mkdirSync(join(root, 'apps/web/node_modules/@acme'), { recursive: true })
+      symlinkSync(join(root, 'packages/core'), join(root, 'apps/web/node_modules/@acme/core'))
+      linkTypescript(root)
+
+      return unbuiltWorkspacePackages(root, dirsHere).map(entry => entry.name)
+    }
+
+    it('import for an ESM consumer, which reads the source', () => {
+      expect(consumer({ type: 'module' })).toEqual([])
+    })
+
+    it('require for a CommonJS consumer, which needs the build', () => {
+      expect(consumer({})).toEqual(['@acme/core'])
+    })
+
+    it('import under bundler resolution, whatever the package type', () => {
+      expect(consumer({}, 'preserve')).toEqual([])
+    })
+
+    it('by the extension of a scanned file: .mts imports, .cts requires', () => {
+      const root = workspace({
+        'package.json': { name: 'repo', private: true, type: 'module' },
+        'tsconfig.json': { compilerOptions: { strict: true, module: 'nodenext', moduleResolution: 'nodenext' } },
+        // A local package in the repo with a different entry for each mode.
+        'lib/dual/package.json': {
+          name: '@local/dual',
+          exports: { '.': { import: './esm.ts', require: './cjs.ts' } }
+        },
+        'lib/dual/esm.ts': "import { core } from '@acme/core'\n\nexport const value = core\n",
+        'lib/dual/cjs.ts': 'export const value = 1\n',
+        'src/entry.mts': "import { value } from '@local/dual'\n\nexport const out = value\n",
+        'src/entry.cts': "import { value } from '@local/dual'\n\nexport const out = value\n"
+      })
+
+      mkdirSync(join(root, 'node_modules/@local'), { recursive: true })
+      symlinkSync(join(root, 'lib/dual'), join(root, 'node_modules/@local/dual'))
+      linkTypescript(root)
+
+      const unbuilt = unbuiltWorkspacePackages(root, dirsHere)
+
+      expect(importedBy(root, ['src/entry.mts'], unbuilt, dirsHere).map(entry => entry.name)).toEqual(['@acme/core'])
+      expect(importedBy(root, ['src/entry.cts'], unbuilt, dirsHere)).toEqual([])
+    })
+  })
+
   it('are reached through a built workspace package that depends on one', () => {
     const packages = ['apps/web', 'packages/core', 'packages/ui', 'packages/kit']
     const root = workspace({

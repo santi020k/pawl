@@ -11,7 +11,7 @@ import { eslintPlan } from '../src/engines/eslint/plan.ts'
 import { oxlint as oxlintEngine } from '../src/engines/oxlint/engine.ts'
 import { mergeLayers } from '../src/index.ts'
 import { loadProject } from '../src/policy/project.ts'
-import { declaredTypes, importedBy, unbuiltWorkspacePackages } from '../src/project/unbuilt.ts'
+import { canonicalPath, declaredTypes, importedBy, repoFile, unbuiltWorkspacePackages } from '../src/project/unbuilt.ts'
 import { doctor } from '../src/report/doctor.ts'
 import { pluginRoot } from './fixtures/eslint/plugins.ts'
 import { link, project, write } from './helpers.ts'
@@ -513,8 +513,21 @@ describe('workspace packages whose types are not built', () => {
       ).toEqual(['@acme/core', '@acme/ui'])
     })
 
-    it('through a default condition that points at source', () => {
-      expect(core({ '.': { import: './src/index.ts', types: './dist/index.d.ts' } })).toEqual(['@acme/ui'])
+    it('through a default condition that points at source, in the mode of the consumer', () => {
+      // apps/web has no type, so it is CommonJS: require and default match, import does not.
+      expect(core({ '.': { require: './src/index.ts', types: './dist/index.d.ts' } })).toEqual(['@acme/ui'])
+      expect(core({ '.': { default: './src/index.ts', types: './dist/index.d.ts' } })).toEqual(['@acme/ui'])
+      expect(core({ '.': { import: './src/index.ts', types: './dist/index.d.ts' } })).toEqual([
+        '@acme/core',
+        '@acme/ui'
+      ])
+      // Under bundler resolution every import is ESM.
+      expect(
+        core(
+          { '.': { import: './src/index.ts', types: './dist/index.d.ts' } },
+          { module: 'preserve', moduleResolution: 'bundler' }
+        )
+      ).toEqual(['@acme/ui'])
       expect(core('./src/index.ts')).toEqual(['@acme/ui'])
     })
 
@@ -782,11 +795,40 @@ describe('workspace packages whose types are not built', () => {
     }, 60_000)
   })
 
+  describe('compare paths in one canonical form', () => {
+    it('so a root spelled through a link still holds its files', () => {
+      // The temporary folder is a link on macOS (/var to /private/var); a link made here works anywhere.
+      const real = project({ 'src/a.ts': 'export const a = 1\n', 'node_modules/x/index.ts': '' })
+      const linked = join(project(), 'linked-root')
+
+      symlinkSync(real, linked, 'junction')
+
+      expect(repoFile(canonicalPath(linked), join(real, 'src/a.ts'))).toBe('src/a.ts')
+      expect(repoFile(canonicalPath(real), join(linked, 'src/a.ts'))).toBe('src/a.ts')
+      expect(repoFile(canonicalPath(real), join(real, 'node_modules/x/index.ts'))).toBeUndefined()
+      expect(repoFile(canonicalPath(real), project())).toBeUndefined()
+      expect(repoFile(canonicalPath(real), real)).toBeUndefined()
+    })
+
+    it('with forward slashes and the path resolved when it does not exist', () => {
+      const root = project()
+      const missing = canonicalPath(join(root, 'missing', 'file.ts'))
+
+      expect(missing.endsWith('/missing/file.ts')).toBe(true)
+      expect(missing.includes('\\')).toBe(false)
+    })
+  })
+
   describe('are resolved in the mode TypeScript uses for the importing file', () => {
     const dirsHere = ['apps/web', 'packages/core', 'packages/ui']
     // import conditions lead to source; require conditions to a declaration file not built yet.
     const dual = { '.': { import: './src/index.ts', require: { types: './dist/index.d.cts' } } }
-    const consumer = (web: Record<string, unknown>, module = 'nodenext'): string[] => {
+    const consumer = (
+      web: Record<string, unknown>,
+      module = 'nodenext',
+      exports: unknown = dual,
+      extra: Record<string, string | object> = {}
+    ): string[] => {
       const root = workspace({
         'tsconfig.json': {
           compilerOptions: { strict: true, module, moduleResolution: module === 'preserve' ? 'bundler' : module }
@@ -797,7 +839,8 @@ describe('workspace packages whose types are not built', () => {
           dependencies: { '@acme/core': 'workspace:*' },
           ...web
         },
-        'packages/core/package.json': { name: '@acme/core', exports: dual }
+        'packages/core/package.json': { name: '@acme/core', exports },
+        ...extra
       })
 
       mkdirSync(join(root, 'apps/web/node_modules/@acme'), { recursive: true })
@@ -809,6 +852,41 @@ describe('workspace packages whose types are not built', () => {
 
     it('import for an ESM consumer, which reads the source', () => {
       expect(consumer({ type: 'module' })).toEqual([])
+    })
+
+    describe('a dual package whose ESM declarations are built and CommonJS ones are not', () => {
+      const built = {
+        '.': { import: { types: './dist/index.d.mts' }, require: { types: './dist/index.d.cts' } }
+      }
+      const declarations = { 'packages/core/dist/index.d.mts': 'export declare const core: number\n' }
+
+      it('needs no build for an ESM consumer, which finds its .d.mts', () => {
+        expect(consumer({ type: 'module' }, 'nodenext', built, declarations)).toEqual([])
+      })
+
+      it('needs the build for a CommonJS consumer, whose .d.cts is missing', () => {
+        expect(consumer({}, 'nodenext', built, declarations)).toEqual(['@acme/core'])
+      })
+
+      it.each([
+        ['ESM', { type: 'module' }, []],
+        ['CommonJS', {}, ['@acme/core']]
+      ])("by pawl's own reading too, in the consumer's mode: %s", (_, web, expected) => {
+        const root = workspace({
+          'apps/web/package.json': {
+            name: '@acme/web',
+            private: true,
+            dependencies: { '@acme/core': 'workspace:*' },
+            ...web
+          },
+          'packages/core/package.json': { name: '@acme/core', exports: built },
+          ...declarations
+        })
+
+        expect(
+          unbuiltWorkspacePackages(root, ['apps/web', 'packages/core', 'packages/ui'], null).map(entry => entry.name)
+        ).toEqual(expected)
+      })
     })
 
     it('require for a CommonJS consumer, which needs the build', () => {

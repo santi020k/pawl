@@ -5,7 +5,7 @@
  */
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { builtinModules, createRequire } from 'node:module'
-import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, normalize, relative, resolve } from 'node:path'
 import type { SetupIssue } from '../types.ts'
 import { toPosix } from '../utils/fs.ts'
 import { isRecord, readJson, readJsonc } from '../utils/json.ts'
@@ -58,13 +58,12 @@ const inside = (entry: string): boolean => !entry.startsWith('../') && entry !==
 /** A TypeScript source file, which TypeScript reads without a build: not a declaration file. */
 const SOURCE = /\.(?:[cm]?ts|tsx)$/
 
-/** The conditions TypeScript matches in `exports` without being told: `types` aside, which is the build. */
-const DEFAULT_CONDITIONS = ['import', 'require', 'node', 'default']
-
 /** The compiler options of a tsconfig that decide where TypeScript reads a package from. */
 interface Resolution {
-  /** The conditions TypeScript matches: its defaults and the tsconfig's `customConditions`. */
-  conditions: Set<string>
+  /** The tsconfig's `customConditions`. */
+  custom: string[]
+  /** Bundler resolution, set or implied by `module: preserve`: every import is ESM. */
+  bundler: boolean
   /** The `paths` entries, with the folder their targets are relative to. */
   paths: Record<string, unknown>
   pathsBase: string
@@ -150,6 +149,8 @@ const configLayers = (
  */
 const configResolution = (file: string, cache: ConfigCache = new Map()): Resolution => {
   let conditions: unknown = []
+  let moduleResolution: unknown
+  let module: unknown
   let paths: Record<string, unknown> = {}
   let pathsDir = dirname(file)
   let baseUrl: string | undefined
@@ -159,6 +160,8 @@ const configResolution = (file: string, cache: ConfigCache = new Map()): Resolut
   // against the folder of the file that sets paths.
   for (const layer of configLayers(file, cache)) {
     if (Array.isArray(layer.options.customConditions)) conditions = layer.options.customConditions
+    if (layer.options.moduleResolution !== undefined) moduleResolution = layer.options.moduleResolution
+    if (layer.options.module !== undefined) module = layer.options.module
     if (isRecord(layer.options.paths)) {
       paths = layer.options.paths
       pathsDir = layer.dir
@@ -172,7 +175,11 @@ const configResolution = (file: string, cache: ConfigCache = new Map()): Resolut
     ? conditions.filter((entry): entry is string => typeof entry === 'string')
     : []
 
-  return { conditions: new Set([...DEFAULT_CONDITIONS, ...custom]), paths, pathsBase }
+  const lower = (value: unknown): string | undefined => (typeof value === 'string' ? value.toLowerCase() : undefined)
+  const bundler =
+    lower(moduleResolution) === 'bundler' || (moduleResolution === undefined && lower(module) === 'preserve')
+
+  return { custom, bundler, paths, pathsBase }
 }
 
 /**
@@ -289,49 +296,57 @@ const pathTargets = (paths: Record<string, unknown>, name: string): string[] => 
   return found === undefined ? [] : found.targets.map(target => target.replaceAll('*', found.match))
 }
 
-/** The folders a package's declared types live in, below the package itself, such as `dist`. */
-const typesFolders = (root: string, dir: string, manifest: unknown): string[] =>
-  declaredTypes(manifest)
-    .map(entry => dirname(entry))
-    .filter(folder => folder !== '.' && inside(folder))
-    .map(folder => join(root, dir, folder))
+/** The declaration file TypeScript reads for a JavaScript path, or the path itself when it is one. */
+const declarationAt = (path: string): string | undefined => {
+  const extension = /\.[cm]?jsx?$/.exec(path)?.[0]
+  const stem = extension === undefined ? path : path.slice(0, -extension.length)
+  const kinds: Readonly<Record<string, string>> = { '.mjs': '.d.mts', '.cjs': '.d.cts' }
+  const kind = (extension === undefined ? undefined : kinds[extension]) ?? '.d.ts'
 
-const within = (path: string, folder: string): boolean => path === folder || path.startsWith(`${folder}${sep}`)
+  return [path, `${stem}${kind}`, `${path}.d.ts`, join(path, 'index.d.ts')].find(
+    candidate => DECLARATION.test(candidate) && existsSync(candidate)
+  )
+}
+
+/** A file TypeScript reads for a path: its source, or a declaration file that exists. */
+const typesAt = (path: string): string | undefined => sourceAt(path) ?? declarationAt(path)
 
 /**
- * TypeScript reads the package's main entry from its source, so it needs no build: the `"."`
- * export resolves, by the conditions TypeScript matches, to a `.ts` file that exists; or the
- * consumer's tsconfig maps the package's name in `paths`, by its exact name or a wildcard pattern,
- * to a source file that exists outside the folders its types are built to. This is pawl's own
- * reading of TypeScript's rules, for when the project's TypeScript cannot be loaded.
+ * TypeScript finds what the consumer imports, so the consumer needs no build: the `"."` export
+ * resolves, by the conditions TypeScript matches, to a source or declaration file that exists; or
+ * the consumer's tsconfig maps the package's name in `paths`, by its exact name or a wildcard
+ * pattern, to one. A declared entry point the consumer does not resolve to does not count. The
+ * conditions are the ones TypeScript matches in the mode of `file`, the importing file: `import`
+ * for ESM, `require` for CommonJS, `node` unless bundler resolution, `default` and the tsconfig's
+ * `customConditions`. This is pawl's own reading of TypeScript's rules, for when the project's
+ * TypeScript cannot be loaded.
  */
 const resolvesToSource = (
   root: string,
   dir: string,
   name: string,
   manifest: unknown,
-  resolution: Resolution
+  resolution: Resolution,
+  file: string
 ): boolean => {
-  const built = typesFolders(root, dir, manifest)
-
-  if (
-    pathTargets(resolution.paths, name).some(target => {
-      const source = sourceAt(resolve(resolution.pathsBase, target))
-
-      return source !== undefined && !built.some(folder => within(source, folder))
-    })
-  )
+  if (pathTargets(resolution.paths, name).some(target => typesAt(resolve(resolution.pathsBase, target)) !== undefined))
     return true
 
   if (!isRecord(manifest)) return false
 
-  const target = exportTarget(mainExport(manifest.exports), resolution.conditions)
+  const conditions = new Set([
+    isEsm(resolution.bundler, file) ? 'import' : 'require',
+    ...(resolution.bundler ? [] : ['node']),
+    'default',
+    ...resolution.custom
+  ])
+  const target = exportTarget(mainExport(manifest.exports), conditions)
 
-  if (target === undefined || target.includes('*') || DECLARATION.test(target) || !SOURCE.test(target)) return false
+  if (target === undefined || target.includes('*')) return false
 
   const path = toPosix(normalize(target))
 
-  return inside(path) && existsSync(join(root, dir, path))
+  return inside(path) && typesAt(join(root, dir, path)) !== undefined
 }
 
 /** The part of TypeScript's API pawl asks where a package resolves, with what it returns read as unknown. */
@@ -375,12 +390,24 @@ const projectTypeScript = (root: string, packages: readonly string[]): TypeScrip
   return undefined
 }
 
-const realPath = (path: string): string => {
+/**
+ * A path in one canonical form, so two spellings of the same file compare equal: the system's own
+ * real path, which on Windows expands 8.3 short names such as `RUNNER~1` and follows junctions,
+ * with forward slashes and, on Windows, a lower-case drive letter. A path that does not exist is
+ * only resolved.
+ */
+export const canonicalPath = (path: string): string => {
+  let real: string
+
   try {
-    return realpathSync(path)
+    real = realpathSync.native(path)
   } catch {
-    return path
+    real = resolve(path)
   }
+
+  const posix = toPosix(real)
+
+  return process.platform === 'win32' ? posix.replace(/^[A-Z]:/, drive => drive.toLowerCase()) : posix
 }
 
 /**
@@ -418,6 +445,18 @@ const packageType = (dir: string): unknown => {
 }
 
 /**
+ * True when TypeScript reads the imports of a file as ESM: always under bundler resolution, else
+ * for `.mts` and `.mjs` files, never for `.cts` and `.cjs`, and for any other file when the nearest
+ * package.json says `type: module`.
+ */
+const isEsm = (bundler: boolean, file: string): boolean => {
+  if (bundler || /\.m[jt]s$/.test(file)) return true
+  if (/\.c[jt]s$/.test(file)) return false
+
+  return packageType(dirname(file)) === 'module'
+}
+
+/**
  * The resolution mode TypeScript uses for an import in a file: ESM, which matches `import`
  * conditions, or CommonJS, which matches `require`. Bundler resolution, which `module: preserve`
  * implies, is always ESM. Otherwise the file's format decides: `.mts` and `.mjs` are ESM, `.cts`
@@ -429,16 +468,11 @@ const resolutionMode = (ts: TypeScriptResolver, options: unknown, file: string):
   const resolution = isRecord(options) ? options.moduleResolution : undefined
   const module = isRecord(options) ? options.module : undefined
 
-  if (
+  const bundler =
     resolution === enumValue(ts.ModuleResolutionKind, 'Bundler', 100) ||
     (resolution === undefined && module === enumValue(ts.ModuleKind, 'Preserve', 200))
-  )
-    return esm
 
-  if (/\.m[jt]s$/.test(file)) return esm
-  if (/\.c[jt]s$/.test(file)) return commonjs
-
-  return packageType(dirname(file)) === 'module' ? esm : commonjs
+  return isEsm(bundler, file) ? esm : commonjs
 }
 
 /** The file TypeScript resolves `name` to from `containingFile`, or undefined when it does not. */
@@ -475,16 +509,12 @@ const parsedOptions = (ts: TypeScriptResolver, file: string): unknown => {
 }
 
 /**
- * TypeScript reads the package from source for this consumer: the file it resolves to exists and
- * is not a declaration file in a folder the package's types are built to.
+ * TypeScript finds what the consumer imports: the file it resolves to exists, source or a
+ * declaration file, built or not. Only a resolution that fails, or a file that is not there, needs
+ * the build; a declared entry point the consumer never resolves to does not.
  */
-const sourceByTypeScript = (resolved: string | undefined, built: readonly string[]): boolean => {
-  if (resolved === undefined || !existsSync(resolved)) return false
-
-  const path = realPath(resolved)
-
-  return !DECLARATION.test(path) || !built.some(folder => within(path, realPath(folder)))
-}
+const resolvedByTypeScriptExists = (resolved: string | undefined): boolean =>
+  resolved !== undefined && existsSync(resolved)
 
 /** Every dependency a package.json names, of every kind. */
 const dependencyNames = (manifest: unknown): string[] => {
@@ -554,10 +584,9 @@ export const unbuiltWorkspacePackages = (
 
   const fromSource = (consumer: string, dir: string, name: string, manifest: unknown): boolean =>
     typescript === null
-      ? resolvesToSource(root, dir, name, manifest, resolutionOf(consumer))
-      : sourceByTypeScript(
-          resolvedByTypeScript(typescript, optionsOf(typescript, consumer), root, consumer, name),
-          typesFolders(root, dir, manifest)
+      ? resolvesToSource(root, dir, name, manifest, resolutionOf(consumer), join(root, consumer, '__pawl_resolve__.ts'))
+      : resolvedByTypeScriptExists(
+          resolvedByTypeScript(typescript, optionsOf(typescript, consumer), root, consumer, name)
         )
 
   return [...consumers.keys()].sort().flatMap(name => {
@@ -651,11 +680,15 @@ const relativeFile = (root: string, from: string, specifier: string): string | u
   return path.startsWith('../') || path === '..' || isAbsolute(path) ? undefined : path
 }
 
-/** A file in the repo as a project path, or undefined when it is outside the root or in node_modules. */
-const repoFile = (root: string, path: string): string | undefined => {
-  const file = toPosix(relative(realPath(root), realPath(path)))
+/**
+ * A file in the repo as a project path, or undefined when it is outside the root or in
+ * node_modules. Both sides are compared in their canonical form; pass the root already in it.
+ */
+export const repoFile = (canonicalRoot: string, path: string): string | undefined => {
+  const file = toPosix(relative(canonicalRoot, canonicalPath(path)))
 
-  if (file === '' || file.startsWith('../') || file === '..' || isAbsolute(file)) return undefined
+  if (file === '' || file.startsWith('../') || file === '..' || isAbsolute(file) || /^[a-z]:/i.test(file))
+    return undefined
 
   return file.split('/').includes('node_modules') ? undefined : file
 }
@@ -698,6 +731,8 @@ const aliasFollower = (
     return dir === '.' ? '' : dir
   }
 
+  const canonicalRoot = canonicalPath(root)
+
   return (file, specifier) => {
     const config = nearestTsconfig(root, folderOf(file))
 
@@ -706,7 +741,7 @@ const aliasFollower = (
 
       const resolved = resolveModule(ts, options.get(config), join(root, file), specifier)
 
-      return resolved === undefined ? undefined : repoFile(root, resolved)
+      return resolved === undefined ? undefined : repoFile(canonicalRoot, resolved)
     }
 
     const name = packageOf(specifier)
@@ -725,7 +760,7 @@ const aliasFollower = (
 
     for (const target of pathTargets(resolution.paths, specifier)) {
       const source = sourceAt(resolve(resolution.pathsBase, target))
-      const found = source === undefined ? undefined : repoFile(root, source)
+      const found = source === undefined ? undefined : repoFile(canonicalRoot, source)
 
       if (found !== undefined) return found
     }

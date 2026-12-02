@@ -4,6 +4,7 @@
  * hands these to its default project (`allowDefaultProject`), within the limits it sets.
  */
 import { type Dirent, existsSync, readdirSync, readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { ESLINT_CONFIG_FILES, OXLINT_CONFIG_FILES, PAWL_CONFIG_FILES } from '../../project/config-files.ts'
 import { toPosix } from '../../utils/fs.ts'
@@ -122,19 +123,36 @@ const projectFiles = (ts: TypeScriptApi, path: string): Set<string> | undefined 
  * TypeScript is looked up from the root, then from each of `others`.
  */
 export const outsideTsconfig = async (root: string, others: readonly string[] = []): Promise<string[]> => {
+  if (rootConfigFiles(root).length === 0) return []
+
+  return outsideWith(root, (await importVia(root, others, 'typescript')).module)
+}
+
+/** The root config files outside every TypeScript project, as `outsideTsconfig` finds them with a loaded TypeScript. */
+const outsideWith = (root: string, typescript: unknown): string[] => {
   const candidates = rootConfigFiles(root)
 
-  if (candidates.length === 0) return []
+  if (candidates.length === 0 || !isTypeScriptApi(typescript)) return []
 
-  const loaded = await importVia(root, others, 'typescript')
-
-  if (!isTypeScriptApi(loaded.module)) return []
-
-  const files = projectFiles(loaded.module, join(root, 'tsconfig.json'))
+  const files = projectFiles(typescript, join(root, 'tsconfig.json'))
 
   if (!files) return []
 
   return candidates.filter(name => !files.has(toPosix(resolve(root, name))))
+}
+
+/**
+ * `outsideTsconfig` without waiting, for an engine's inspection: the project's TypeScript is
+ * required from the root, as Node would load it there. Empty when it cannot be loaded.
+ */
+export const outsideTsconfigSync = (root: string): string[] => {
+  if (rootConfigFiles(root).length === 0) return []
+
+  try {
+    return outsideWith(root, createRequire(join(root, 'package.json'))('typescript'))
+  } catch {
+    return []
+  }
 }
 
 /** The files the default project takes, and the ones past its limit, which are linted untyped. */

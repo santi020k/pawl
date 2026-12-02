@@ -1124,6 +1124,26 @@ describe('root config files that no tsconfig includes', () => {
     expect(outsideTsconfigSync(root)).toEqual(['vitest.config.ts'])
   })
 
+  it('follow imports in the mode TypeScript uses, as a # import under an import condition', async () => {
+    const root = rootConfigs(['src'], ['vite.config.ts', 'vitest.config.ts'])
+
+    write(root, {
+      'package.json': {
+        name: 'root-configs',
+        type: 'module',
+        imports: { '#config': { import: './vite.config.ts', require: './missing.cjs' } }
+      },
+      'tsconfig.json': { compilerOptions: { strict: true, noEmit: true, module: 'nodenext' }, include: ['src'] },
+      'src/index.ts': "import config from '#config'\n\nexport const value = config\n"
+    })
+
+    expect(await outsideTsconfig(root, [pluginRoot])).toEqual(['vitest.config.ts'])
+
+    linkTypescript(root)
+
+    expect(outsideTsconfigSync(root)).toEqual(['vitest.config.ts'])
+  })
+
   it('are none when TypeScript cannot be found to tell', async () => {
     expect(await outsideTsconfig(rootConfigs(['src']))).toEqual([])
   })

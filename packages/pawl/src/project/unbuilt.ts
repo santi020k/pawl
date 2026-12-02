@@ -584,7 +584,7 @@ export const enumValue = (enumeration: unknown, key: string, known: number): num
  * How an import names a module: a static import, export or `/// <reference types>`, an `import()`,
  * a `require()`, or one whose `resolution-mode` attribute asks for ESM or CommonJS.
  */
-export type Usage = 'static' | 'dynamic' | 'require' | 'import-mode' | 'require-mode'
+export type Usage = 'static' | 'dynamic' | 'require' | 'import-mode' | 'require-mode' | 'automatic'
 
 /** One module an import in a file names, and how. */
 interface Import {
@@ -836,6 +836,9 @@ const esmFor = (
   if (usage === 'import-mode') return true
   if (usage === 'require-mode') return false
   if (usage === 'require') return false
+  // A tsconfig `types` entry has no file: TypeScript resolves it as ESM under bundler
+  // resolution only, and with require conditions under Node resolution.
+  if (usage === 'automatic') return kind === 'bundler'
   if (kind === 'bundler') return !commonjs
   if (usage === 'dynamic') return true
   if (/\.m[jt]s$/.test(file)) return true
@@ -1000,12 +1003,22 @@ const resolveTypeReference = (
   ts: TypeScriptResolver,
   options: unknown,
   containingFile: string,
-  name: string
+  name: string,
+  esm: boolean
 ): string | undefined => {
   if (typeof ts.resolveTypeReferenceDirective !== 'function') return undefined
 
   try {
-    const result: unknown = ts.resolveTypeReferenceDirective(name, containingFile, options, ts.sys)
+    const mode = esm ? enumValue(ts.ModuleKind, 'ESNext', 99) : enumValue(ts.ModuleKind, 'CommonJS', 1)
+    const result: unknown = ts.resolveTypeReferenceDirective(
+      name,
+      containingFile,
+      options,
+      ts.sys,
+      undefined,
+      undefined,
+      mode
+    )
     const found =
       isRecord(result) && isRecord(result.resolvedTypeReferenceDirective)
         ? result.resolvedTypeReferenceDirective.resolvedFileName
@@ -1094,7 +1107,7 @@ const resolution = (ctx: Context, file: string, specifier: string, usage: Usage,
     const resolved =
       reference === undefined
         ? resolveModule(ctx.ts, options, path, specifier, esm)
-        : resolveTypeReference(ctx.ts, options, path, reference)
+        : resolveTypeReference(ctx.ts, options, path, reference, esm)
     const accepted =
       resolved !== undefined &&
       existsSync(resolved) &&
@@ -1505,7 +1518,7 @@ const typesPackageName = (name: string): string =>
  * itself. The name of a workspace package, or undefined when the reference selects none in the
  * workspace, as an external `@types` package.
  */
-const typeReferencePackage = (ctx: Context, file: string, name: string): string | undefined => {
+const typeReferencePackage = (ctx: Context, file: string, name: string, usage: Usage): string | undefined => {
   const path = join(ctx.root, file)
   const config = ctx.owner(path)
   const resolution = ctx.resolution(config)
@@ -1523,7 +1536,11 @@ const typeReferencePackage = (ctx: Context, file: string, name: string): string 
 
     return undefined
   }
-  const resolved = ctx.ts === null ? undefined : resolveTypeReference(ctx.ts, ctx.parsed(config).options, path, name)
+  const parsed = ctx.parsed(config)
+  const resolved =
+    ctx.ts === null
+      ? undefined
+      : resolveTypeReference(ctx.ts, parsed.options, path, name, isEsm(ctx, parsed, path, usage))
 
   // TypeScript found it: the package that holds the file. Else pawl's own reading selects one.
   if (resolved !== undefined) return holding(resolved, false)
@@ -1606,7 +1623,7 @@ const traverse = (
     // A package a tsconfig's `types` lists is loaded into each of its files, as a reference directive is.
     const loaded: Import[] = typed.has(config)
       ? []
-      : typeDirectives(ctx, config).map(specifier => ({ specifier, usage: 'static', typeReference: true }))
+      : typeDirectives(ctx, config).map(specifier => ({ specifier, usage: 'automatic', typeReference: true }))
 
     typed.add(config)
 
@@ -1614,7 +1631,8 @@ const traverse = (
       // A `#` import the package.json maps to a package, as `"#core": "@a/core"`, imports that package.
       const mapped = written.specifier.startsWith('#') ? importsPackage(ctx, file, written) : undefined
       // A type reference names the package TypeScript selects for it, as `@types/custom` for `custom`.
-      const selected = written.typeReference === true ? typeReferencePackage(ctx, file, written.specifier) : undefined
+      const selected =
+        written.typeReference === true ? typeReferencePackage(ctx, file, written.specifier, written.usage) : undefined
 
       if (written.typeReference === true && selected === undefined) continue
 

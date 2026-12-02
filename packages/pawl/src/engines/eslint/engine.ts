@@ -5,6 +5,7 @@ import type { SetupIssue } from '../../types.ts'
 import { installedVersion } from '../../utils/semver.ts'
 import { PEER_RANGES } from '../../version.ts'
 import type { Engine, EngineState } from '../engine.ts'
+import { outsideTsconfigSync, splitDefaultProject } from './default-project.ts'
 import { isUntypedToolConfig } from './plan.ts'
 import { eslintInstalled, eslintVersion, runEslint } from './run.ts'
 
@@ -27,13 +28,15 @@ export const unbuiltIssue = (project: Project): SetupIssue | undefined => {
   if (project.detection.workspace.packages.length === 0 || !typedLinting(project)) return undefined
 
   const { root, policy, detection } = project
+  // The root config files past typescript-eslint's default project limit, which ESLint lints untyped.
+  const overflow = new Set(splitDefaultProject(outsideTsconfigSync(root)).untyped)
 
   return issueFor(
     'ESLint',
     workspaceUnbuilt(root, detection.workspace, 'ESLint', {
       ignored: ignoreMatcher(root, policy, detection.ignores),
       // ESLint lints these without types, so their imports read no package's types.
-      untyped: isUntypedToolConfig
+      untyped: file => isUntypedToolConfig(file) || overflow.has(file)
     })
   )
 }

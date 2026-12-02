@@ -1707,3 +1707,52 @@ describe('a conditional # import whose package target does not resolve', () => {
     expect(reachedBoth(root, ['packages/app/src/a.ts'])).toEqual({ fallback: [], typescript: [] })
   })
 })
+
+describe('root config files past the default project limit', () => {
+  // Nine root configs outside every tsconfig: the ninth, i.config.ts, is linted without types.
+  const configs = Object.fromEntries(
+    ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map(name => [`${name}.config.ts`, 'export default {}\n'])
+  )
+  const repo = (extra: Files = {}): string =>
+    pair(
+      {
+        'package.json': { name: 'root', private: true, type: 'module', devDependencies: { '@a/core': 'workspace:*' } },
+        'pnpm-workspace.yaml': 'packages:\n  - packages/*\n',
+        'pawl.config.json': { engine: 'eslint', formatter: 'biome' },
+        'tsconfig.json': { compilerOptions: { strict: true, module: 'nodenext' }, include: ['packages'] },
+        'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT },
+        'packages/app/src/a.ts': 'export const a = 1\n',
+        ...configs,
+        'i.config.ts': "import type { X } from '@a/core'\n\nexport type Y = X\n",
+        ...extra
+      },
+      {}
+    )
+  const unbuiltCodes = async (root: string): Promise<string[]> =>
+    eslintEngine.inspect(await loadProject(root)).issues.map(issue => issue.code)
+
+  it('do not stop ESLint, which lints them without types, for the whole repo or the root scope', async () => {
+    const root = repo()
+
+    link(root, { eslint: true })
+    linkTypescript(root)
+
+    expect(await unbuiltCodes(root)).toEqual([])
+
+    spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: root })
+    spawnSync('git', ['add', '-A'], { cwd: root })
+
+    const result = await check({ root, scope: 'root' })
+
+    expect(result.setup.map(issue => issue.code)).not.toContain('workspace-unbuilt')
+  }, 60_000)
+
+  it('still stop it when a typed file imports one', async () => {
+    const root = repo({ 'packages/app/src/a.ts': "export type { Y } from '../../../i.config.ts'\n" })
+
+    link(root, { eslint: true })
+    linkTypescript(root)
+
+    expect(await unbuiltCodes(root)).toEqual(['workspace-unbuilt'])
+  })
+})

@@ -7,27 +7,8 @@ import { toPosix } from '../../utils/fs.ts'
 import { isRecord } from '../../utils/json.ts'
 import { resolveBin } from '../engine.ts'
 import { BIOME_VERSION } from './config.ts'
+import { BIOME_EXTENSIONS, FORMATTER_OFF_BY_DEFAULT } from './files.ts'
 import { BIOME_BIN, biomeVersion } from './run.ts'
-
-/** The extensions Biome formats. Any other file is given back as it is. */
-export const BIOME_FORMATTED = new Set([
-  '.js',
-  '.jsx',
-  '.mjs',
-  '.cjs',
-  '.ts',
-  '.tsx',
-  '.mts',
-  '.cts',
-  '.json',
-  '.jsonc',
-  '.css',
-  '.graphql',
-  '.gql',
-  '.vue',
-  '.svelte',
-  '.astro'
-])
 
 /** One file to format: where it goes, which picks its language and the config's rules for it, and its text. */
 export interface FormatFileInput {
@@ -104,6 +85,9 @@ const reason = (output: string): string => {
   return text.length > 4000 ? `${text.slice(0, 4000)}...` : text
 }
 
+/** What Biome says when the project's config switches off the formatter for a file's language. */
+const FORMATTER_DISABLED = 'formatter is currently disabled'
+
 const runFormat = (command: BiomeCommand, root: string, path: string, content: string): Promise<string> =>
   new Promise((resolvePromise, reject) => {
     const failed = (detail: string): Error => new Error(`Biome could not format ${path}:\n${reason(detail)}`.trim())
@@ -121,8 +105,13 @@ const runFormat = (command: BiomeCommand, root: string, path: string, content: s
     child.on('close', code => {
       const out = Buffer.concat(stdout).toString('utf8')
 
+      const errors = Buffer.concat(stderr).toString('utf8')
+
       if (code === 0) resolvePromise(out)
-      else reject(failed(Buffer.concat(stderr).toString('utf8') || out || `Biome exited with code ${code}.`))
+      // Biome formats HTML only where biome.json switches its formatter on; elsewhere the text is left alone.
+      else if (FORMATTER_OFF_BY_DEFAULT.has(extname(path).toLowerCase()) && errors.includes(FORMATTER_DISABLED))
+        resolvePromise(content)
+      else reject(failed(errors || out || `Biome exited with code ${code}.`))
     })
     // A Biome that has gone already closes stdin under the write; the exit code says why.
     child.stdin.on('error', () => undefined)
@@ -133,7 +122,8 @@ const runFormat = (command: BiomeCommand, root: string, path: string, content: s
  * Format the text of several files as Biome would leave them in this project, with the Biome config
  * pawl wrote for the policy: its style, and each file's language by its path. For code generators,
  * so what they write needs no formatting run after it. Gives the files back in the same order. A file
- * Biome does not format, such as Markdown or Swift, comes back as it is. Uses the Biome the project
+ * Biome does not format, such as Markdown or Swift, comes back as it is, and so does HTML unless
+ * biome.json switches Biome's HTML formatter on. Uses the Biome the project
  * installed, and warns once when its version is not the one pawl pins. Rejects when Biome is not
  * installed, or with the path of the first file Biome could not format, such as one that does not parse.
  */
@@ -161,7 +151,7 @@ export const formatFiles = async (
   }
   const formatted: FormatFileInput[] = files.map(file => ({ ...file }))
   const pending = files.flatMap((file, index) =>
-    BIOME_FORMATTED.has(extname(file.path).toLowerCase()) ? [{ index, file, root: rootOf(file.path) }] : []
+    BIOME_EXTENSIONS.has(extname(file.path).toLowerCase()) ? [{ index, file, root: rootOf(file.path) }] : []
   )
 
   if (pending.length === 0) return formatted

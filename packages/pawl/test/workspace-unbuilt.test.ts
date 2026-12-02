@@ -1346,6 +1346,41 @@ describe('a paths alias with the name of a workspace package', () => {
     expect(bothRuns(root)).toEqual({ fallback: expected, typescript: expected })
   })
 
+  it.each([
+    ['checked', makeIgnore([])],
+    ['ignored', makeIgnore(['packages/core/src/**'])]
+  ])("leads into the package's own source, %s, whose imports are followed", (_, ignoredHere) => {
+    const root = pair(
+      {
+        ...files('src/helper.ts', '../core/src/index.ts', false),
+        'packages/core/package.json': {
+          name: '@a/core',
+          type: 'module',
+          exports: TYPED_EXPORT,
+          dependencies: { '@a/util': 'workspace:*' }
+        },
+        'packages/core/src/index.ts': "export { x } from '@a/util'\n",
+        'packages/app/src/helper.ts': 'export const h = 1\n'
+      },
+      {}
+    )
+    const runHere = (typescript: null | undefined) => {
+      const whole = unbuiltWorkspacePackages(root, PACKAGES_HERE, typescript, undefined, { ignored: ignoredHere })
+      const narrowed = importedBy(root, ['packages/app/src/entry.ts'], whole, PACKAGES_HERE, undefined, typescript, {
+        ignored: ignoredHere
+      })
+
+      return { whole: summary(whole), narrowed: narrowed.map(entry => entry.name) }
+    }
+    const fallback = runHere(null)
+
+    linkTypescript(root)
+
+    const expected = { whole: [['@a/util', ['@a/util']]], narrowed: ['@a/util'] }
+
+    expect({ fallback, typescript: runHere(undefined) }).toEqual({ fallback: expected, typescript: expected })
+  })
+
   it("is the package when it maps to the package's own source, which needs no build", () => {
     const root = pair(
       {

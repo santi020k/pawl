@@ -1028,3 +1028,34 @@ describe('files the engines ignore', () => {
     expect(eslintEngine.inspect(await loadProject(root)).issues.map(issue => issue.code)).toEqual(['workspace-unbuilt'])
   })
 })
+
+describe('the local imports the whole-repo scan follows', () => {
+  const files = (helper: string): Files => ({
+    'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT },
+    'packages/app/tsconfig.json': { compilerOptions: { strict: true, module: 'nodenext', paths: { '@/*': ['./*'] } } },
+    // With the extension an ESM file under Node resolution needs.
+    'packages/app/src/a.ts': `import { z } from '@/${helper}.js'\n\nexport const y = z\n`,
+    [`packages/app/${helper}.ts`]: "import { x } from '@a/core'\n\nexport const z = x\n"
+  })
+  const ignored = makeIgnore(['**/fixtures/**'])
+
+  it('include an ignored file a checked file imports through a tsconfig alias', () => {
+    const root = pair(files('fixtures/helper'))
+    const fallback = summary(unbuiltWorkspacePackages(root, PACKAGES, null, undefined, { ignored }))
+
+    linkTypescript(root)
+
+    expect({
+      fallback,
+      typescript: summary(unbuiltWorkspacePackages(root, PACKAGES, undefined, undefined, { ignored }))
+    }).toEqual(same([['@a/core', ['@a/core']]]))
+  })
+
+  it('read a file an alias leads to once, when it is checked itself too', () => {
+    const root = pair(files('src/helper'))
+    const unbuilt = unbuiltWorkspacePackages(root, PACKAGES, null, undefined, { ignored })
+
+    expect(summary(unbuilt)).toEqual([['@a/core', ['@a/core']]])
+    expect(both(root)).toEqual(same([['@a/core', ['@a/core']]]))
+  })
+})

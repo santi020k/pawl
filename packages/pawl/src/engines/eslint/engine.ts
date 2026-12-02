@@ -1,5 +1,5 @@
 import type { Project } from '../../policy/project.ts'
-import { unbuiltIssue as issueFor, unbuiltWorkspacePackages } from '../../project/unbuilt.ts'
+import { unbuiltIssue as issueFor, workspaceUnbuilt } from '../../project/unbuilt.ts'
 import type { SetupIssue } from '../../types.ts'
 import { installedVersion } from '../../utils/semver.ts'
 import { PEER_RANGES } from '../../version.ts'
@@ -24,7 +24,7 @@ export const typedLinting = ({ root, policy, detection, tools }: Project): boole
 export const unbuiltIssue = (project: Project): SetupIssue | undefined => {
   if (project.detection.workspace.packages.length === 0 || !typedLinting(project)) return undefined
 
-  return issueFor('ESLint', unbuiltWorkspacePackages(project.root, project.detection.workspace.packages))
+  return issueFor('ESLint', workspaceUnbuilt(project.root, project.detection.workspace))
 }
 
 const inspect = (project: Project): EngineState => {

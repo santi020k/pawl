@@ -1,5 +1,5 @@
 import { OXLINT_CONFIG_FILE } from '../../project/config-files.ts'
-import { unbuiltIssue, unbuiltWorkspacePackages } from '../../project/unbuilt.ts'
+import { unbuiltIssue, workspaceUnbuilt } from '../../project/unbuilt.ts'
 import { PEER_RANGES } from '../../version.ts'
 import type { Engine } from '../engine.ts'
 import { checkOxlintConfig, oxlintContextFor, TYPE_AWARE_PACKAGE, tsgolintInstalled } from './config.ts'
@@ -34,10 +34,11 @@ export const oxlint: Engine = {
     }
 
     // With oxlint-tsgolint, Oxlint's type-aware rules read unbuilt workspace packages as `any`, as
-    // ESLint's do, so it does not run either.
+    // ESLint's do, so it does not run either. Like the language service, oxlint-tsgolint reads the
+    // sources of referenced projects, so the same packages count for both.
     const unbuilt =
       context.typeAware === true && !tsgolintMissing && detection.workspace.packages.length > 0
-        ? unbuiltIssue('Oxlint', unbuiltWorkspacePackages(root, detection.workspace.packages))
+        ? unbuiltIssue('Oxlint', workspaceUnbuilt(root, detection.workspace))
         : undefined
 
     if (unbuilt) issues.push(unbuilt)

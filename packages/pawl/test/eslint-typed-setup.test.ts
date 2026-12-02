@@ -14,18 +14,10 @@ import { loadProject } from '../src/policy/project.ts'
 import { canonicalPath, declaredTypes, importedBy, repoFile, unbuiltWorkspacePackages } from '../src/project/unbuilt.ts'
 import { doctor } from '../src/report/doctor.ts'
 import { pluginRoot } from './fixtures/eslint/plugins.ts'
-import { link, project, write } from './helpers.ts'
+import { link, linkTypescript, project, write } from './helpers.ts'
 
 const CRASHING = '@typescript-eslint/no-unsafe-class-instance-assignment'
 const FLOATING = 'export const later = Promise.resolve(1)\nPromise.resolve(2)\n'
-
-/** Make the fixture's typescript-eslint and TypeScript resolvable from a project, as after an install. */
-const linkTypescript = (root: string): void => {
-  mkdirSync(join(root, 'node_modules'), { recursive: true })
-
-  for (const name of ['typescript', 'typescript-eslint'])
-    symlinkSync(join(pluginRoot, 'node_modules', name), join(root, 'node_modules', name))
-}
 
 const tsRules = (config: readonly Record<string, unknown>[]): Record<string, unknown> => {
   const block = config.find(entry => entry.name === 'pawl/typescript')
@@ -190,10 +182,13 @@ const commitAll = (root: string): void => {
   }
 }
 
+/** The workspace packages the root's own scripts import, which it declares, as pnpm needs. */
+const ROOT_DEPENDENCIES = { '@acme/core': 'workspace:*', '@acme/ui': 'workspace:*', '@acme/kit': 'workspace:*' }
+
 /** A pnpm workspace where apps/web depends on two packages whose types are built to dist. */
 const workspace = (extra: Record<string, string | object> = {}): string =>
   project({
-    'package.json': { name: 'repo', private: true, type: 'module' },
+    'package.json': { name: 'repo', private: true, type: 'module', dependencies: ROOT_DEPENDENCIES },
     'pnpm-workspace.yaml': 'packages:\n  - apps/*\n  - packages/*\n',
     'tsconfig.json': { compilerOptions: { strict: true, noEmit: true }, include: ['apps', 'packages'] },
     'pawl.config.json': { engine: 'eslint', formatter: 'biome' },
@@ -517,10 +512,12 @@ describe('workspace packages whose types are not built', () => {
     })
 
     it('through a default condition that points at source, in the mode of the consumer', () => {
-      // apps/web has no type, so it is CommonJS: require and default match, import does not.
-      expect(core({ '.': { require: './src/index.ts', types: './dist/index.d.ts' } })).toEqual(['@acme/ui'])
-      expect(core({ '.': { default: './src/index.ts', types: './dist/index.d.ts' } })).toEqual(['@acme/ui'])
-      expect(core({ '.': { import: './src/index.ts', types: './dist/index.d.ts' } })).toEqual([
+      const node = { module: 'nodenext' }
+
+      // Under Node resolution apps/web has no type, so it is CommonJS: require and default match, import does not.
+      expect(core({ '.': { require: './src/index.ts', types: './dist/index.d.ts' } }, node)).toEqual(['@acme/ui'])
+      expect(core({ '.': { default: './src/index.ts', types: './dist/index.d.ts' } }, node)).toEqual(['@acme/ui'])
+      expect(core({ '.': { import: './src/index.ts', types: './dist/index.d.ts' } }, node)).toEqual([
         '@acme/core',
         '@acme/ui'
       ])
@@ -706,7 +703,12 @@ describe('workspace packages whose types are not built', () => {
   it('are imported by a file that names one in quotes, with or without a subpath', () => {
     const root = workspace({
       // A dependency of the root, which pawl places by name.
-      'package.json': { name: 'repo', private: true, type: 'module', dependencies: { '@acme/core-extra': '1.0.0' } },
+      'package.json': {
+        name: 'repo',
+        private: true,
+        type: 'module',
+        dependencies: { ...ROOT_DEPENDENCIES, '@acme/core-extra': '1.0.0' }
+      },
       'scripts/a.ts': 'const ui = await import("@acme/ui")\n',
       'scripts/b.md': "import '@acme/core'\n",
       'scripts/c.ts': "// @acme/core-extra is another package\nimport '@acme/core-extra'\n"
@@ -780,7 +782,7 @@ describe('workspace packages whose types are not built', () => {
 
     it('all reached when pawl cannot tell where a bare specifier leads, without TypeScript', () => {
       const root = aliased({
-        'src/entry.ts': "import { thing } from 'virtual:unknown'\n\nexport const value = thing\n"
+        'src/entry.ts': "import { thing } from 'unknown-package'\n\nexport const value = thing\n"
       })
       const unbuilt = unbuiltWorkspacePackages(root, dirsHere)
 
@@ -969,6 +971,7 @@ describe('workspace packages whose types are not built', () => {
         ['CommonJS', {}, ['@acme/core']]
       ])("by pawl's own reading too, in the consumer's mode: %s", (_, web, expected) => {
         const root = workspace({
+          'tsconfig.json': { compilerOptions: { strict: true, module: 'nodenext' } },
           'apps/web/package.json': {
             name: '@acme/web',
             private: true,
@@ -995,7 +998,7 @@ describe('workspace packages whose types are not built', () => {
 
     it('by the extension of a scanned file: .mts imports, .cts requires', () => {
       const root = workspace({
-        'package.json': { name: 'repo', private: true, type: 'module' },
+        'package.json': { name: 'repo', private: true, type: 'module', dependencies: ROOT_DEPENDENCIES },
         'tsconfig.json': { compilerOptions: { strict: true, module: 'nodenext', moduleResolution: 'nodenext' } },
         // A local package in the repo with a different entry for each mode.
         'lib/dual/package.json': {
@@ -1029,6 +1032,7 @@ describe('workspace packages whose types are not built', () => {
         dependencies: { '@acme/core': 'workspace:*' }
       },
       'packages/kit/dist/index.d.ts': "export * from '@acme/core'\n",
+      'packages/kit/src/index.ts': "export * from '@acme/core'\n",
       'scripts/uses-kit.ts': "import { core } from '@acme/kit'\n\nexport const value = core\n"
     })
     const unbuilt = unbuiltWorkspacePackages(root, packages)

@@ -868,11 +868,16 @@ const nearestPackageType = (dir: string): unknown => {
   }
 }
 
+/** A file that can hold JSX, whose text the scan of imports leaves out. */
+const JSX_FILE = /\.[jt]sx$/
+
 /** How one import in a file names a module, and the module it names. */
 export interface ModuleImport {
   specifier: string
   /** Whether TypeScript reads it as ESM under the given options (see `importIsEsm`). */
   usage: Usage
+  /** A `/// <reference types>` directive: a type reference, not a module. */
+  typeReference?: boolean
 }
 
 /**
@@ -880,8 +885,8 @@ export interface ModuleImport {
  * paths its `/// <reference path>` directives name, as written. The scan both the unbuilt check
  * and other readers of a module graph share.
  */
-export const fileImports = (text: string): { modules: ModuleImport[]; references: string[] } => ({
-  modules: importsIn(text, codeOf(text, { specifiersOnly: true })),
+export const fileImports = (text: string, path = ''): { modules: ModuleImport[]; references: string[] } => ({
+  modules: importsIn(text, codeOf(text, { specifiersOnly: true, jsx: JSX_FILE.test(path) })),
   references: leadingDirectives(text).flatMap(directive => {
     const path = REFERENCE.test(directive) ? REFERENCE_PATH.exec(directive)?.[1] : undefined
 
@@ -1423,7 +1428,7 @@ const readCode = (ctx: Context, file: string): { text: string; code: string } | 
   try {
     const text = readFileSync(join(ctx.root, file), 'utf8')
 
-    return { text, code: codeOf(text, { specifiersOnly: true }) }
+    return { text, code: codeOf(text, { specifiersOnly: true, jsx: JSX_FILE.test(file) }) }
   } catch {
     return undefined
   }
@@ -1542,7 +1547,21 @@ const typesPackageName = (name: string): string =>
  * itself. The name of a workspace package, or undefined when the reference selects none in the
  * workspace, as an external `@types` package.
  */
-const typeReferencePackage = (ctx: Context, file: string, name: string, usage: Usage): string | undefined => {
+const typeReferencePackage = (
+  ctx: Context,
+  file: string,
+  name: string,
+  usage: Usage
+): { name: string } | { file: string } | undefined => {
+  const canonicalRoot = canonicalPath(ctx.root)
+  // A workspace package by name, or a file of the repo outside every one, as a local type package is.
+  const selection = (workspaceName: string | undefined, path: string | undefined) => {
+    if (workspaceName !== undefined) return { name: workspaceName }
+
+    const local = path === undefined ? undefined : repoFile(canonicalRoot, path)
+
+    return local === undefined ? undefined : { file: local }
+  }
   const path = join(ctx.root, file)
   const config = ctx.config(path)
   const resolution = ctx.resolution(config)
@@ -1566,8 +1585,8 @@ const typeReferencePackage = (ctx: Context, file: string, name: string, usage: U
       ? undefined
       : resolveTypeReference(ctx.ts, parsed.options, path, name, isEsm(ctx, parsed, path, usage))
 
-  // TypeScript found it: the package that holds the file. Else pawl's own reading selects one.
-  if (resolved !== undefined) return holding(resolved, false)
+  // TypeScript found it: the package that holds the file, else that file. Else pawl's own reading selects one.
+  if (resolved !== undefined) return selection(holding(resolved, false), resolved)
 
   const roots = typeRootsOf(config, resolution)
 
@@ -1576,12 +1595,18 @@ const typeReferencePackage = (ctx: Context, file: string, name: string, usage: U
 
     if (!existsSync(candidate)) continue
 
-    // A type root in the repo holds the package itself; one in node_modules links to it.
-    return holding(candidate, true) ?? (ctx.byName.has(typesName) ? typesName : undefined)
+    // A type root in the repo holds the package itself; one in node_modules links to it. A local
+    // type package that is no workspace package is read through its own entry, as a folder is.
+    return selection(
+      holding(candidate, true) ?? (ctx.byName.has(typesName) ? typesName : undefined),
+      fileAt(candidate, resolution.moduleSuffixes)
+    )
   }
 
   // Then the name itself, as a package, and its `@types` package by name.
-  return [name, typesName].find(candidate => ctx.byName.has(candidate))
+  const named = [name, typesName].find(candidate => ctx.byName.has(candidate))
+
+  return named === undefined ? undefined : { name: named }
 }
 
 /** What a traversal has read so far, shared with what reads after it, against its limits. */
@@ -1669,9 +1694,16 @@ const traverse = (
 
       if (written.typeReference === true && selected === undefined) continue
 
+      // A local type package, as `types/custom/index.d.ts`: its declaration is read, ignored or not.
+      if (selected !== undefined && 'file' in selected) {
+        followed.push(selected.file)
+
+        continue
+      }
+
       const found: Import =
         written.typeReference === true && selected !== undefined
-          ? { ...written, specifier: selected, reference: written.specifier }
+          ? { ...written, specifier: selected.name, reference: written.specifier }
           : { ...written, specifier: mapped ?? written.specifier }
       const { specifier, usage, reference } = found
 

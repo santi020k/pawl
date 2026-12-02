@@ -2078,3 +2078,54 @@ describe('a file two tsconfigs could own', () => {
     expect({ fallback, typescript: run(undefined) }).toEqual({ fallback: expected, typescript: expected })
   })
 })
+
+describe('a local type package', () => {
+  const ignored = makeIgnore(['**/types/**'])
+  const files = (app: Files): Files => ({
+    'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT },
+    'packages/app/types/custom/index.d.ts': "export { x } from '@a/core'\n",
+    ...app
+  })
+  const run = (root: string) => {
+    const scan = (typescript: null | undefined) => {
+      const whole = unbuiltWorkspacePackages(root, PACKAGES, typescript, undefined, { ignored })
+      const narrowed = importedBy(root, ['packages/app/src/a.ts'], whole, PACKAGES, undefined, typescript, { ignored })
+
+      return { whole: summary(whole), narrowed: narrowed.map(entry => entry.name) }
+    }
+    const fallback = scan(null)
+
+    linkTypescript(root)
+
+    return { fallback, typescript: scan(undefined) }
+  }
+  const expected = { whole: [['@a/core', ['@a/core']]], narrowed: ['@a/core'] }
+
+  it.each([
+    ['types entry', { types: ['custom'] }, 'export const a = 1\n'],
+    ['reference directive', {}, '/// <reference types="custom" />\nexport const a = 1\n']
+  ])('is read for what its declaration imports, by a %s', (_, types, source) => {
+    const root = pair(
+      files({
+        'packages/app/tsconfig.json': {
+          compilerOptions: { strict: true, module: 'nodenext', typeRoots: ['./types'], ...types }
+        },
+        'packages/app/src/a.ts': source
+      })
+    )
+
+    expect(run(root)).toEqual({ fallback: expected, typescript: expected })
+  })
+})
+
+describe('JSX text in a .tsx file', () => {
+  it('is no import, as code shown in a <pre>', () => {
+    const root = pair({
+      'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT },
+      'packages/app/src/a.ts': 'export const a = 1\n',
+      'packages/app/src/view.tsx': "export const View = () => <pre>require('@a/core')</pre>\n"
+    })
+
+    expect(both(root)).toEqual(same([]))
+  })
+})

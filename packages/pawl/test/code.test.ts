@@ -77,3 +77,50 @@ describe('regular expressions and division', () => {
     }
   )
 })
+
+describe('the JSX of a .tsx or .jsx file', () => {
+  const jsx = (text: string): string => codeOf(text, { jsx: true })
+
+  it('is text, as an example of code in a <pre>', () => {
+    const text = "export const View = () => <pre>require('@a/core')</pre>\n"
+
+    expect(jsx(text)).not.toContain("require('@a/core')")
+    expect(jsx(text)).toHaveLength(text.length)
+  })
+
+  it('keeps its {} expressions, at any depth, and blanks its string attributes', () => {
+    const text = [
+      'export const View = () => (',
+      '  <div>',
+      "    <span>{import('kept')}</span>",
+      "    <p>text from 'blanked'</p>",
+      '    <Foo label="attr" load={() => require(\'also-kept\')} />',
+      "    <>{<b>{import('deep')}</b>}</>",
+      '  </div>',
+      ')',
+      "import { after } from 'after'",
+      ''
+    ].join('\n')
+    const code = jsx(text)
+
+    for (const kept of ["import('kept')", "require('also-kept')", "import('deep')", "import { after } from 'after'"])
+      expect(code).toContain(kept)
+    for (const blanked of ["from 'blanked'", 'attr']) expect(code).not.toContain(blanked)
+  })
+
+  it('is no comparison or type argument, nor a generic arrow function', () => {
+    for (const text of [
+      'const y = foo<Bar>(x)\n',
+      'const less = a < b && c > d\n',
+      "const id = <T,>(x: T) => x\nimport { a } from 'b'\n",
+      "const id = <T extends object>(x: T) => x\nimport { a } from 'b'\n"
+    ])
+      expect(jsx(text)).toBe(text)
+  })
+
+  it('is code in a .ts file, which has no JSX', () => {
+    const text = 'const y = <Bar>value\n'
+
+    expect(codeOf(text)).toBe(text)
+  })
+})

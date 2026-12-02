@@ -7,7 +7,7 @@ import { type Dirent, existsSync, readdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { ESLINT_CONFIG_FILES, OXLINT_CONFIG_FILES, PAWL_CONFIG_FILES } from '../../project/config-files.ts'
-import { enumValue, fileImports, importIsEsm, typeDirectiveNames } from '../../project/unbuilt.ts'
+import { canonicalPath, enumValue, fileImports, importIsEsm, typeDirectiveNames } from '../../project/unbuilt.ts'
 import { ancestors, toPosix } from '../../utils/fs.ts'
 import { isRecord } from '../../utils/json.ts'
 import { importVia } from './load.ts'
@@ -95,18 +95,21 @@ const PROGRAM_FILE_LIMIT = 20_000
 const importedFiles = (ts: TypeScriptApi, roots: readonly string[], options: unknown, root: string): Set<string> => {
   const found = new Set<string>()
   const resolveName = ts.resolveModuleName
+  const resolveReference = ts.resolveTypeReferenceDirective
 
   if (typeof resolveName !== 'function') return found
 
   const esmMode = enumValue(ts.ModuleKind, 'ESNext', 99)
   const commonjsMode = enumValue(ts.ModuleKind, 'CommonJS', 1)
+  // Every path in one canonical form, as the unbuilt check compares them: 8.3 names, separators and drive letters.
+  const canonicalRoot = canonicalPath(root)
   const inRepo = (file: string): boolean => {
-    const below = toPosix(relative(root, file))
+    const below = toPosix(relative(canonicalRoot, file))
 
     return !below.startsWith('../') && !isAbsolute(below) && !below.split('/').includes('node_modules')
   }
   const queue = [...roots]
-  const seen = new Set(queue.map(file => toPosix(resolve(file))))
+  const seen = new Set(queue.map(file => canonicalPath(file)))
 
   for (const file of queue) {
     if (seen.size > PROGRAM_FILE_LIMIT) break
@@ -115,11 +118,25 @@ const importedFiles = (ts: TypeScriptApi, roots: readonly string[], options: unk
 
     if (text === undefined) continue
 
-    const { modules, references } = fileImports(text)
+    const { modules, references } = fileImports(text, file)
     const next = [
-      ...modules.flatMap(({ specifier, usage }) => {
+      ...modules.flatMap(({ specifier, usage, typeReference }) => {
         try {
           const mode = importIsEsm(ts, options, file, usage) ? esmMode : commonjsMode
+
+          // A `/// <reference types>` directive is a type reference, resolved as TypeScript resolves those.
+          if (typeReference === true) {
+            if (typeof resolveReference !== 'function') return []
+
+            const result: unknown = resolveReference(specifier, file, options, ts.sys, undefined, undefined, mode)
+            const reference =
+              isRecord(result) && isRecord(result.resolvedTypeReferenceDirective)
+                ? result.resolvedTypeReferenceDirective.resolvedFileName
+                : undefined
+
+            return typeof reference === 'string' ? [reference] : []
+          }
+
           const result: unknown = resolveName(specifier, file, options, ts.sys, undefined, undefined, mode)
           const module = isRecord(result) && isRecord(result.resolvedModule) ? result.resolvedModule : undefined
 
@@ -131,7 +148,7 @@ const importedFiles = (ts: TypeScriptApi, roots: readonly string[], options: unk
       ...references.map(path => resolve(dirname(file), path))
     ]
 
-    for (const path of next.map(entry => toPosix(resolve(entry)))) {
+    for (const path of next.map(entry => canonicalPath(resolve(entry)))) {
       if (seen.has(path) || !inRepo(path) || !existsSync(path)) continue
 
       seen.add(path)
@@ -206,7 +223,7 @@ const projectFiles = (ts: TypeScriptApi, path: string, root: string): Set<string
     // The type packages the program loads by itself are inputs too, as `types: ['custom']` is.
     const roots = [...named, ...automaticTypeFiles(ts, config, parsed.options)]
 
-    for (const file of roots) files.add(toPosix(resolve(file)))
+    for (const file of roots) files.add(canonicalPath(resolve(file)))
 
     // A file a root file imports is in the program too, as `src/index.ts` importing `../vite.config.ts`.
     for (const file of importedFiles(ts, roots, parsed.options, root)) files.add(file)
@@ -247,7 +264,7 @@ const outsideWith = (root: string, typescript: unknown): string[] => {
 
   if (!files) return []
 
-  return candidates.filter(name => !files.has(toPosix(resolve(root, name))))
+  return candidates.filter(name => !files.has(canonicalPath(resolve(root, name))))
 }
 
 /**

@@ -32,25 +32,36 @@ const WORD = /[\w$]/
 /** A run of text with every character but line ends turned into a space, so offsets and lines stay. */
 const blank = (text: string): string => text.replace(/[^\n]/g, ' ')
 
-/** An open `${}` of a template literal: how many braces of its own are open, and whether its template is kept. */
-interface Interpolation {
-  depth: number
-  keep: boolean
-}
+/**
+ * An open `{}` the scan reads as code inside something else: a `${}` of a template literal, with
+ * whether that template is kept, or a JSX expression, with where the JSX goes on after it and how
+ * many of its elements are open. Each counts the braces of its own that are open.
+ */
+type Frame =
+  | { kind: 'template'; depth: number; keep: boolean }
+  | { kind: 'jsx'; depth: number; back: 'tag' | 'children'; elements: number }
+
+/** The start of a JSX element's name, or `>` for a fragment. */
+const JSX_START = /[A-Za-z_$>]/
 
 /**
  * The code of a file with what cannot import anything blanked out: comments, the text of regular
  * expressions, and the literal text of template literals, except a template that `import(` or
  * `require(` takes as its specifier. The `${}` expressions of a template stay code, however deep
- * templates nest inside them: a stack keeps each open one and the braces open in it. A single
- * linear pass that reads quoted strings as they are, so a `//`, a brace or a quote in a string or
- * a comment is not mistaken for code. A string ends at its line's end, so a quote the pass
- * misreads costs one line at most. With `specifiersOnly`, as a scan of imports asks, the text of a
- * string blanks too, unless it is a module specifier or a `resolution-mode` word. Whether a string
- * or template names a module is decided by the tokens before it, past whitespace and comments:
- * `from`, `import`, or `import(` and `require(`, so a comment in between changes nothing.
+ * templates nest inside them: a stack keeps each open one and the braces open in it. With `jsx`, as
+ * for a `.tsx` or `.jsx` file, the text of JSX elements and their string attributes blanks too,
+ * while their `{}` expressions stay code, at any depth. A single linear pass that reads quoted
+ * strings as they are, so a `//`, a brace or a quote in a string or a comment is not mistaken for
+ * code. A string ends at its line's end, so a quote the pass misreads costs one line at most. With
+ * `specifiersOnly`, as a scan of imports asks, the text of a string blanks too, unless it is a
+ * module specifier or a `resolution-mode` word. Whether a string or template names a module, a
+ * `/` starts a regular expression and a `<` starts JSX is decided by the tokens before it, past
+ * whitespace and comments.
  */
-export const codeOf = (text: string, { specifiersOnly = false }: { specifiersOnly?: boolean } = {}): string => {
+export const codeOf = (
+  text: string,
+  { specifiersOnly = false, jsx = false }: { specifiersOnly?: boolean; jsx?: boolean } = {}
+): string => {
   const parts: string[] = []
   let kept = 0
   // The last two tokens of code, past whitespace and comments: a keyword, a word or one punctuation
@@ -61,9 +72,9 @@ export const codeOf = (text: string, { specifiersOnly = false }: { specifiersOnl
     beforeLast = last
     last = value
   }
-  // A `/` starts a regular expression at the start, after a keyword that begins an expression, and
-  // after punctuation that is not the end of a value. After a name, a number or `)` it divides.
-  const regexAllowed = (): boolean =>
+  // An expression can start here: at the start, after a keyword that begins an expression, and
+  // after punctuation that is not the end of a value. After a name, a number or `)` it cannot.
+  const expressionStarts = (): boolean =>
     last === '' || REGEX_KEYWORDS.has(last) || (!VALUE_END.has(last) && !WORD.test(last.at(-1) ?? ''))
   // Right after `import(` or `require(`, as a module specifier is.
   const inCall = (): boolean => last === '(' && (beforeLast === 'import' || beforeLast === 'require')
@@ -75,18 +86,43 @@ export const codeOf = (text: string, { specifiersOnly = false }: { specifiersOnl
     parts.push(text.slice(kept, from), blank(text.slice(from, to)))
     kept = to
   }
-  const open: Interpolation[] = []
-  // Inside the literal text of a template, from `literal`, and whether that template is kept.
-  let inTemplate = false
+  // `<T,>` and `<T extends U>` in a .tsx file are type parameters, not JSX.
+  const typeParameters = (at: number): boolean => {
+    let end = at + 1
+
+    while (end < text.length && WORD.test(text[end] ?? '')) end++
+    while (end < text.length && /[ \t]/.test(text[end] ?? '')) end++
+
+    return end > at + 1 && (text[end] === ',' || text.startsWith('extends', end))
+  }
+  const open: Frame[] = []
+  // What the pass is reading: code, the literal text of a template, a JSX tag or JSX children.
+  let mode: 'code' | 'template' | 'tag' | 'children' = 'code'
+  // The template being read is kept, from `literal`.
   let keep = false
   let literal = 0
+  // The JSX being read: how many of its elements are open, whether the tag closes one, and where its text starts.
+  let elements = 0
+  let closing = false
+  let textStart = 0
   let index = 0
+  // A JSX element ends: back to code, or to the children of the one it is in.
+  const endElement = (): void => {
+    if (elements === 0) {
+      mode = 'code'
+      // A value: a `/` or `<` after it is an operator.
+      token(')')
+    } else {
+      mode = 'children'
+      textStart = index
+    }
+  }
 
   while (index < text.length) {
     const char = text[index] ?? ''
     const next = text[index + 1]
 
-    if (inTemplate) {
+    if (mode === 'template') {
       if (char === '\\') {
         index += 2
       } else if (char === '`' || (char === '$' && next === '{')) {
@@ -94,11 +130,61 @@ export const codeOf = (text: string, { specifiersOnly = false }: { specifiersOnl
         const to = interpolation ? index + 2 : index
 
         if (!keep) skip(literal, to)
-        if (interpolation) open.push({ depth: 0, keep })
+        if (interpolation) open.push({ kind: 'template', depth: 0, keep })
 
-        inTemplate = false
+        mode = 'code'
         index = to + (interpolation ? 0 : 1)
         token(interpolation ? '{' : '`')
+      } else {
+        index++
+      }
+    } else if (mode === 'tag') {
+      if (char === '"' || char === "'") {
+        // A string attribute is text.
+        let end = index + 1
+
+        while (end < text.length && text[end] !== char) end++
+
+        skip(index + 1, Math.min(end, text.length))
+        index = end + 1
+      } else if (char === '{') {
+        open.push({ kind: 'jsx', depth: 0, back: 'tag', elements })
+        elements = 0
+        mode = 'code'
+        index++
+        token('{')
+      } else if (char === '/' && next === '>') {
+        index += 2
+        endElement()
+      } else if (char === '>') {
+        index++
+
+        if (closing) {
+          elements--
+          endElement()
+        } else {
+          elements++
+          mode = 'children'
+          textStart = index
+        }
+      } else {
+        index++
+      }
+    } else if (mode === 'children') {
+      if (char === '{' || char === '<') {
+        skip(textStart, index)
+
+        if (char === '{') {
+          open.push({ kind: 'jsx', depth: 0, back: 'children', elements })
+          elements = 0
+          mode = 'code'
+          index++
+          token('{')
+        } else {
+          closing = next === '/'
+          mode = 'tag'
+          index += closing ? 2 : 1
+        }
       } else {
         index++
       }
@@ -128,16 +214,30 @@ export const codeOf = (text: string, { specifiersOnly = false }: { specifiersOnl
       token(char)
     } else if (char === '`') {
       keep = inCall()
-      inTemplate = true
+      mode = 'template'
       index++
       literal = index
     } else if (char === '}' && open.length > 0 && open.at(-1)?.depth === 0) {
-      // The end of a `${}`: back to the literal text of its template.
-      keep = open.pop()?.keep ?? false
-      inTemplate = true
+      const frame = open.pop()
+
       index++
-      literal = index - 1
-    } else if (char === '/' && regexAllowed()) {
+
+      if (frame?.kind === 'jsx') {
+        // The end of a JSX expression: back to the tag or the children it is in.
+        elements = frame.elements
+        mode = frame.back
+        textStart = index
+      } else {
+        // The end of a `${}`: back to the literal text of its template.
+        keep = frame?.keep ?? false
+        mode = 'template'
+        literal = index - 1
+      }
+    } else if (jsx && char === '<' && expressionStarts() && JSX_START.test(next ?? '') && !typeParameters(index)) {
+      closing = false
+      mode = 'tag'
+      index++
+    } else if (char === '/' && expressionStarts()) {
       let end = index + 1
       let inClass = false
 
@@ -177,7 +277,8 @@ export const codeOf = (text: string, { specifiersOnly = false }: { specifiersOnl
     }
   }
 
-  if (inTemplate && !keep) skip(literal, text.length)
+  if (mode === 'template' && !keep) skip(literal, text.length)
+  if (mode === 'children') skip(textStart, text.length)
 
   parts.push(text.slice(kept))
 

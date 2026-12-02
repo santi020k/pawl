@@ -1064,11 +1064,100 @@ const relativeImports = (ctx: Context, file: string, code: string): string[] =>
     return next !== undefined && CODE.test(next) ? [next] : []
   })
 
+/** What a traversal has read so far, shared with what reads after it, against its limits. */
+interface Budget {
+  reads: number
+  bytes: number
+}
+
+/**
+ * Read a file within a traversal's limits: its text and code, undefined when it cannot be read,
+ * or false past the limits.
+ */
+const readWithin = (
+  ctx: Context,
+  file: string,
+  limits: ScanLimits,
+  budget: Budget
+): { text: string; code: string } | undefined | false => {
+  if (budget.reads++ >= limits.files) return false
+
+  const read = readCode(ctx, file)
+
+  if (read === undefined) return undefined
+
+  budget.bytes += read.text.length
+
+  return budget.bytes > limits.bytes ? false : read
+}
+
+/**
+ * The traversal both scans share, so they read the same files the same way: from `roots`, every
+ * file their relative imports, tsconfig `paths` aliases and `#` subpath imports lead to, as
+ * `aliasFollower` places them, ignored or not, each read once. Each import of a workspace package
+ * goes to `visit`, in a file that consumes it (see `consumes`). `capped` past `limits`; `unknown`
+ * at a bare specifier pawl cannot place, when `strict` asks for that, else such a specifier is
+ * passed over.
+ */
+const traverse = (
+  ctx: Context,
+  roots: readonly string[],
+  limits: ScanLimits,
+  budget: Budget,
+  strict: boolean,
+  visit: (file: string, found: Import, name: string, workspace: Workspace) => void
+): 'done' | 'capped' | 'unknown' => {
+  const follow = aliasFollower(ctx)
+  const queue = [...roots]
+  const seen = new Set(queue)
+
+  // A for-of loop also reaches the files pushed while it runs.
+  for (const file of queue) {
+    const read = readWithin(ctx, file, limits, budget)
+
+    if (read === false) return 'capped'
+    if (read === undefined) continue
+
+    const followed: (string | undefined)[] = relativeImports(ctx, file, read.code)
+
+    for (const found of importsIn(read.text, read.code)) {
+      const { specifier, usage } = found
+
+      // Relative ones are followed above.
+      if (specifier.startsWith('.') || specifier.startsWith('/')) continue
+
+      const name = packageOf(specifier)
+      const workspace = ctx.byName.get(name)
+
+      if (workspace) {
+        if (consumes(ctx, file, workspace, specifier)) visit(file, found, name, workspace)
+
+        continue
+      }
+
+      // A bare specifier can be a tsconfig paths alias for a file in the repo, such as `@/helper`.
+      const next = follow(file, specifier, usage)
+
+      // Pawl cannot tell where it leads, so it may reach any of them.
+      if (next === false && strict) return 'unknown'
+
+      if (next !== false) followed.push(next)
+    }
+
+    for (const next of followed)
+      if (next !== undefined && CODE.test(next) && !seen.has(next)) {
+        seen.add(next)
+        queue.push(next)
+      }
+  }
+
+  return 'done'
+}
+
 /**
  * The whole-repo scan: the imports of workspace packages in every file `engine`'s type-aware rules
  * lint (see `TYPED_FILES`) that the engines do not ignore, and in the JavaScript and TypeScript
- * files their relative imports lead to, ignored or not, by a file that consumes the package (see
- * `consumes`).
+ * files their local imports lead to, ignored or not (see `traverse`).
  */
 const fullScan = (
   ctx: Context,
@@ -1079,43 +1168,13 @@ const fullScan = (
   if (ctx.byName.size === 0) return []
 
   // An ignored file is never linted, but one a linted file imports is read for its types.
-  const queue = scriptFiles(ctx).filter(file => TYPED_FILES[engine].test(file) && !ignored(file))
-  const seen = new Set(queue)
+  const roots = scriptFiles(ctx).filter(file => TYPED_FILES[engine].test(file) && !ignored(file))
   // The imports to resolve: each import of a workspace package in a script that consumes it.
   const imports: (Import & { file: string })[] = []
-  let bytes = 0
-  let capped = queue.length > limits.files
-
-  // A for-of loop also reaches the files pushed while it runs.
-  for (const file of capped ? [] : queue) {
-    if (seen.size > limits.files) {
-      capped = true
-      break
-    }
-
-    const read = readCode(ctx, file)
-
-    if (read === undefined) continue
-
-    bytes += read.text.length
-
-    if (bytes > limits.bytes) {
-      capped = true
-      break
-    }
-
-    for (const found of importsIn(read.text, read.code)) {
-      const workspace = ctx.byName.get(packageOf(found.specifier))
-
-      if (workspace && consumes(ctx, file, workspace, found.specifier)) imports.push({ ...found, file })
-    }
-
-    for (const next of relativeImports(ctx, file, read.code))
-      if (!seen.has(next)) {
-        seen.add(next)
-        queue.push(next)
-      }
-  }
+  const capped =
+    roots.length > limits.files ||
+    traverse(ctx, roots, limits, { reads: 0, bytes: 0 }, false, (file, found) => imports.push({ ...found, file })) ===
+      'capped'
 
   // Too much to read: every subpath each package exports by name, for each package that declares it.
   if (capped) {
@@ -1304,6 +1363,8 @@ const aliasFollower = (
   const workspaceNames = new Set(ctx.byName.keys())
   const rootNames = new Set(dependencyNames(ctx.manifest('')))
   const canonicalRoot = canonicalPath(ctx.root)
+  // TypeScript's answers, per tsconfig, package folder, mode and specifier, as for workspace imports.
+  const answers = new Map<string, { file: string | undefined }>()
 
   return (file, specifier, usage) => {
     const path = join(ctx.root, file)
@@ -1311,10 +1372,21 @@ const aliasFollower = (
     const ts = ctx.ts
 
     if (ts !== null) {
-      const parsed = ctx.parsed(config)
-      const resolved = resolveModule(ts, parsed.options, path, specifier, isEsm(ctx, parsed, path, usage))
+      if (isBuiltin(specifier)) return
 
-      return resolved === undefined ? undefined : repoFile(canonicalRoot, resolved)
+      const parsed = ctx.parsed(config)
+      const esm = isEsm(ctx, parsed, path, usage)
+      const key = `${config}\0${packageDirOf(ctx.packages, file)}\0${esm}\0${specifier}`
+      const known = answers.get(key)
+
+      if (known) return known.file
+
+      const resolved = resolveModule(ts, parsed.options, path, specifier, esm)
+      const found = resolved === undefined ? undefined : repoFile(canonicalRoot, resolved)
+
+      answers.set(key, { file: found })
+
+      return found
     }
 
     const name = packageOf(specifier)
@@ -1365,30 +1437,13 @@ const reach = (
   engine: TypedEngine,
   ignored: (file: string) => boolean
 ): Map<string, Set<string>> | undefined => {
-  const follow = aliasFollower(ctx)
   const found = new Map<string, Set<string>>()
-  // The engine lints none of the files it ignores, but reads the types of those its files import.
-  const queue = files.filter(file => TYPED_FILES[engine].test(file) && !ignored(file))
-  const seen = new Set(queue)
   // Workspace packages imported, and resolved: their own imports are read next.
   const through: string[] = []
   const passed = new Set<string>()
-  let reads = 0
-  let bytes = 0
-
-  const readText = (file: string): { text: string; code: string } | undefined | false => {
-    if (reads++ >= limits.files) return false
-
-    const read = readCode(ctx, file)
-
-    if (read === undefined) return undefined
-
-    bytes += read.text.length
-
-    return bytes > limits.bytes ? false : read
-  }
+  const budget: Budget = { reads: 0, bytes: 0 }
   // One import of a workspace package: reached when it fails, else read through.
-  const visit = (file: string, specifier: string, usage: Usage, name: string, workspace: Workspace): void => {
+  const visit = (file: string, { specifier, usage }: Import, name: string, workspace: Workspace): void => {
     if (!resolves(ctx, file, specifier, usage)) {
       if (buildFixes(ctx, workspace, name, specifier)) found.set(name, (found.get(name) ?? new Set()).add(specifier))
     } else if (!passed.has(name)) {
@@ -1396,44 +1451,10 @@ const reach = (
       through.push(name)
     }
   }
+  // The engine lints none of the files it ignores, but reads the types of those its files import.
+  const roots = files.filter(file => TYPED_FILES[engine].test(file) && !ignored(file))
 
-  // A for-of loop also reaches the files pushed while it runs.
-  for (const file of queue) {
-    const read = readText(file)
-
-    if (read === false) return undefined
-    if (read === undefined) continue
-
-    const followed: (string | undefined)[] = relativeImports(ctx, file, read.code)
-
-    for (const { specifier, usage } of importsIn(read.text, read.code)) {
-      // Relative ones are followed above.
-      if (specifier.startsWith('.') || specifier.startsWith('/')) continue
-
-      const name = packageOf(specifier)
-      const workspace = ctx.byName.get(name)
-
-      if (workspace) {
-        if (consumes(ctx, file, workspace, specifier)) visit(file, specifier, usage, name, workspace)
-
-        continue
-      }
-
-      // A bare specifier can be a tsconfig paths alias for a file in the repo, such as `@/helper`.
-      const next = follow(file, specifier, usage)
-
-      // Pawl cannot tell where it leads, so it may reach any of them.
-      if (next === false) return undefined
-
-      followed.push(next)
-    }
-
-    for (const next of followed)
-      if (next !== undefined && CODE.test(next) && !seen.has(next)) {
-        seen.add(next)
-        queue.push(next)
-      }
-  }
+  if (traverse(ctx, roots, limits, budget, true, visit) !== 'done') return undefined
 
   // What the built declarations of each imported workspace package can reach in turn.
   for (const name of through) {
@@ -1445,16 +1466,16 @@ const reach = (
     for (const file of packageFiles(ctx, workspace.dir).filter(
       path => TYPED_FILES[engine].test(path) && !ignored(path)
     )) {
-      const read = readText(file)
+      const read = readWithin(ctx, file, limits, budget)
 
       if (read === false) return undefined
       if (read === undefined) continue
 
-      for (const { specifier, usage } of importsIn(read.text, read.code)) {
-        const other = packageOf(specifier)
+      for (const imported of importsIn(read.text, read.code)) {
+        const other = packageOf(imported.specifier)
         const dependency = ctx.byName.get(other)
 
-        if (dependency && dependencies.has(other)) visit(file, specifier, usage, other, dependency)
+        if (dependency && dependencies.has(other)) visit(file, imported, other, dependency)
       }
     }
   }

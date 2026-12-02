@@ -109,21 +109,36 @@ export const pickGroupSamples = async (
     .sort((a, b) => typical(a) - typical(b))
   const seen = new Set<string>()
   const tries = new Map<string, { count: number; group: Sample }>()
+  /** Groups sampled only to check a special folder's neighbours, which need no note when given up on. */
+  const neighbours = new Set<string>()
   const samples: Sample[] = []
-
-  for (const file of files) {
+  const placed = files.flatMap(file => {
     const kind = kindOf(file)
 
-    if (kind === -1) continue
+    if (kind === -1) return []
 
     const dir = deepest.find(candidate => file.startsWith(`${candidate}/`)) ?? ''
     const inside = (dir === '' ? file : file.slice(dir.length + 1)).split('/').slice(0, -1)
     const at = inside.findIndex(part => SPECIAL.test(part))
     // The whole path to the folder, so `scripts` and `tools/scripts` are sampled apart.
     const special = at === -1 ? undefined : inside.slice(0, at + 1).join('/')
+
+    return [{ file, kind, dir, special, top: dir === '' && inside.length > 0 ? inside[0] : undefined }]
+  })
+  // Top folders outside any project with a special folder below them, such as `tools` for
+  // `tools/scripts`: their other files are sampled too, so an exception for the special folder that
+  // reached its neighbours would be seen.
+  const nested = new Set(
+    placed.flatMap(({ special, top }) => (special?.includes('/') && top !== undefined ? [top] : []))
+  )
+
+  for (const { file, kind, dir, special, top } of placed) {
+    const neighbour = special === undefined && top !== undefined && nested.has(top)
     // A special folder is sampled on its own, or its files would share the folder's sample and
     // the exceptions a config makes for them would never be compared.
-    const key = `${dir}\0${kind}\0${special ?? ''}`
+    const key = `${dir}\0${kind}\0${special ?? ''}${neighbour ? `\0${top}` : ''}`
+
+    if (neighbour) neighbours.add(key)
 
     const sample: Sample = { file, dir, kind, ...(special ? { special } : {}) }
     const tried = tries.get(key) ?? { count: 0, group: sample }
@@ -140,7 +155,7 @@ export const pickGroupSamples = async (
   }
 
   const unsampled = [...tries]
-    .filter(([key, { count }]) => count >= SAMPLE_TRIES && !seen.has(key))
+    .filter(([key, { count }]) => count >= SAMPLE_TRIES && !seen.has(key) && !neighbours.has(key))
     .map(([, { group }]) => sampleGlobs(group).join(', '))
 
   return { samples, unsampled }
@@ -238,11 +253,12 @@ const sampleGlobs = (sample: Sample): string[] =>
       )
 
 /**
- * The globs of one sample alone, for an exact fix. A file of no project is named from its own top
- * folder, or from the root when it sits there, so the fix does not reach into any project.
+ * The globs of one sample alone, for an exact fix. A file in a special folder is named from that
+ * folder. Any other file of no project is named from its own top folder, or from the root when it
+ * sits there, so the fix does not reach into any project.
  */
 const exactGlobs = (sample: Sample): string[] => {
-  if (sample.dir !== '') return sampleGlobs(sample)
+  if (sample.dir !== '' || sample.special !== undefined) return sampleGlobs(sample)
 
   const slash = sample.file.indexOf('/')
   const globs = KINDS[sample.kind]?.globs ?? []
@@ -514,14 +530,7 @@ export const compareEffective = async ({
       for (const index of defined.filter(wrong)) {
         const sample = samples[index]
 
-        if (sample)
-          place(
-            sample.dir === '' ? exactGlobs(sample) : sampleGlobs(sample),
-            3,
-            sample.kind,
-            name,
-            target[index] as Value
-          )
+        if (sample) place(exactGlobs(sample), 3, sample.kind, name, target[index] as Value)
       }
     }
   }

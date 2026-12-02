@@ -202,7 +202,9 @@ const workspace = (extra: Record<string, string | object> = {}): string =>
       private: true,
       dependencies: { '@acme/core': 'workspace:*', '@acme/ui': 'workspace:*', '@acme/source': 'workspace:*' }
     },
-    'apps/web/src/index.ts': "import { core } from '@acme/core'\n\nexport const value = core\n",
+    // Each package it depends on is imported, so each one's entry point is read.
+    'apps/web/src/index.ts':
+      "import { core } from '@acme/core'\nimport { source } from '@acme/source'\nimport { ui } from '@acme/ui'\n\nexport const value = [core, source, ui]\n",
     'packages/core/package.json': { name: '@acme/core', types: './dist/index.d.ts', main: './dist/index.js' },
     'packages/core/src/index.ts': 'export const core = 1\n',
     'packages/ui/package.json': {
@@ -225,8 +227,8 @@ describe('workspace packages whose types are not built', () => {
     expect(
       unbuiltWorkspacePackages(root, ['apps/web', 'packages/core', 'packages/ui', 'packages/source', 'packages/unused'])
     ).toEqual([
-      { name: '@acme/core', dir: 'packages/core', missing: ['dist/index.d.ts'] },
-      { name: '@acme/ui', dir: 'packages/ui', missing: ['dist/index.d.ts'] }
+      { name: '@acme/core', dir: 'packages/core', missing: ['dist/index.d.ts'], specifiers: ['@acme/core'] },
+      { name: '@acme/ui', dir: 'packages/ui', missing: ['dist/index.d.ts'], specifiers: ['@acme/ui'] }
     ])
   })
 
@@ -251,7 +253,7 @@ describe('workspace packages whose types are not built', () => {
     expect(state.issues).toHaveLength(1)
     expect(state.issues[0]?.code).toBe('workspace-unbuilt')
     expect(state.issues[0]?.message).toContain(
-      'Missing: @acme/core (packages/core: dist/index.d.ts), @acme/ui (packages/ui: dist/index.d.ts).'
+      'Missing: @acme/core (packages/core: dist/index.d.ts; imports @acme/core), @acme/ui (packages/ui: dist/index.d.ts; imports @acme/ui).'
     )
     expect(state.issues[0]?.fix).toBe('Build these packages first (@acme/core, @acme/ui), then check again.')
 
@@ -389,7 +391,8 @@ describe('workspace packages whose types are not built', () => {
           types: './dist/index.d.ts',
           dependencies: { '@acme/core': 'workspace:*' }
         },
-        'packages/ui/tsconfig.json': { compilerOptions: { strict: true } }
+        'packages/ui/tsconfig.json': { compilerOptions: { strict: true } },
+        'packages/ui/src/index.ts': "import { core } from '@acme/core'\n\nexport const ui = core\n"
       })
 
       expect(unbuiltWorkspacePackages(root, dirs).map(entry => entry.name)).toEqual(['@acme/core', '@acme/ui'])
@@ -710,9 +713,11 @@ describe('workspace packages whose types are not built', () => {
     })
     const unbuilt = unbuiltWorkspacePackages(root, ['apps/web', 'packages/core', 'packages/ui'])
 
-    expect(importedBy(root, ['scripts/a.ts', 'scripts/b.md', 'scripts/c.ts', 'scripts/gone.ts'], unbuilt)).toEqual([
-      { name: '@acme/ui', dir: 'packages/ui', missing: ['dist/index.d.ts'] }
-    ])
+    expect(
+      importedBy(root, ['scripts/a.ts', 'scripts/b.md', 'scripts/c.ts', 'scripts/gone.ts'], unbuilt).map(
+        entry => entry.name
+      )
+    ).toEqual(['@acme/ui'])
   })
 
   it('are imported through relative modules, followed from file to file', () => {
@@ -816,6 +821,97 @@ describe('workspace packages whose types are not built', () => {
 
       expect(missing.endsWith('/missing/file.ts')).toBe(true)
       expect(missing.includes('\\')).toBe(false)
+    })
+  })
+
+  describe('are decided per imported entry point', () => {
+    const dirsHere = ['apps/web', 'packages/core']
+    const subpaths = {
+      '.': { types: './dist/index.d.ts' },
+      './extra': { types: './dist/extra.d.ts' }
+    }
+    // apps/web, an ESM package, imports what `source` says from @acme/core, which exports `exports`.
+    const imports = (
+      source: string,
+      exports: unknown = subpaths,
+      withTypescript = true,
+      limits?: { files: number; bytes: number },
+      web: Record<string, unknown> = { type: 'module' }
+    ): string[] => {
+      const root = workspace({
+        'tsconfig.json': { compilerOptions: { strict: true, module: 'nodenext', moduleResolution: 'nodenext' } },
+        'apps/web/package.json': {
+          name: '@acme/web',
+          private: true,
+          dependencies: { '@acme/core': 'workspace:*' },
+          ...web
+        },
+        'apps/web/src/index.ts': source,
+        'packages/core/package.json': { name: '@acme/core', exports },
+        'packages/core/dist/index.d.ts': 'export declare const core: number\n',
+        'packages/core/src/extra.ts': 'export const extra = 1\n'
+      })
+
+      mkdirSync(join(root, 'apps/web/node_modules/@acme'), { recursive: true })
+      symlinkSync(join(root, 'packages/core'), join(root, 'apps/web/node_modules/@acme/core'))
+      if (withTypescript) linkTypescript(root)
+
+      return unbuiltWorkspacePackages(root, dirsHere, withTypescript ? undefined : null, limits).map(
+        entry => entry.name
+      )
+    }
+    const ways = [
+      ['TypeScript', true],
+      ["pawl's own reading", false]
+    ] as const
+
+    it.each(ways)('an imported subpath whose declaration is missing needs the build, by %s', (_, withTypescript) => {
+      expect(imports("import { extra } from '@acme/core/extra'\n", subpaths, withTypescript)).toEqual(['@acme/core'])
+    })
+
+    it.each(ways)('only the main entry imported, and built, needs nothing, by %s', (_, withTypescript) => {
+      expect(imports("import { core } from '@acme/core'\n", subpaths, withTypescript)).toEqual([])
+    })
+
+    it.each(ways)('a wildcard export reads each subpath in the consumer mode, by %s', (_, withTypescript) => {
+      const wildcard = { './*': { import: './src/*.ts', types: './dist/*.d.ts' } }
+      const source = "import { extra } from '@acme/core/extra'\n"
+      const sourced = (web: Record<string, unknown>): string[] =>
+        imports(source, wildcard, withTypescript, undefined, web)
+
+      // ESM matches import first, which leads to source/extra.ts; CommonJS falls to the missing .d.ts.
+      expect(sourced({ type: 'module' })).toEqual([])
+      expect(sourced({})).toEqual(['@acme/core'])
+    })
+
+    it('reads every subpath a package exports when there is too much to read', () => {
+      const source = "import { core } from '@acme/core'\n"
+
+      expect(imports(source, subpaths, false, { files: 0, bytes: 1_000_000 })).toEqual(['@acme/core'])
+      expect(imports(source, subpaths, false, { files: 100, bytes: 0 })).toEqual(['@acme/core'])
+      expect(imports(source, subpaths, false, { files: 100, bytes: 1_000_000 })).toEqual([])
+    })
+
+    it('reach a narrowed check only through an import that resolves to nothing', () => {
+      const root = workspace({
+        'apps/web/package.json': {
+          name: '@acme/web',
+          private: true,
+          type: 'module',
+          dependencies: { '@acme/core': 'workspace:*' }
+        },
+        'apps/web/src/index.ts': "import { extra } from '@acme/core/extra'\n",
+        'apps/web/src/main.ts': "import { core } from '@acme/core'\n",
+        'packages/core/package.json': { name: '@acme/core', exports: subpaths },
+        'packages/core/dist/index.d.ts': 'export declare const core: number\n'
+      })
+      const unbuilt = unbuiltWorkspacePackages(root, dirsHere, null)
+
+      expect(unbuilt.map(entry => entry.specifiers)).toEqual([['@acme/core/extra']])
+      expect(importedBy(root, ['apps/web/src/main.ts'], unbuilt, dirsHere, undefined, null)).toEqual([])
+      expect(
+        importedBy(root, ['apps/web/src/index.ts'], unbuilt, dirsHere, undefined, null).map(entry => entry.name)
+      ).toEqual(['@acme/core'])
     })
   })
 

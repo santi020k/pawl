@@ -41,33 +41,34 @@ describe('the .gitignore line for config backups', () => {
     expect(gitignore(root)).toBe(`node_modules\r\n${BACKUPS_IGNORE}\r\n`)
   })
 
-  it('is not added where a line already covers the backups', () => {
-    for (const line of [
-      '.pawl/backups/',
-      '/.pawl/backups',
-      '.pawl/backups/**',
-      '.pawl/backups/*',
-      '.pawl',
-      '.pawl/',
-      '.pawl/*',
-      '.pawl/**',
-      '**/.pawl'
-    ]) {
-      expect(planBackupsIgnore(gitRepo({ '.gitignore': `${line}\n` }), true, []), line).toBeUndefined()
-    }
+  // planBackupsIgnore takes whether the folder is a git repository as an argument and reads only
+  // the .gitignore, so these cases need no "git init" of their own.
+  it.each([
+    '.pawl/backups/',
+    '/.pawl/backups',
+    '.pawl/backups/**',
+    '.pawl/backups/*',
+    '.pawl',
+    '.pawl/',
+    '.pawl/*',
+    '.pawl/**',
+    '**/.pawl'
+  ])('is not added where the line %s already covers the backups', line => {
+    expect(planBackupsIgnore(project({ '.gitignore': `${line}\n` }), true, [])).toBeUndefined()
   })
 
-  it('is added where a line covers only some backup names, not the folder', () => {
-    // Backups are named as biomeWrite names them: biome-<sha256>.json.
-    for (const line of ['biome.json', '.pawl/backups/biome.json', '*.json', '.pawl/backups/*.json', 'biome-*']) {
-      const root = gitRepo({ '.gitignore': `${line}\n` })
+  // Backups are named as biomeWrite names them: biome-<sha256>.json.
+  it.each(['biome.json', '.pawl/backups/biome.json', '*.json', '.pawl/backups/*.json', 'biome-*'])(
+    'is added where the line %s covers only some backup names, not the folder',
+    line => {
+      const root = project({ '.gitignore': `${line}\n` })
       const action = planBackupsIgnore(root, true, [])
 
-      expect(action, line).toMatchObject({ path: '.gitignore', kind: 'update' })
+      expect(action).toMatchObject({ path: '.gitignore', kind: 'update' })
       action?.apply()
       expect(gitignore(root)).toBe(`${line}\n${BACKUPS_IGNORE}\n`)
     }
-  })
+  )
 
   it('counts an ignored .pawl folder, which a later ! line cannot take its backups back from', () => {
     // As in git: a file cannot be included again when a folder above it is ignored.

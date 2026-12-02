@@ -392,20 +392,32 @@ export const makeIgnore = (patterns: readonly string[]): ((file: string) => bool
 }
 
 /**
+ * `gitignoreLists` for many paths: the root .gitignore is read and its lines compiled once, and
+ * each path is then answered without touching the disk or running git.
+ */
+export const gitignoreMatcher = (root: string): ((file: string) => boolean) => {
+  const matchers = gitignorePatterns(root).map(pattern => {
+    const negated = pattern.startsWith('!')
+
+    return { negated, regexp: globToRegExp(negated ? pattern.slice(1) : pattern) }
+  })
+
+  return file => {
+    let listed = false
+
+    for (const { negated, regexp } of matchers) {
+      if (regexp.test(file)) listed = !negated
+    }
+
+    return listed
+  }
+}
+
+/**
  * True when the root .gitignore keeps `file` out of git, as its lines read: the last line that
  * matches decides. Unlike the engines' matcher, pawl's own folder counts only when a line names it.
  */
-export const gitignoreLists = (root: string, file: string): boolean => {
-  let listed = false
-
-  for (const pattern of gitignorePatterns(root)) {
-    const negated = pattern.startsWith('!')
-
-    if (globToRegExp(negated ? pattern.slice(1) : pattern).test(file)) listed = !negated
-  }
-
-  return listed
-}
+export const gitignoreLists = (root: string, file: string): boolean => gitignoreMatcher(root)(file)
 
 /** Ordered policy scopes as positive engine blocks with later exclusions; later positives re-include. */
 export const orderedEngineScopes = (patterns: readonly string[]): Array<{ files: string[]; excluded: string[] }> => {

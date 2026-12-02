@@ -2,28 +2,8 @@ import { readFileSync, statSync, writeFileSync } from 'node:fs'
 import { extname, join } from 'node:path'
 import type { Finding } from '../../types.ts'
 import { EngineError } from '../engine.ts'
+import { BIOME_EXTENSIONS } from './files.ts'
 import { runBiome } from './run.ts'
-
-/** The extensions of the files Biome parses, and so can tell broke under a fix. */
-const PARSED = new Set([
-  '.js',
-  '.jsx',
-  '.mjs',
-  '.cjs',
-  '.ts',
-  '.tsx',
-  '.mts',
-  '.cts',
-  '.json',
-  '.jsonc',
-  '.css',
-  '.graphql',
-  '.gql',
-  '.html',
-  '.vue',
-  '.svelte',
-  '.astro'
-])
 
 /** Biome skips a file larger than this by default, so no fix of its can break one. */
 const MAX_SIZE = 1024 * 1024
@@ -63,7 +43,7 @@ export const snapshotFiles = (
   let kept = 0
 
   for (const file of files) {
-    if (!PARSED.has(extname(file).toLowerCase())) continue
+    if (!BIOME_EXTENSIONS.has(extname(file).toLowerCase())) continue
 
     try {
       const path = join(root, file)

@@ -1,9 +1,10 @@
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { formatFile, formatFiles } from '../src/index.ts'
 import { planInit } from '../src/setup/init.ts'
 import { applyPlan } from '../src/setup/plan.ts'
-import { link, project } from './helpers.ts'
+import { link, project, write } from './helpers.ts'
 
 const initialized = async (files: Record<string, string | object> = {}): Promise<string> => {
   const root = project({ 'package.json': { name: 'fixture', private: true, type: 'module' }, ...files })
@@ -59,6 +60,32 @@ describe('formatFile and formatFiles, with the real Biome', { timeout: 60_000 },
       'export const b = "x"\n',
       "export const c = 'x'\n"
     ])
+  })
+
+  it("format HTML where biome.json switches Biome's HTML formatter on, and leave it as it is elsewhere", async () => {
+    const markup = '<div   ><p>x</p></div>\n'
+    const standard = await initialized()
+
+    // Biome ships its HTML formatter off, and pawl's standard keeps it so.
+    expect(await formatFile('page.html', markup, { root: standard })).toBe(markup)
+
+    const enabled = await initialized()
+    const config = JSON.parse(readFileSync(join(enabled, 'biome.json'), 'utf8')) as Record<string, unknown>
+
+    write(enabled, { 'biome.json': { ...config, html: { formatter: { enabled: true } } } })
+
+    expect(await formatFile('page.html', markup, { root: enabled })).toBe('<div><p>x</p></div>\n')
+    // An extension Biome does not read still comes back as it is, without running Biome.
+    expect(await formatFile('page.xhtml', markup, { root: enabled })).toBe(markup)
+  })
+
+  it('still reject a script whose formatter the project switched off', async () => {
+    const root = await initialized()
+    const config = JSON.parse(readFileSync(join(root, 'biome.json'), 'utf8')) as Record<string, unknown>
+
+    write(root, { 'biome.json': { ...config, formatter: { enabled: false } } })
+
+    await expect(formatFile('a.ts', 'const a  =  1', { root })).rejects.toThrow(/^Biome could not format a\.ts:/)
   })
 
   it('reject with the path of a file that does not parse', async () => {

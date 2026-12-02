@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { check } from '../src/check/check.ts'
 import { exitCode } from '../src/check/result.ts'
-import { outsideTsconfig, rootConfigFiles } from '../src/engines/eslint/default-project.ts'
+import { outsideTsconfig, outsideTsconfigSync, rootConfigFiles } from '../src/engines/eslint/default-project.ts'
 import { eslint as eslintEngine } from '../src/engines/eslint/engine.ts'
 import { crashingRuleWarnings } from '../src/engines/eslint/known-issues.ts'
 import { eslintPlan } from '../src/engines/eslint/plan.ts'
@@ -1107,6 +1107,21 @@ describe('root config files that no tsconfig includes', () => {
     })
 
     expect(await outsideTsconfig(referenced, [pluginRoot])).toEqual(['playwright.config.mts', 'vite.config.cts'])
+  })
+
+  it('leave out a config a source the tsconfig includes imports, which is in its program', async () => {
+    const root = rootConfigs(['src'], ['vite.config.ts', 'vitest.config.ts'])
+
+    write(root, {
+      'tsconfig.json': { compilerOptions: { strict: true, noEmit: true, module: 'preserve' }, include: ['src'] },
+      'src/index.ts': "import config from '../vite.config'\n\nexport const value = config\n"
+    })
+
+    expect(await outsideTsconfig(root, [pluginRoot])).toEqual(['vitest.config.ts'])
+
+    linkTypescript(root)
+
+    expect(outsideTsconfigSync(root)).toEqual(['vitest.config.ts'])
   })
 
   it('are none when TypeScript cannot be found to tell', async () => {

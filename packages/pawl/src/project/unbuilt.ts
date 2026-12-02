@@ -950,7 +950,7 @@ const resolveModule = (
  * it; it must find a source or declaration file, or JavaScript for an entry that declares no
  * types. Otherwise pawl's own reading of the rules does (see `resolvesByRules`). Either way, the
  * source of a project the tsconfig references stands for the declarations its build writes. Each
- * answer is kept per tsconfig, package folder, mode and specifier.
+ * answer is kept per tsconfig, importing folder, mode and specifier.
  */
 const resolves = (ctx: Context, file: string, specifier: string, usage: Usage): boolean =>
   resolution(ctx, file, specifier, usage).ok
@@ -976,7 +976,8 @@ const resolution = (ctx: Context, file: string, specifier: string, usage: Usage)
   const parsed = ctx.parsed(config)
   const { options, kind } = parsed
   const esm = isEsm(ctx, parsed, path, usage)
-  const key = `${config}\0${packageDirOf(ctx.packages, file)}\0${esm}\0${specifier}`
+  // Per importing folder: node_modules, `#` imports and package.json lookups all start there.
+  const key = `${config}\0${toPosix(dirname(file))}\0${esm}\0${specifier}`
   const known = ctx.answers.get(key)
 
   if (known !== undefined) return known
@@ -1718,7 +1719,7 @@ const aliasFollower = (
   const workspaceNames = new Set(ctx.byName.keys())
   const rootNames = new Set(dependencyNames(ctx.manifest('')))
   const canonicalRoot = canonicalPath(ctx.root)
-  // TypeScript's answers, per tsconfig, package folder, mode and specifier, as for workspace imports.
+  // TypeScript's answers, per tsconfig, importing folder, mode and specifier, as for workspace imports.
   const answers = new Map<string, { file: string | undefined }>()
 
   return (file, specifier, usage) => {
@@ -1731,7 +1732,8 @@ const aliasFollower = (
 
       const parsed = ctx.parsed(config)
       const esm = isEsm(ctx, parsed, path, usage)
-      const key = `${config}\0${packageDirOf(ctx.packages, file)}\0${esm}\0${specifier}`
+      // Per importing folder: node_modules, `#` imports and package.json lookups all start there.
+      const key = `${config}\0${toPosix(dirname(file))}\0${esm}\0${specifier}`
       const known = answers.get(key)
 
       if (known) return known.file

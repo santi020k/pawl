@@ -7,6 +7,7 @@ import { type Dirent, existsSync, readdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { ESLINT_CONFIG_FILES, OXLINT_CONFIG_FILES, PAWL_CONFIG_FILES } from '../../project/config-files.ts'
+import { enumValue, fileImports, importIsEsm } from '../../project/unbuilt.ts'
 import { toPosix } from '../../utils/fs.ts'
 import { isRecord } from '../../utils/json.ts'
 import { importVia } from './load.ts'
@@ -33,9 +34,11 @@ const MAX_REFERENCE_DEPTH = 8
 /** The part of TypeScript's API pawl uses, with what it returns read as unknown. */
 interface TypeScriptApi {
   sys: unknown
-  /** Lists the imports of a file's text without type-checking it. Absent in a TypeScript without it. */
-  preProcessFile?: unknown
   resolveModuleName?: unknown
+  getEmitModuleResolutionKind?: unknown
+  ModuleKind?: unknown
+  ModuleResolutionKind?: unknown
+  version?: unknown
   readConfigFile: (path: string, read: (path: string) => string | undefined) => unknown
   parseJsonConfigFileContent: (
     json: unknown,
@@ -83,17 +86,19 @@ const PROGRAM_FILE_LIMIT = 20_000
 
 /**
  * The files of the repo a TypeScript program takes in through imports from its root files: each
- * import, `import()`, `require()` and reference TypeScript's `preProcessFile` lists, resolved with
- * the tsconfig's options, followed when it lands in the repo outside node_modules. Up to
+ * module specifier and `/// <reference path>` the unbuilt check's scan finds (see `fileImports`),
+ * resolved with the tsconfig's options in the mode TypeScript uses for that import (see
+ * `importIsEsm`), followed when it lands in the repo outside node_modules. Up to
  * `PROGRAM_FILE_LIMIT` files, as absolute paths with forward slashes. Empty without the API.
  */
 const importedFiles = (ts: TypeScriptApi, roots: readonly string[], options: unknown, root: string): Set<string> => {
   const found = new Set<string>()
-  const preProcess = ts.preProcessFile
   const resolveName = ts.resolveModuleName
 
-  if (typeof preProcess !== 'function' || typeof resolveName !== 'function') return found
+  if (typeof resolveName !== 'function') return found
 
+  const esmMode = enumValue(ts.ModuleKind, 'ESNext', 99)
+  const commonjsMode = enumValue(ts.ModuleKind, 'CommonJS', 1)
   const inRepo = (file: string): boolean => {
     const below = toPosix(relative(root, file))
 
@@ -109,22 +114,12 @@ const importedFiles = (ts: TypeScriptApi, roots: readonly string[], options: unk
 
     if (text === undefined) continue
 
-    let listed: unknown
-
-    try {
-      listed = preProcess(text, true, true)
-    } catch {
-      continue
-    }
-
-    const imports = isRecord(listed) && Array.isArray(listed.importedFiles) ? listed.importedFiles : []
-    const references = isRecord(listed) && Array.isArray(listed.referencedFiles) ? listed.referencedFiles : []
+    const { modules, references } = fileImports(text)
     const next = [
-      ...imports.flatMap((entry: unknown) => {
-        if (!isRecord(entry) || typeof entry.fileName !== 'string') return []
-
+      ...modules.flatMap(({ specifier, usage }) => {
         try {
-          const result: unknown = resolveName(entry.fileName, file, options, ts.sys)
+          const mode = importIsEsm(ts, options, file, usage) ? esmMode : commonjsMode
+          const result: unknown = resolveName(specifier, file, options, ts.sys, undefined, undefined, mode)
           const module = isRecord(result) && isRecord(result.resolvedModule) ? result.resolvedModule : undefined
 
           return typeof module?.resolvedFileName === 'string' ? [module.resolvedFileName] : []
@@ -132,9 +127,7 @@ const importedFiles = (ts: TypeScriptApi, roots: readonly string[], options: unk
           return []
         }
       }),
-      ...references.flatMap((entry: unknown) =>
-        isRecord(entry) && typeof entry.fileName === 'string' ? [resolve(dirname(file), entry.fileName)] : []
-      )
+      ...references.map(path => resolve(dirname(file), path))
     ]
 
     for (const path of next.map(entry => toPosix(resolve(entry)))) {

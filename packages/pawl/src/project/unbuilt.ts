@@ -573,7 +573,7 @@ export const canonicalPath = (path: string): string => {
 }
 
 /** A member of one of TypeScript's enums, or its value in TypeScript 5 when the enum is not there. */
-const enumValue = (enumeration: unknown, key: string, known: number): number => {
+export const enumValue = (enumeration: unknown, key: string, known: number): number => {
   const value = isRecord(enumeration) ? enumeration[key] : undefined
 
   return typeof value === 'number' ? value : known
@@ -583,7 +583,7 @@ const enumValue = (enumeration: unknown, key: string, known: number): number => 
  * How an import names a module: a static import, export or `/// <reference types>`, an `import()`,
  * a `require()`, or one whose `resolution-mode` attribute asks for ESM or CommonJS.
  */
-type Usage = 'static' | 'dynamic' | 'require' | 'import-mode' | 'require-mode'
+export type Usage = 'static' | 'dynamic' | 'require' | 'import-mode' | 'require-mode'
 
 /** One module an import in a file names, and how. */
 interface Import {
@@ -664,7 +664,14 @@ const memo = <T>(compute: (key: string) => T): ((key: string) => T) => {
 }
 
 /** The resolution of parsed compiler options, as TypeScript itself computes it when it can. */
-const parsedKind = (ts: TypeScriptResolver, options: unknown, major: number): ResolutionKind => {
+/** The part of TypeScript's API that tells how it resolves under a set of options. */
+interface ModeApi {
+  getEmitModuleResolutionKind?: unknown
+  ModuleKind?: unknown
+  ModuleResolutionKind?: unknown
+}
+
+const parsedKind = (ts: ModeApi, options: unknown, major: number): ResolutionKind => {
   const computed =
     typeof ts.getEmitModuleResolutionKind === 'function' ? ts.getEmitModuleResolutionKind(options) : undefined
   const value = computed ?? (isRecord(options) ? options.moduleResolution : undefined)
@@ -811,7 +818,16 @@ const context = (root: string, packages: readonly string[], ts: TypeScriptResolv
  * files are ESM, `.cts` and `.cjs` CommonJS, and any other file follows the nearest package.json
  * `type`.
  */
-const isEsm = (ctx: Context, { kind, commonjs }: Parsed, file: string, usage: Usage): boolean => {
+const isEsm = (ctx: Context, parsed: Parsed, file: string, usage: Usage): boolean =>
+  esmFor(parsed, file, usage, ctx.packageType)
+
+/** `isEsm` for a file's resolution, with the `type` of the package.json nearest to a folder. */
+const esmFor = (
+  { kind, commonjs }: Pick<Parsed, 'kind' | 'commonjs'>,
+  file: string,
+  usage: Usage,
+  packageType: (dir: string) => unknown
+): boolean => {
   if (usage === 'import-mode') return true
   if (usage === 'require-mode') return false
   if (usage === 'require') return false
@@ -820,7 +836,59 @@ const isEsm = (ctx: Context, { kind, commonjs }: Parsed, file: string, usage: Us
   if (/\.m[jt]s$/.test(file)) return true
   if (/\.c[jt]s$/.test(file)) return false
 
-  return ctx.packageType(dirname(file)) === 'module'
+  return packageType(dirname(file)) === 'module'
+}
+
+/** The `type` of the package.json nearest to a folder, read with no cache. */
+const nearestPackageType = (dir: string): unknown => {
+  for (let current = dir; ; current = dirname(current)) {
+    const manifest = readJson<unknown>(join(current, 'package.json'))
+
+    if (manifest !== undefined) return isRecord(manifest) ? manifest.type : undefined
+    if (dirname(current) === current) return undefined
+  }
+}
+
+/** How one import in a file names a module, and the module it names. */
+export interface ModuleImport {
+  specifier: string
+  /** Whether TypeScript reads it as ESM under the given options (see `importIsEsm`). */
+  usage: Usage
+}
+
+/**
+ * The module specifiers a file's text names, with how each names it (see `importsIn`), and the
+ * paths its `/// <reference path>` directives name, as written. The scan both the unbuilt check
+ * and other readers of a module graph share.
+ */
+export const fileImports = (text: string): { modules: ModuleImport[]; references: string[] } => ({
+  modules: importsIn(text, codeOf(text)),
+  references: leadingDirectives(text).flatMap(directive => {
+    const path = REFERENCE.test(directive) ? REFERENCE_PATH.exec(directive)?.[1] : undefined
+
+    return path === undefined ? [] : [path]
+  })
+})
+
+/**
+ * True when TypeScript resolves an import in `file` as ESM under parsed compiler `options`, as the
+ * unbuilt check decides it (see `isEsm`): for the resolution mode to pass to `resolveModuleName`.
+ */
+export const importIsEsm = (
+  ts: ModeApi & { version?: unknown },
+  options: unknown,
+  file: string,
+  usage: Usage
+): boolean => {
+  const major = Number.parseInt(typeof ts.version === 'string' ? ts.version : ASSUMED_TYPESCRIPT, 10)
+  const module = isRecord(options) ? options.module : undefined
+
+  return esmFor(
+    { kind: parsedKind(ts, options, major), commonjs: module === enumValue(ts.ModuleKind, 'CommonJS', 1) },
+    file,
+    usage,
+    nearestPackageType
+  )
 }
 
 /** The conditions TypeScript matches in `exports` and `imports`, besides `types`. */
@@ -1395,6 +1463,8 @@ const traverse = (
 ): 'done' | 'capped' | 'unknown' => {
   const follow = aliasFollower(ctx)
   const canonicalRoot = canonicalPath(ctx.root)
+  // The tsconfigs whose `types` the traversal has counted: once each, from the first file under it.
+  const typed = new Set<string>()
   const queue = [...roots]
   const seen = new Set(queue)
 
@@ -1407,7 +1477,15 @@ const traverse = (
 
     const followed: (string | undefined)[] = referencedPaths(ctx.root, file, read.text)
 
-    for (const written of importsIn(read.text, read.code)) {
+    const config = ctx.owner(join(ctx.root, file))
+    // A package a tsconfig's `types` lists is loaded into each of its files, as a reference directive is.
+    const loaded: Import[] = typed.has(config)
+      ? []
+      : ctx.resolution(config).types.map(specifier => ({ specifier, usage: 'static' }))
+
+    typed.add(config)
+
+    for (const written of [...importsIn(read.text, read.code), ...loaded]) {
       // A `#` import the package.json maps to a package, as `"#core": "@a/core"`, imports that package.
       const mapped = written.specifier.startsWith('#') ? importsPackage(ctx, file, written) : undefined
       const found = mapped === undefined ? written : { ...written, specifier: mapped }

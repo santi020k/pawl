@@ -1873,3 +1873,16 @@ describe('a # import in folders with package.json files of their own', () => {
     expect({ fallback, typescript: run(undefined) }).toEqual({ fallback: expected, typescript: expected })
   })
 })
+
+describe('a package a tsconfig loads through types', () => {
+  it('is imported by every file under that tsconfig, in both scans', () => {
+    const root = pair({
+      'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT },
+      'packages/app/tsconfig.json': { compilerOptions: { strict: true, module: 'nodenext', types: ['@a/core'] } },
+      'packages/app/src/a.ts': 'export const a = 1\n'
+    })
+
+    expect(both(root)).toEqual(same([['@a/core', ['@a/core']]]))
+    expect(reachedBoth(root, ['packages/app/src/a.ts'])).toEqual({ fallback: ['@a/core'], typescript: ['@a/core'] })
+  })
+})

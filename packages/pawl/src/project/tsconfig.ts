@@ -36,6 +36,8 @@ export interface Resolution {
   packageImports: boolean
   /** The `baseUrl`, absolute, from which TypeScript also resolves bare names, when one is set. */
   baseUrl: string | undefined
+  /** The packages `types` loads into every file of the project, as a reference directive would. */
+  types: string[]
 }
 
 /** One tsconfig file as written: its compiler options, what it extends and the files it lists. */
@@ -258,6 +260,7 @@ export const configResolution = (file: string, cache: ConfigCache, major: number
   let moduleSuffixes: string[] = ['']
   let packageExports: boolean | undefined
   let packageImports: boolean | undefined
+  let types: string[] = []
 
   // As TypeScript does: the last layer to set each option wins, a baseUrl resolves from the folder
   // of the file that sets it, and paths resolve against that baseUrl when there is one, else
@@ -279,6 +282,7 @@ export const configResolution = (file: string, cache: ConfigCache, major: number
     if (Array.isArray(options.moduleSuffixes)) moduleSuffixes = strings(options.moduleSuffixes)
     if (typeof options.resolvePackageJsonExports === 'boolean') packageExports = options.resolvePackageJsonExports
     if (typeof options.resolvePackageJsonImports === 'boolean') packageImports = options.resolvePackageJsonImports
+    if (Array.isArray(options.types)) types = strings(options.types)
   }
 
   const kind = resolutionKind(moduleResolution, module, major)
@@ -296,7 +300,8 @@ export const configResolution = (file: string, cache: ConfigCache, major: number
     // bundler resolution lets `resolvePackageJsonExports` and `resolvePackageJsonImports` turn them off.
     packageExports: kind === 'node16' || (kind === 'bundler' && packageExports !== false),
     packageImports: kind === 'node16' || (kind === 'bundler' && packageImports !== false),
-    baseUrl
+    baseUrl,
+    types
   }
 }
 

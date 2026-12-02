@@ -39,3 +39,22 @@ describe('the code of a file', () => {
     }
   })
 })
+
+describe('the module strings of a file', () => {
+  const kept = (text: string): string => codeOf(text, { specifiersOnly: true })
+
+  it.each([
+    ["import { x } from /* c */ '@a/core'\n", "'@a/core'"],
+    ["const core = import(/* webpackChunkName: 'core' */ '@a/core')\n", "'@a/core'"],
+    ["import { x } from // the core\n  '@a/core'\n", "'@a/core'"],
+    ["const core = import(\n  /* x */ '@a/core'\n)\n", "'@a/core'"],
+    ['const core = import(/* lazy */ `@a/core`)\n', '`@a/core`']
+  ])('are found past comments between the keyword and the string: %s', (text, specifier) => {
+    expect(kept(text)).toContain(specifier)
+  })
+
+  it('are no other strings', () => {
+    expect(kept('const fixture = "import { x } from \'@a/core\'"\n')).not.toContain('@a/core')
+    expect(kept("const label = 'from'\nconst other = '@a/core'\n")).not.toContain('@a/core')
+  })
+})

@@ -590,6 +590,74 @@ describe('workspace packages whose types are not built', () => {
       ).toEqual(['@acme/core', '@acme/ui'])
     })
 
+    describe("as TypeScript itself resolves it, with pawl's own reading as the fallback", () => {
+      const dirsHere = ['apps/web', 'packages/core', 'packages/ui', 'packages/source']
+      // Both ways: the project's TypeScript, linked into the root, and pawl's reading without it.
+      const both = (files: Record<string, string | object>): { typescript: string[]; fallback: string[] } => {
+        const root = workspace(files)
+        const fallback = unbuiltWorkspacePackages(root, dirsHere, null).map(entry => entry.name)
+
+        linkTypescript(root)
+
+        return { typescript: unbuiltWorkspacePackages(root, dirsHere).map(entry => entry.name), fallback }
+      }
+
+      it('through a wildcard paths pattern', () => {
+        expect(
+          both({
+            'tsconfig.json': {
+              compilerOptions: { baseUrl: '.', paths: { '@acme/*': ['./packages/*/src/index.ts'] } }
+            }
+          })
+        ).toEqual({ typescript: [], fallback: [] })
+      })
+
+      it('the longest wildcard prefix winning', () => {
+        expect(
+          both({
+            'tsconfig.json': {
+              compilerOptions: {
+                baseUrl: '.',
+                paths: { '@acme/*': ['./packages/*/src/index.ts'], '@acme/c*': ['./nowhere/*'] }
+              }
+            }
+          })
+        ).toEqual({ typescript: ['@acme/core'], fallback: ['@acme/core'] })
+      })
+
+      it('through a paths target with a .js extension that stands for .ts', () => {
+        expect(
+          both({
+            'apps/web/tsconfig.json': {
+              compilerOptions: { paths: { '@acme/core': ['../../packages/core/src/index.js'] } }
+            }
+          })
+        ).toEqual({ typescript: ['@acme/ui'], fallback: ['@acme/ui'] })
+      })
+
+      it('through the export conditions of a linked package, as TypeScript matches them', () => {
+        const linked = (tsconfig: object): string[] => {
+          const root = workspace({
+            'tsconfig.json': { compilerOptions: { module: 'preserve', moduleResolution: 'bundler', ...tsconfig } },
+            'packages/core/package.json': {
+              name: '@acme/core',
+              types: './dist/index.d.ts',
+              exports: { '.': { development: './src/index.ts', types: './dist/index.d.ts' } }
+            }
+          })
+
+          mkdirSync(join(root, 'apps/web/node_modules/@acme'), { recursive: true })
+          symlinkSync(join(root, 'packages/core'), join(root, 'apps/web/node_modules/@acme/core'))
+          linkTypescript(root)
+
+          return unbuiltWorkspacePackages(root, dirsHere).map(entry => entry.name)
+        }
+
+        expect(linked({ customConditions: ['development'] })).toEqual(['@acme/ui'])
+        expect(linked({})).toEqual(['@acme/core', '@acme/ui'])
+      })
+    })
+
     it('with paths relative to baseUrl', () => {
       expect(
         core({ '.': { types: './dist/index.d.ts' } }, { baseUrl: './packages', paths: { '@acme/core': ['core/src'] } })

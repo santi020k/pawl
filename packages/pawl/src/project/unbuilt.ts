@@ -3,7 +3,7 @@
  * Type-aware lint rules read a dependency's types through its declared entry points; before the
  * package is built they resolve to nothing, and every use of it is reported as `any`.
  */
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path'
 import type { SetupIssue } from '../types.ts'
@@ -231,12 +231,63 @@ const mainExport = (exports: unknown): unknown => {
   return keys.some(key => key.startsWith('.')) ? exports['.'] : exports
 }
 
-/** A source file TypeScript reads for a path: the path itself, with an extension, or its index. */
-const sourceAt = (path: string): string | undefined =>
-  [
+/** The TypeScript sources a JavaScript extension stands for, as TypeScript substitutes them. */
+const SUBSTITUTES: Readonly<Record<string, readonly string[]>> = {
+  '.js': ['.ts', '.tsx'],
+  '.jsx': ['.tsx'],
+  '.mjs': ['.mts'],
+  '.cjs': ['.cts']
+}
+
+/**
+ * A source file TypeScript reads for a path: the path itself, with an extension, its index, or the
+ * `.ts` file a `.js` path stands for.
+ */
+const sourceAt = (path: string): string | undefined => {
+  const extension = /\.[cm]?jsx?$/.exec(path)?.[0]
+  const stem = extension === undefined ? path : path.slice(0, -extension.length)
+  const substituted = extension === undefined ? [] : (SUBSTITUTES[extension] ?? []).map(next => `${stem}${next}`)
+
+  return [
     path,
-    ...['.ts', '.tsx', '.mts', '.cts'].flatMap(extension => [`${path}${extension}`, join(path, `index${extension}`)])
+    ...substituted,
+    ...['.ts', '.tsx', '.mts', '.cts'].flatMap(next => [`${path}${next}`, join(path, `index${next}`)])
   ].find(candidate => SOURCE.test(candidate) && !DECLARATION.test(candidate) && existsSync(candidate))
+}
+
+/**
+ * The targets `paths` maps a module name to, as TypeScript picks them: an exact key first, else the
+ * pattern with one `*` whose prefix is longest, with the matched part put in place of each `*`.
+ */
+const pathTargets = (paths: Record<string, unknown>, name: string): string[] => {
+  const strings = (value: unknown): string[] =>
+    Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : []
+
+  if (Object.hasOwn(paths, name)) return strings(paths[name]).filter(target => !target.includes('*'))
+
+  let best: { prefix: string; match: string; targets: string[] } | undefined
+
+  for (const [key, value] of Object.entries(paths)) {
+    const star = key.indexOf('*')
+
+    if (star === -1 || key.indexOf('*', star + 1) !== -1) continue
+
+    const prefix = key.slice(0, star)
+    const suffix = key.slice(star + 1)
+
+    if (
+      name.length >= prefix.length + suffix.length &&
+      name.startsWith(prefix) &&
+      name.endsWith(suffix) &&
+      (best === undefined || prefix.length > best.prefix.length)
+    )
+      best = { prefix, match: name.slice(prefix.length, name.length - suffix.length), targets: strings(value) }
+  }
+
+  const found = best
+
+  return found === undefined ? [] : found.targets.map(target => target.replaceAll('*', found.match))
+}
 
 /** The folders a package's declared types live in, below the package itself, such as `dist`. */
 const typesFolders = (root: string, dir: string, manifest: unknown): string[] =>
@@ -250,8 +301,9 @@ const within = (path: string, folder: string): boolean => path === folder || pat
 /**
  * TypeScript reads the package's main entry from its source, so it needs no build: the `"."`
  * export resolves, by the conditions TypeScript matches, to a `.ts` file that exists; or the
- * consumer's tsconfig maps the package's name in `paths` to a source file that exists outside the
- * folders its types are built to. A `name/*` entry alone covers subpaths, not the package itself, so it does not count.
+ * consumer's tsconfig maps the package's name in `paths`, by its exact name or a wildcard pattern,
+ * to a source file that exists outside the folders its types are built to. This is pawl's own
+ * reading of TypeScript's rules, for when the project's TypeScript cannot be loaded.
  */
 const resolvesToSource = (
   root: string,
@@ -261,13 +313,9 @@ const resolvesToSource = (
   resolution: Resolution
 ): boolean => {
   const built = typesFolders(root, dir, manifest)
-  const targets = resolution.paths[name]
 
   if (
-    Array.isArray(targets) &&
-    targets.some(target => {
-      if (typeof target !== 'string' || target.includes('*')) return false
-
+    pathTargets(resolution.paths, name).some(target => {
       const source = sourceAt(resolve(resolution.pathsBase, target))
 
       return source !== undefined && !built.some(folder => within(source, folder))
@@ -286,6 +334,89 @@ const resolvesToSource = (
   return inside(path) && existsSync(join(root, dir, path))
 }
 
+/** The part of TypeScript's API pawl asks where a package resolves, with what it returns read as unknown. */
+export interface TypeScriptResolver {
+  sys: unknown
+  getParsedCommandLineOfConfigFile: (file: string, existing: undefined, host: unknown) => unknown
+  resolveModuleName: (name: string, containingFile: string, options: unknown, host: unknown) => unknown
+}
+
+const isTypeScriptResolver = (value: unknown): value is TypeScriptResolver =>
+  isRecord(value) &&
+  isRecord(value.sys) &&
+  typeof value.getParsedCommandLineOfConfigFile === 'function' &&
+  typeof value.resolveModuleName === 'function'
+
+/**
+ * The project's own TypeScript, loaded as the project would load it: from the root, else from the
+ * first package folder that has it. Undefined when there is none, or it is not one pawl can use.
+ */
+const projectTypeScript = (root: string, packages: readonly string[]): TypeScriptResolver | undefined => {
+  for (const dir of ['', ...packages]) {
+    try {
+      const loaded: unknown = createRequire(join(root, dir, 'package.json'))('typescript')
+
+      if (isTypeScriptResolver(loaded)) return loaded
+    } catch {
+      // Not installed there.
+    }
+  }
+
+  return undefined
+}
+
+const realPath = (path: string): string => {
+  try {
+    return realpathSync(path)
+  } catch {
+    return path
+  }
+}
+
+/**
+ * Where TypeScript resolves the package for one consumer, under that consumer's own tsconfig, as
+ * TypeScript itself answers. Undefined when it does not resolve.
+ */
+const resolvedByTypeScript = (
+  ts: TypeScriptResolver,
+  options: unknown,
+  root: string,
+  consumer: string,
+  name: string
+): string | undefined => {
+  const result = ts.resolveModuleName(name, join(root, consumer, '__pawl_resolve__.ts'), options, ts.sys)
+  const module = isRecord(result) && isRecord(result.resolvedModule) ? result.resolvedModule : undefined
+
+  return typeof module?.resolvedFileName === 'string' ? module.resolvedFileName : undefined
+}
+
+/** The compiler options of a tsconfig as TypeScript parses them, extends and all. Empty when it cannot. */
+const parsedOptions = (ts: TypeScriptResolver, file: string): unknown => {
+  if (!existsSync(file) || !isRecord(ts.sys)) return {}
+
+  const host = { ...ts.sys, onUnRecoverableConfigFileDiagnostic: () => undefined }
+
+  try {
+    const parsed = ts.getParsedCommandLineOfConfigFile(file, undefined, host)
+
+    return isRecord(parsed) && isRecord(parsed.options) ? parsed.options : {}
+  } catch {
+    return {}
+  }
+}
+
+/**
+ * TypeScript reads the package from source for this consumer: the file it resolves to exists and
+ * is not a declaration file in a folder the package's types are built to.
+ */
+const sourceByTypeScript = (resolved: string | undefined, built: readonly string[]): boolean => {
+  if (resolved === undefined || !existsSync(resolved)) return false
+
+  const path = realPath(resolved)
+
+  return !DECLARATION.test(path) || !built.some(folder => within(path, realPath(folder)))
+}
+
 /** Every dependency a package.json names, of every kind. */
 const dependencyNames = (manifest: unknown): string[] => {
   if (!isRecord(manifest)) return []
@@ -301,9 +432,15 @@ const dependencyNames = (manifest: unknown): string[] => {
  * The workspace packages that the root or another workspace package depends on, whose declared type
  * entry points do not all exist. `packages` are the package folders relative to the root. A package
  * needs no build when every package that depends on it reads its main entry from source under its
- * own nearest tsconfig.json, or the root's when it has none: see `resolvesToSource`.
+ * own nearest tsconfig.json, or the root's when it has none. The project's TypeScript answers that
+ * when pawl can load it; otherwise pawl's own reading of the rules does: see `resolvesToSource`.
  */
-export const unbuiltWorkspacePackages = (root: string, packages: readonly string[]): UnbuiltPackage[] => {
+export const unbuiltWorkspacePackages = (
+  root: string,
+  packages: readonly string[],
+  // Not public: a test passes null to use pawl's own reading of the rules instead of TypeScript.
+  typescript: TypeScriptResolver | null = projectTypeScript(root, packages) ?? null
+): UnbuiltPackage[] => {
   const manifests = new Map(packages.map(dir => [dir, readJson<unknown>(join(root, dir, 'package.json'))]))
   const byName = new Map<string, string>()
 
@@ -323,6 +460,14 @@ export const unbuiltWorkspacePackages = (root: string, packages: readonly string
   for (const [dir, manifest] of manifests) consume(dir, manifest)
 
   // Each consumer reads the package under its own tsconfig; each tsconfig is read once.
+  const parsed = new Map<string, unknown>()
+  const optionsOf = (ts: TypeScriptResolver, consumer: string): unknown => {
+    const file = nearestTsconfig(root, consumer)
+
+    if (!parsed.has(file)) parsed.set(file, parsedOptions(ts, file))
+
+    return parsed.get(file)
+  }
   const resolutions = new Map<string, Resolution>()
   const configs: ConfigCache = new Map()
   const resolutionOf = (consumer: string): Resolution => {
@@ -338,17 +483,20 @@ export const unbuiltWorkspacePackages = (root: string, packages: readonly string
     return resolution
   }
 
+  const fromSource = (consumer: string, dir: string, name: string, manifest: unknown): boolean =>
+    typescript === null
+      ? resolvesToSource(root, dir, name, manifest, resolutionOf(consumer))
+      : sourceByTypeScript(
+          resolvedByTypeScript(typescript, optionsOf(typescript, consumer), root, consumer, name),
+          typesFolders(root, dir, manifest)
+        )
+
   return [...consumers.keys()].sort().flatMap(name => {
     const dir = byName.get(name) ?? ''
     const manifest = manifests.get(dir)
 
     // It needs a build when any one consumer cannot read it from source.
-    if (
-      [...(consumers.get(name) ?? [])].every(consumer =>
-        resolvesToSource(root, dir, name, manifest, resolutionOf(consumer))
-      )
-    )
-      return []
+    if ([...(consumers.get(name) ?? [])].every(consumer => fromSource(consumer, dir, name, manifest))) return []
 
     const missing = declaredTypes(manifest).filter(entry => inside(entry) && !existsSync(join(root, dir, entry)))
 

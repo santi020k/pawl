@@ -592,6 +592,8 @@ interface Import {
   usage: Usage
   /** A `/// <reference types>` directive or a tsconfig `types` entry: a type reference, not a module. */
   typeReference?: boolean
+  /** For a type reference mapped to its package, as `@types/custom`, the name it was written with. */
+  reference?: string
 }
 
 /** The compiler options a parsed tsconfig gives TypeScript, and the resolution they mean. */
@@ -865,7 +867,7 @@ export interface ModuleImport {
  * and other readers of a module graph share.
  */
 export const fileImports = (text: string): { modules: ModuleImport[]; references: string[] } => ({
-  modules: importsIn(text, codeOf(text)),
+  modules: importsIn(text, codeOf(text, { specifiersOnly: true })),
   references: leadingDirectives(text).flatMap(directive => {
     const path = REFERENCE.test(directive) ? REFERENCE_PATH.exec(directive)?.[1] : undefined
 
@@ -993,6 +995,28 @@ const resolvesByRules = (
   )
 }
 
+/** The file TypeScript's `resolveTypeReferenceDirective` finds for a type reference, or undefined. */
+const resolveTypeReference = (
+  ts: TypeScriptResolver,
+  options: unknown,
+  containingFile: string,
+  name: string
+): string | undefined => {
+  if (typeof ts.resolveTypeReferenceDirective !== 'function') return undefined
+
+  try {
+    const result: unknown = ts.resolveTypeReferenceDirective(name, containingFile, options, ts.sys)
+    const found =
+      isRecord(result) && isRecord(result.resolvedTypeReferenceDirective)
+        ? result.resolvedTypeReferenceDirective.resolvedFileName
+        : undefined
+
+    return typeof found === 'string' ? found : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /** The file TypeScript resolves `name` to from `containingFile`, or undefined when it does not. */
 const resolveModule = (
   ts: TypeScriptResolver,
@@ -1023,14 +1047,14 @@ const resolveModule = (
  * source of a project the tsconfig references stands for the declarations its build writes. Each
  * answer is kept per tsconfig, importing folder, mode and specifier.
  */
-const resolves = (ctx: Context, file: string, specifier: string, usage: Usage): boolean =>
-  resolution(ctx, file, specifier, usage).ok
+const resolves = (ctx: Context, file: string, specifier: string, usage: Usage, reference?: string): boolean =>
+  resolution(ctx, file, specifier, usage, reference).ok
 
 /**
  * Whether an import of a workspace package finds what TypeScript reads its types from (see
  * `resolves`), and the file it finds, absolute, when there is one.
  */
-const resolution = (ctx: Context, file: string, specifier: string, usage: Usage): Answer => {
+const resolution = (ctx: Context, file: string, specifier: string, usage: Usage, reference?: string): Answer => {
   const name = packageOf(specifier)
   const workspace = ctx.byName.get(name)
 
@@ -1048,15 +1072,17 @@ const resolution = (ctx: Context, file: string, specifier: string, usage: Usage)
   const { options, kind } = parsed
   const esm = isEsm(ctx, parsed, path, usage)
   // Per importing folder: node_modules, `#` imports and package.json lookups all start there.
-  const key = `${config}\0${toPosix(dirname(file))}\0${esm}\0${specifier}`
+  const key = `${config}\0${toPosix(dirname(file))}\0${esm}\0${specifier}\0${reference ?? ''}`
   const known = ctx.answers.get(key)
 
   if (known !== undefined) return known
 
   // Unless the tsconfig turns the redirect off, a referenced project's source stands for its declarations.
   const projects = ctx.resolution(config).sourceRedirect ? projectsIn(ctx, config, workspace.dir) : []
+  // A type reference is resolved without `paths`: only the selected package's own type entry counts.
+  const rules = reference === undefined ? ctx.resolution(config) : { ...ctx.resolution(config), paths: {} }
   const byRules = (): Answer => {
-    const found = resolvesByRules(ctx, workspace, name, specifier, ctx.resolution(config), kind, esm, projects)
+    const found = resolvesByRules(ctx, workspace, name, specifier, rules, kind, esm, projects)
 
     return found === undefined ? { ok: false } : { ok: true, file: found }
   }
@@ -1065,7 +1091,10 @@ const resolution = (ctx: Context, file: string, specifier: string, usage: Usage)
   if (ctx.ts === null) {
     answer = byRules()
   } else {
-    const resolved = resolveModule(ctx.ts, options, path, specifier, esm)
+    const resolved =
+      reference === undefined
+        ? resolveModule(ctx.ts, options, path, specifier, esm)
+        : resolveTypeReference(ctx.ts, options, path, reference)
     const accepted =
       resolved !== undefined &&
       existsSync(resolved) &&
@@ -1078,8 +1107,7 @@ const resolution = (ctx: Context, file: string, specifier: string, usage: Usage)
     // TypeScript finding nothing because it cannot find the package at all, as before an install
     // links it, is not something a build fixes: it reports that itself. Then the files on disk
     // decide. Where it does find the package, its answer stands, as does a referenced project's source.
-    const reachable =
-      ctx.installed(toPosix(dirname(file)), name) || pathTargets(ctx.resolution(config).paths, specifier).length > 0
+    const reachable = ctx.installed(toPosix(dirname(file)), name) || pathTargets(rules.paths, specifier).length > 0
 
     if (accepted && resolved !== undefined) answer = { ok: true, file: resolved }
     else if (projects.length > 0 || !reachable) answer = byRules()
@@ -1371,7 +1399,7 @@ const readCode = (ctx: Context, file: string): { text: string; code: string } | 
   try {
     const text = readFileSync(join(ctx.root, file), 'utf8')
 
-    return { text, code: codeOf(text) }
+    return { text, code: codeOf(text, { specifiersOnly: true }) }
   } catch {
     return undefined
   }
@@ -1456,21 +1484,10 @@ const typeReferencePackage = (ctx: Context, file: string, name: string): string 
 
     return undefined
   }
-  const ts = ctx.ts
+  const resolved = ctx.ts === null ? undefined : resolveTypeReference(ctx.ts, ctx.parsed(config).options, path, name)
 
-  if (ts !== null && typeof ts.resolveTypeReferenceDirective === 'function') {
-    try {
-      const result: unknown = ts.resolveTypeReferenceDirective(name, path, ctx.parsed(config).options, ts.sys)
-      const resolved =
-        isRecord(result) && isRecord(result.resolvedTypeReferenceDirective)
-          ? result.resolvedTypeReferenceDirective.resolvedFileName
-          : undefined
-
-      if (typeof resolved === 'string') return holding(resolved, false)
-    } catch {
-      // Then pawl's own reading selects it.
-    }
-  }
+  // TypeScript found it: the package that holds the file. Else pawl's own reading selects one.
+  if (resolved !== undefined) return holding(resolved, false)
 
   const roots = resolution.typeRoots ?? ancestors(dirname(config)).map(dir => join(dir, 'node_modules', '@types'))
 
@@ -1562,8 +1579,11 @@ const traverse = (
 
       if (written.typeReference === true && selected === undefined) continue
 
-      const found = { ...written, specifier: selected ?? mapped ?? written.specifier }
-      const { specifier, usage } = found
+      const found: Import =
+        written.typeReference === true && selected !== undefined
+          ? { ...written, specifier: selected, reference: written.specifier }
+          : { ...written, specifier: mapped ?? written.specifier }
+      const { specifier, usage, reference } = found
 
       // A relative import leads to the file TypeScript resolves it to, followed like any other.
       // Only module specifiers count: a quoted path in a string is no import.
@@ -1581,7 +1601,8 @@ const traverse = (
       if (workspace) {
         // TypeScript reads paths first: an alias with the package's name is the file it maps to,
         // read in place of the package, which then needs no build, and followed like any other.
-        const local = pathsFile(ctx, file, specifier)
+        // A type reference never goes through paths.
+        const local = reference === undefined ? pathsFile(ctx, file, specifier) : undefined
 
         if (local !== undefined) followed.push(repoFile(canonicalRoot, local))
         else if (consumes(ctx, file, workspace, specifier)) {
@@ -1590,7 +1611,7 @@ const traverse = (
           // An import that resolves to a file in the repo, a source file or a built declaration,
           // reads that file, and what it re-exports: it is followed like a relative import, ignored
           // or not. Outside the repo or in node_modules, `repoFile` leaves it out.
-          const target = resolution(ctx, file, specifier, usage).file
+          const target = resolution(ctx, file, specifier, usage, reference).file
 
           if (target !== undefined) followed.push(repoFile(canonicalRoot, target))
         }
@@ -1656,11 +1677,11 @@ const fullScan = (
 
   const failing = new Map<string, Set<string>>()
 
-  for (const { file, specifier, usage } of imports) {
+  for (const { file, specifier, usage, reference } of imports) {
     const name = packageOf(specifier)
     const workspace = ctx.byName.get(name)
 
-    if (workspace && !resolves(ctx, file, specifier, usage) && buildFixes(ctx, workspace, name, specifier))
+    if (workspace && !resolves(ctx, file, specifier, usage, reference) && buildFixes(ctx, workspace, name, specifier))
       failing.set(name, (failing.get(name) ?? new Set()).add(specifier))
   }
 
@@ -1953,8 +1974,8 @@ const reach = (
   const passed = new Set<string>()
   const budget: Budget = { reads: 0, bytes: 0 }
   // One import of a workspace package: reached when it fails, else read through.
-  const visit = (file: string, { specifier, usage }: Import, name: string, workspace: Workspace): void => {
-    if (!resolves(ctx, file, specifier, usage)) {
+  const visit = (file: string, { specifier, usage, reference }: Import, name: string, workspace: Workspace): void => {
+    if (!resolves(ctx, file, specifier, usage, reference)) {
       if (buildFixes(ctx, workspace, name, specifier)) found.set(name, (found.get(name) ?? new Set()).add(specifier))
     } else if (!passed.has(name)) {
       passed.add(name)

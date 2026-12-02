@@ -6,7 +6,7 @@ import { canonicalName, getRule, isGated, notFor, scopedRule, type Technology } 
 import { extraGlobals, ownGlobals, RUNTIME_GLOBALS } from '../../catalog/runtimes.ts'
 import { effectiveRules, overrideRules } from '../../policy/levels.ts'
 import { findProjectRoot } from '../../policy/load.ts'
-import { loadProject } from '../../policy/project.ts'
+import { loadProject, type Project } from '../../policy/project.ts'
 import { testRunnerExclusions, testRunnerFiles } from '../../policy/test-runners.ts'
 import { ESLINT_CONFIG_FILES, OXLINT_CONFIG_FILES, PAWL_CONFIG_FILES } from '../../project/config-files.ts'
 import { allTechnologies, packageTechnologies, technologies as repoTechnologies } from '../../project/detect.ts'
@@ -1451,6 +1451,38 @@ export interface EslintOptions extends EslintIntegrationOptions {
   pluginRoots?: readonly string[]
   /** Actual plugin objects registered under explicit ESLint namespaces. */
   plugins?: Readonly<Record<string, unknown>>
+}
+
+/**
+ * True when the ESLint plan for a project turns on type information, as `eslintPlan` does: a pack
+ * that reads types is on, as the typescript pack is when the policy names it or ESLint is the
+ * linter of a TypeScript project, or the policy gives ESLint a typescript-eslint rule that reads
+ * types, such as `@typescript-eslint/no-floating-promises`, which no fast linter covers. Without
+ * loading a plugin, so an engine can ask while it inspects the project.
+ */
+export const planNeedsTypes = ({ root, policy, detection, tools }: Project): boolean => {
+  const named = policy.packs.some(entry => PACKS.find(pack => pack.name === entry.split('/')[0])?.typeAware === true)
+
+  if (named || (tools.linter === 'eslint' && detection.typescript)) return true
+
+  const biomeActive = tools.linter === 'biome'
+  const oxlintActive = tools.linter === 'oxlint'
+  const oxlintTypeAware = oxlintActive && tsgolintInstalled(root)
+
+  return [
+    ...effectiveRules(policy, { typescript: detection.typescript, technologies: allTechnologies(detection) })
+  ].some(([name, level]) => {
+    const def = getRule(name)
+
+    if (level === 'off' || notFor(name, 'eslint') || def?.typeAware !== true) return false
+    // A fast linter runs it, as placeRules leaves it to Biome or Oxlint.
+    if ((biomeActive && def.biome !== undefined) || (oxlintActive && oxlintCovers(def.name, oxlintTypeAware)))
+      return false
+    // Where Biome lints, ESLint takes such a rule only when the policy names it.
+    if (biomeActive && policy.rules[name] === undefined) return false
+
+    return splitRule(scopedRule(name, 'eslint') ?? name) === TS_PREFIX
+  })
 }
 
 /** The plan for a project as it stands on disk. */

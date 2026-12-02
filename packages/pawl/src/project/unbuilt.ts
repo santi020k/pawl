@@ -41,6 +41,9 @@ export interface ScanLimits {
   bytes: number
 }
 
+/** The TypeScript version pawl assumes when the project has none installed: the current major. */
+const ASSUMED_TYPESCRIPT = '7.0.0'
+
 /** How deep pawl reads a nested `exports` map. */
 const MAX_EXPORTS_DEPTH = 16
 
@@ -369,8 +372,58 @@ const isFile = (path: string): boolean => {
 }
 
 /** The file TypeScript reads for a path: the first of `candidatesOf` that exists. */
-const fileAt = (path: string, suffixes?: readonly string[]): string | undefined =>
-  candidatesOf(path, suffixes).find(isFile)
+const fileAt = (path: string, suffixes?: readonly string[], depth = 0): string | undefined => {
+  const candidates = candidatesOf(path, suffixes)
+  const written = WRITTEN.exec(path)?.[0] ?? ''
+
+  if (written !== '') return candidates.find(isFile)
+
+  // A path without an extension: its files first, then, for a folder, its package.json and its index.
+  const files = candidates.filter(candidate => !candidate.startsWith(`${join(path, 'index')}`))
+  const found = files.find(isFile)
+
+  if (found !== undefined) return found
+
+  const folder = folderEntry(path, suffixes, depth)
+
+  if (folder !== undefined) return folder.file
+
+  return candidates.slice(files.length).find(isFile)
+}
+
+/** How deep pawl follows a folder's package.json to another folder. */
+const MAX_FOLDER_DEPTH = 4
+
+/**
+ * The file a folder's package.json leads to, as TypeScript reads a folder it imports by path: its
+ * `typesVersions` for the file `typings`, `types` or `main` names, or `index`, and once a pattern
+ * matches only its targets; else that file. `{ file: undefined }` when the package.json decides
+ * and leads nowhere, as a matched `typesVersions` pattern does; undefined when it does not decide,
+ * so the folder's index is read.
+ */
+const folderEntry = (
+  folder: string,
+  suffixes: readonly string[] | undefined,
+  depth: number
+): { file: string | undefined } | undefined => {
+  if (depth >= MAX_FOLDER_DEPTH) return undefined
+
+  const manifest = readJson<unknown>(join(folder, 'package.json'))
+
+  if (!isRecord(manifest)) return undefined
+
+  const mapped = typesVersionsTargets(manifest, '.', ASSUMED_TYPESCRIPT)
+
+  if (mapped !== undefined)
+    return { file: mapped.map(target => fileAt(resolve(folder, target), suffixes, depth + 1)).find(Boolean) }
+
+  const entry = [manifest.typings, manifest.types, manifest.main].find(
+    (field): field is string => typeof field === 'string'
+  )
+  const file = entry === undefined ? undefined : fileAt(resolve(folder, entry), suffixes, depth + 1)
+
+  return file === undefined ? undefined : { file }
+}
 
 /** The source or declaration file TypeScript reads for a path, when the file it reads is one. */
 const typesAt = (path: string, suffixes?: readonly string[]): string | undefined => {
@@ -485,9 +538,6 @@ const projectTypeScript = (root: string, packages: readonly string[]): TypeScrip
 
   return undefined
 }
-
-/** The TypeScript version pawl assumes when the project has none installed: the current major. */
-const ASSUMED_TYPESCRIPT = '7.0.0'
 
 /** The version of the project's TypeScript, as installed at the root or in a package folder. */
 const typescriptVersion = (root: string, packages: readonly string[], ts: TypeScriptResolver | null): string => {
@@ -1022,9 +1072,6 @@ export const WORKSPACE_SCAN_BYTES = 200 * 1024 * 1024
 
 const WORKSPACE_LIMITS: ScanLimits = { files: WORKSPACE_SCAN_FILES, bytes: WORKSPACE_SCAN_BYTES }
 
-/** A relative specifier in quotes: `'./a'`, `"../b/c.js"`. Linear: one class, no nesting. */
-const RELATIVE = /["'`](\.{1,2}\/[^"'`\n]*)["'`]/g
-
 /**
  * A module specifier an import, export, `import()` or `require()` names in quotes, with the word
  * before it and the quote. Linear: the whitespace before an optional parenthesis and after it are
@@ -1254,14 +1301,6 @@ const readCode = (ctx: Context, file: string): { text: string; code: string } | 
   }
 }
 
-/** The JavaScript and TypeScript files a file's relative imports name, relative to the root. */
-const relativeImports = (ctx: Context, file: string, code: string): string[] =>
-  [...code.matchAll(RELATIVE)].flatMap(match => {
-    const next = match[1] === undefined ? undefined : ctx.relative(file, match[1])
-
-    return next !== undefined && CODE.test(next) ? [next] : []
-  })
-
 /**
  * The file pawl's own reading of TypeScript's rules finds for a relative import: the file next to
  * the importing one, in TypeScript's order (see `candidatesOf`), else, under `rootDirs`, the same
@@ -1365,10 +1404,7 @@ const traverse = (
     if (read === false) return 'capped'
     if (read === undefined) continue
 
-    const followed: (string | undefined)[] = [
-      ...relativeImports(ctx, file, read.code),
-      ...referencedPaths(ctx.root, file, read.text)
-    ]
+    const followed: (string | undefined)[] = referencedPaths(ctx.root, file, read.text)
 
     for (const written of importsIn(read.text, read.code)) {
       // A `#` import the package.json maps to a package, as `"#core": "@a/core"`, imports that package.
@@ -1376,8 +1412,15 @@ const traverse = (
       const found = mapped === undefined ? written : { ...written, specifier: mapped }
       const { specifier, usage } = found
 
-      // Relative ones are followed above.
-      if (specifier.startsWith('.') || specifier.startsWith('/')) continue
+      // A relative import leads to the file TypeScript resolves it to, followed like any other.
+      // Only module specifiers count: a quoted path in a string is no import.
+      if (specifier.startsWith('.') || specifier.startsWith('/')) {
+        const next = ctx.relative(file, specifier)
+
+        if (next !== undefined && CODE.test(next)) followed.push(next)
+
+        continue
+      }
 
       const name = packageOf(specifier)
       const workspace = ctx.byName.get(name)

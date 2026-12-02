@@ -623,6 +623,13 @@ interface Context {
   manifest: (dir: string) => unknown
   packageType: (dir: string) => unknown
   owner: (file: string) => string
+  /**
+   * The tsconfig of the program a traversal reads files for: TypeScript resolves every file of a
+   * program with that program's options, not each file's own tsconfig. Undefined outside one.
+   */
+  program: string | undefined
+  /** The tsconfig whose options resolve an import in a file: the program's, else the file's own. */
+  config: (file: string) => string
   resolution: (config: string) => Resolution
   parsed: (config: string) => Parsed
   references: (config: string) => ReferencedProject[]
@@ -755,7 +762,7 @@ const context = (root: string, packages: readonly string[], ts: TypeScriptResolv
     }
   })
 
-  return {
+  const ctx: Context = {
     root,
     packages,
     ts,
@@ -771,6 +778,8 @@ const context = (root: string, packages: readonly string[], ts: TypeScriptResolv
     manifest,
     packageType,
     owner,
+    program: undefined,
+    config: path => ctx.program ?? owner(path),
     resolution,
     parsed,
     references: memo(config => referencedProjects(config, configs)),
@@ -782,7 +791,7 @@ const context = (root: string, packages: readonly string[], ts: TypeScriptResolv
       }
     },
     relative: (file, specifier) => {
-      const config = owner(join(root, file))
+      const config = ctx.config(join(root, file))
       const key = `${config}\0${toPosix(dirname(file))}\0${specifier}`
       const known = relatives.get(key)
 
@@ -812,6 +821,8 @@ const context = (root: string, packages: readonly string[], ts: TypeScriptResolv
     },
     answers: new Map()
   }
+
+  return ctx
 }
 
 /**
@@ -1080,7 +1091,7 @@ const resolution = (ctx: Context, file: string, specifier: string, usage: Usage,
   if (!typeEntryPoint(workspace.manifest, subpath)) return { ok: true }
 
   const path = join(ctx.root, file)
-  const config = ctx.owner(path)
+  const config = ctx.config(path)
   const parsed = ctx.parsed(config)
   const { options, kind } = parsed
   const esm = isEsm(ctx, parsed, path, usage)
@@ -1364,7 +1375,7 @@ const consumes = (ctx: Context, file: string, workspace: Workspace, specifier: s
     workspace.dir === own ||
     (typeof name === 'string' &&
       (dependencyNames(ctx.manifest(own)).includes(name) || ctx.installed(toPosix(dirname(file)), name))) ||
-    pathTargets(ctx.resolution(ctx.owner(join(ctx.root, file))).paths, specifier).length > 0
+    pathTargets(ctx.resolution(ctx.config(join(ctx.root, file))).paths, specifier).length > 0
   )
 }
 
@@ -1452,7 +1463,7 @@ const relativeByRules = (path: string, specifier: string, resolution: Resolution
  * of its targets exists.
  */
 const pathsFile = (ctx: Context, file: string, specifier: string): string | undefined => {
-  const resolution = ctx.resolution(ctx.owner(join(ctx.root, file)))
+  const resolution = ctx.resolution(ctx.config(join(ctx.root, file)))
 
   const aliased = pathTargets(resolution.paths, specifier)
     .map(path => fileAt(resolve(resolution.pathsBase, path), resolution.moduleSuffixes))
@@ -1479,11 +1490,24 @@ const typeRootsOf = (config: string, resolution: Resolution): string[] =>
  */
 const typeDirectives = (ctx: Context, config: string): string[] => {
   const resolution = ctx.resolution(config)
-  const listed = resolution.types ?? (ctx.major >= 6 ? [] : ['*'])
 
-  if (!listed.includes('*')) return listed
+  return typeDirectiveNames(resolution.types, typeRootsOf(config, resolution), ctx.major)
+}
 
-  const found = typeRootsOf(config, resolution).flatMap(root => {
+/**
+ * The type packages a program loads by itself, for its `types` option, its type roots and the
+ * TypeScript major it runs on (see `typeDirectives`): shared with the default project's walk.
+ */
+export const typeDirectiveNames = (
+  types: readonly string[] | undefined,
+  roots: readonly string[],
+  major: number
+): string[] => {
+  const listed = types ?? (major >= 6 ? [] : ['*'])
+
+  if (!listed.includes('*')) return [...listed]
+
+  const found = roots.flatMap(root => {
     let entries: Dirent[]
 
     try {
@@ -1520,7 +1544,7 @@ const typesPackageName = (name: string): string =>
  */
 const typeReferencePackage = (ctx: Context, file: string, name: string, usage: Usage): string | undefined => {
   const path = join(ctx.root, file)
-  const config = ctx.owner(path)
+  const config = ctx.config(path)
   const resolution = ctx.resolution(config)
   const typesName = typesPackageName(name)
   const folder = typesName.slice('@types/'.length)
@@ -1607,19 +1631,28 @@ const traverse = (
   const canonicalRoot = canonicalPath(ctx.root)
   // The tsconfigs whose `types` the traversal has counted: once each, from the first file under it.
   const typed = new Set<string>()
-  const queue = [...roots]
-  const seen = new Set(queue)
+  // Each root starts the program of its own tsconfig, which every file it leads to is read in: a
+  // file two programs reach is read once for each.
+  const queue = roots.map(file => ({ file, program: ctx.owner(join(ctx.root, file)) }))
+  const seen = new Set(queue.map(({ file, program }) => `${program}\0${file}`))
+  const outer = ctx.program
 
   // A for-of loop also reaches the files pushed while it runs.
-  for (const file of queue) {
+  for (const { file, program } of queue) {
+    ctx.program = program
+
     const read = readWithin(ctx, file, limits, budget)
 
-    if (read === false) return 'capped'
+    if (read === false) {
+      ctx.program = outer
+
+      return 'capped'
+    }
     if (read === undefined) continue
 
     const followed: (string | undefined)[] = referencedPaths(ctx.root, file, read.text)
 
-    const config = ctx.owner(join(ctx.root, file))
+    const config = ctx.config(join(ctx.root, file))
     // A package a tsconfig's `types` lists is loaded into each of its files, as a reference directive is.
     const loaded: Import[] = typed.has(config)
       ? []
@@ -1680,17 +1713,23 @@ const traverse = (
       const next = follow(file, specifier, usage)
 
       // Pawl cannot tell where it leads, so it may reach any of them.
-      if (next === false && strict) return 'unknown'
+      if (next === false && strict) {
+        ctx.program = outer
+
+        return 'unknown'
+      }
 
       if (next !== false) followed.push(next)
     }
 
     for (const next of followed)
-      if (next !== undefined && CODE.test(next) && !seen.has(next)) {
-        seen.add(next)
-        queue.push(next)
+      if (next !== undefined && CODE.test(next) && !seen.has(`${program}\0${next}`)) {
+        seen.add(`${program}\0${next}`)
+        queue.push({ file: next, program })
       }
   }
+
+  ctx.program = outer
 
   return 'done'
 }
@@ -1711,11 +1750,13 @@ const fullScan = (
   // An ignored file is never linted, but one a linted file imports is read for its types.
   const roots = scriptFiles(ctx).filter(file => TYPED_FILES[engine].test(file) && !ignored(file))
   // The imports to resolve: each import of a workspace package in a script that consumes it.
-  const imports: (Import & { file: string })[] = []
+  // With the program each was read in, which resolves it.
+  const imports: (Import & { file: string; program?: string | undefined })[] = []
   const capped =
     roots.length > limits.files ||
-    traverse(ctx, roots, limits, { reads: 0, bytes: 0 }, false, (file, found) => imports.push({ ...found, file })) ===
-      'capped'
+    traverse(ctx, roots, limits, { reads: 0, bytes: 0 }, false, (file, found) =>
+      imports.push({ ...found, file, program: ctx.program })
+    ) === 'capped'
 
   // Too much to read: every subpath each package exports by name, for each package that declares it.
   if (capped) {
@@ -1734,13 +1775,17 @@ const fullScan = (
 
   const failing = new Map<string, Set<string>>()
 
-  for (const { file, specifier, usage, reference } of imports) {
+  for (const { file, specifier, usage, reference, program } of imports) {
     const name = packageOf(specifier)
     const workspace = ctx.byName.get(name)
+
+    ctx.program = program
 
     if (workspace && !resolves(ctx, file, specifier, usage, reference) && buildFixes(ctx, workspace, name, specifier))
       failing.set(name, (failing.get(name) ?? new Set()).add(specifier))
   }
+
+  ctx.program = undefined
 
   return [...failing.keys()].sort().flatMap(name => unbuiltEntry(ctx, name, failing.get(name) ?? []))
 }
@@ -1857,7 +1902,7 @@ const importsTargets = (
 
   if (found === undefined) return { folder: '', targets: [], suffixes: [''] }
 
-  const config = ctx.owner(join(ctx.root, file))
+  const config = ctx.config(join(ctx.root, file))
   const parsed = ctx.parsed(config)
 
   // `resolvePackageJsonImports: false` turns `#` imports off.
@@ -1954,7 +1999,7 @@ const aliasFollower = (
 
   return (file, specifier, usage) => {
     const path = join(ctx.root, file)
-    const config = ctx.owner(path)
+    const config = ctx.config(path)
     const ts = ctx.ts
 
     if (ts !== null) {

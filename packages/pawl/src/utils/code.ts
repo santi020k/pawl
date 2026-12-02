@@ -3,30 +3,26 @@
  * regular expressions and the text of template literals blanked out, offsets and lines kept.
  */
 
-/** The characters after which a `/` starts a regular expression rather than a division. */
-const BEFORE_REGEX = new Set([
-  '',
-  '(',
-  ',',
-  '=',
-  ':',
-  '[',
-  '!',
-  '&',
-  '|',
-  '?',
-  '{',
-  '}',
-  ';',
-  '+',
-  '-',
-  '*',
-  '%',
-  '<',
-  '>',
-  '~',
-  '^'
+/** The keywords after which a `/` starts a regular expression: each begins or continues an expression. */
+const REGEX_KEYWORDS: ReadonlySet<string> = new Set([
+  'return',
+  'throw',
+  'typeof',
+  'instanceof',
+  'in',
+  'of',
+  'new',
+  'delete',
+  'void',
+  'yield',
+  'await',
+  'case',
+  'do',
+  'else'
 ])
+
+/** The tokens after which a `/` divides: the end of a value, as `)`, `]`, a name, a number or a string. */
+const VALUE_END: ReadonlySet<string> = new Set([')', ']', '"', "'", '`'])
 
 /** The strings of an import attribute that set its resolution mode, which a scan of imports reads. */
 const ATTRIBUTE_WORDS: ReadonlySet<string> = new Set(['resolution-mode', 'import', 'require'])
@@ -57,7 +53,6 @@ interface Interpolation {
 export const codeOf = (text: string, { specifiersOnly = false }: { specifiersOnly?: boolean } = {}): string => {
   const parts: string[] = []
   let kept = 0
-  let previous = ''
   // The last two tokens of code, past whitespace and comments: a keyword, a word or one punctuation
   // character. What a string or template follows decides whether it names a module.
   let last = ''
@@ -66,6 +61,10 @@ export const codeOf = (text: string, { specifiersOnly = false }: { specifiersOnl
     beforeLast = last
     last = value
   }
+  // A `/` starts a regular expression at the start, after a keyword that begins an expression, and
+  // after punctuation that is not the end of a value. After a name, a number or `)` it divides.
+  const regexAllowed = (): boolean =>
+    last === '' || REGEX_KEYWORDS.has(last) || (!VALUE_END.has(last) && !WORD.test(last.at(-1) ?? ''))
   // Right after `import(` or `require(`, as a module specifier is.
   const inCall = (): boolean => last === '(' && (beforeLast === 'import' || beforeLast === 'require')
   // Right after `from`, `import` or one of those calls.
@@ -99,8 +98,7 @@ export const codeOf = (text: string, { specifiersOnly = false }: { specifiersOnl
 
         inTemplate = false
         index = to + (interpolation ? 0 : 1)
-        previous = interpolation ? '{' : '`'
-        token(previous)
+        token(interpolation ? '{' : '`')
       } else {
         index++
       }
@@ -127,7 +125,6 @@ export const codeOf = (text: string, { specifiersOnly = false }: { specifiersOnl
       if (specifiersOnly && !named) skip(index + 1, Math.min(end, text.length))
 
       index = end + 1
-      previous = char
       token(char)
     } else if (char === '`') {
       keep = inCall()
@@ -140,7 +137,7 @@ export const codeOf = (text: string, { specifiersOnly = false }: { specifiersOnl
       inTemplate = true
       index++
       literal = index - 1
-    } else if (char === '/' && BEFORE_REGEX.has(previous)) {
+    } else if (char === '/' && regexAllowed()) {
       let end = index + 1
       let inClass = false
 
@@ -156,8 +153,8 @@ export const codeOf = (text: string, { specifiersOnly = false }: { specifiersOnl
       if (text[end] === '/') skip(index + 1, end)
 
       index = end + 1
-      previous = '/'
-      token('/')
+      // A value: a `/` after it divides.
+      token('regex')
     } else {
       const top = open.at(-1)
 
@@ -171,13 +168,9 @@ export const codeOf = (text: string, { specifiersOnly = false }: { specifiersOnl
         while (end < text.length && WORD.test(text[end] ?? '')) end++
 
         token(text.slice(index, end))
-        previous = text[end - 1] ?? char
         index = end
       } else {
-        if (!/\s/.test(char)) {
-          previous = char
-          token(char)
-        }
+        if (!/\s/.test(char)) token(char)
 
         index++
       }

@@ -58,3 +58,22 @@ describe('the module strings of a file', () => {
     expect(kept("const label = 'from'\nconst other = '@a/core'\n")).not.toContain('@a/core')
   })
 })
+
+describe('regular expressions and division', () => {
+  it.each([
+    ["function f() { return /require('core')/ }\n", "require('core')"],
+    ['function f() { throw /thrown/ }\n', 'thrown'],
+    ['const kind = typeof /typed/\n', 'typed'],
+    ['const ok = x instanceof /proto/.constructor\n', 'proto']
+  ])('read a regular expression after a keyword: %s', (text, body) => {
+    expect(codeOf(text)).not.toContain(body)
+    expect(codeOf(text)).toHaveLength(text.length)
+  })
+
+  it.each(['const q = a / b / c\n', 'const half = f(x) / 2 / y\n', 'const r = list[0] / 2 / n\n'])(
+    'leave a division alone: %s',
+    text => {
+      expect(codeOf(text)).toBe(text)
+    }
+  )
+})

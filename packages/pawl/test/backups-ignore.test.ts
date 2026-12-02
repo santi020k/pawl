@@ -42,9 +42,39 @@ describe('the .gitignore line for config backups', () => {
   })
 
   it('is not added where a line already covers the backups', () => {
-    for (const line of ['.pawl/backups/', '/.pawl/backups', '.pawl', '.pawl/', '.pawl/*', '*.json']) {
+    for (const line of [
+      '.pawl/backups/',
+      '/.pawl/backups',
+      '.pawl/backups/**',
+      '.pawl/backups/*',
+      '.pawl',
+      '.pawl/',
+      '.pawl/*',
+      '.pawl/**',
+      '**/.pawl'
+    ]) {
       expect(planBackupsIgnore(gitRepo({ '.gitignore': `${line}\n` }), true, []), line).toBeUndefined()
     }
+  })
+
+  it('is added where a line covers only some backup names, not the folder', () => {
+    // Backups are named as biomeWrite names them: biome-<sha256>.json.
+    for (const line of ['biome.json', '.pawl/backups/biome.json', '*.json', '.pawl/backups/*.json', 'biome-*']) {
+      const root = gitRepo({ '.gitignore': `${line}\n` })
+      const action = planBackupsIgnore(root, true, [])
+
+      expect(action, line).toMatchObject({ path: '.gitignore', kind: 'update' })
+      action?.apply()
+      expect(gitignore(root)).toBe(`${line}\n${BACKUPS_IGNORE}\n`)
+    }
+  })
+
+  it('counts an ignored .pawl folder, which a later ! line cannot take its backups back from', () => {
+    // As in git: a file cannot be included again when a folder above it is ignored.
+    const notes: string[] = []
+
+    expect(planBackupsIgnore(gitRepo({ '.gitignore': '.pawl/\n!.pawl/backups/\n' }), true, notes)).toBeUndefined()
+    expect(notes).toEqual([])
   })
 
   it('leaves a .gitignore that takes .pawl back in alone, with a note', () => {

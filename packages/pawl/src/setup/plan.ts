@@ -128,8 +128,23 @@ export const legacyNote = (file: string, replaced: boolean, migrated: boolean): 
  */
 export const BACKUPS_IGNORE = '.pawl/backups/'
 
-/** A file in the backups folder, to ask the .gitignore about. Every backup is JSON. */
-const BACKUP_PROBE = '.pawl/backups/biome.json'
+/**
+ * Names in the backups folder to ask the .gitignore about: one as pawl writes them
+ * (`biome-<sha256>.json`, see `biomeWrite`), and one no line names, with no extension, so only a
+ * line for the folder or for every file in it covers both. A line such as `biome.json` or
+ * `*.json` covers some backups at most, not the folder, so it does not count.
+ */
+const BACKUP_PROBES = [`.pawl/backups/biome-${'0'.repeat(64)}.json`, '.pawl/backups/pawl-backup-probe']
+
+/**
+ * True when git keeps the whole backups folder out: the folder itself or `.pawl` is ignored, which
+ * git never looks inside again, or every file in it is, as with `.pawl/backups/**`. The last line
+ * that matches decides, and a `!` line takes a path back in.
+ */
+const backupsIgnored = (root: string): boolean =>
+  gitignoreLists(root, '.pawl') ||
+  gitignoreLists(root, '.pawl/backups') ||
+  BACKUP_PROBES.every(probe => gitignoreLists(root, probe))
 
 /**
  * Add `.pawl/backups/` to the root .gitignore when no line there covers it yet. Pawl appends the one
@@ -141,7 +156,7 @@ export const planBackupsIgnore = (root: string, git: boolean, notes: string[]): 
   const path = join(root, '.gitignore')
   const exists = existsSync(path)
 
-  if ((!exists && !git) || gitignoreLists(root, BACKUP_PROBE)) return undefined
+  if ((!exists && !git) || backupsIgnored(root)) return undefined
 
   if (gitignorePatterns(root).some(pattern => pattern.startsWith('!') && pattern.includes('.pawl'))) {
     notes.push(
@@ -157,7 +172,7 @@ export const planBackupsIgnore = (root: string, git: boolean, notes: string[]): 
     summary: 'keep config backups out of git',
     apply: () => {
       // Read again: the file may have changed since the plan was made.
-      if (gitignoreLists(root, BACKUP_PROBE)) return
+      if (backupsIgnored(root)) return
 
       const text = existsSync(path) ? readFileSync(path, 'utf8') : ''
       const eol = text.includes('\r\n') ? '\r\n' : '\n'

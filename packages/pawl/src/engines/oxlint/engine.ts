@@ -1,4 +1,5 @@
 import { OXLINT_CONFIG_FILE } from '../../project/config-files.ts'
+import { ignoreMatcher } from '../../project/ignores.ts'
 import { unbuiltIssue, workspaceUnbuilt } from '../../project/unbuilt.ts'
 import { PEER_RANGES } from '../../version.ts'
 import type { Engine } from '../engine.ts'
@@ -38,7 +39,10 @@ export const oxlint: Engine = {
     // sources of referenced projects, so the same packages count for both.
     const unbuilt =
       context.typeAware === true && !tsgolintMissing && detection.workspace.packages.length > 0
-        ? unbuiltIssue('Oxlint', workspaceUnbuilt(root, detection.workspace, 'Oxlint'))
+        ? unbuiltIssue(
+            'Oxlint',
+            workspaceUnbuilt(root, detection.workspace, 'Oxlint', ignoreMatcher(root, policy, detection.ignores))
+          )
         : undefined
 
     if (unbuilt) issues.push(unbuilt)

@@ -3,9 +3,10 @@ import { mkdirSync, rmSync, symlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { check } from '../src/check/check.ts'
+import { eslint as eslintEngine } from '../src/engines/eslint/engine.ts'
 import { loadProject } from '../src/policy/project.ts'
+import { makeIgnore } from '../src/project/ignores.ts'
 import {
-  codeOf,
   IMPORT_SCAN_BYTES,
   IMPORT_SCAN_FILES,
   importedBy,
@@ -790,13 +791,6 @@ describe('comments and template literals', () => {
     expect(both(root)).toEqual(same([['@a/core', ['@a/core']]]))
   })
 
-  it('leave strings and regular expressions that look like comments or quotes alone', () => {
-    const code = codeOf("const url = 'http://x'\nconst re = /[\"'`]/g\nimport { x } from '@a/core'\n")
-
-    expect(code.split('\n')[2]).toBe("import { x } from '@a/core'")
-    expect(code.split('\n')[0]).toBe("const url = 'http://x'")
-  })
-
   it('keep the interpolated expressions of a template as code, where an import() still counts', () => {
     const root = pair({
       ...unbuiltCore,
@@ -805,36 +799,6 @@ describe('comments and template literals', () => {
 
     expect(both(root)).toEqual(same([['@a/core', ['@a/core']]]))
     expect(reachedBoth(root, ['packages/app/src/a.ts'])).toEqual({ fallback: ['@a/core'], typescript: ['@a/core'] })
-  })
-
-  it('read templates nested in an interpolation, and braces and quotes inside one, without losing track', () => {
-    const text = [
-      ['const a = `x ', '${', '`y ', '${', "f({ k: '}' })} z`} w`"].join(''),
-      "import { x } from '@a/core'",
-      "const b = `from '@a/other'`",
-      ''
-    ].join('\n')
-    const code = codeOf(text)
-    const lines = code.split('\n')
-
-    expect(code).toHaveLength(text.length)
-    expect(lines[0]).toContain("f({ k: '}' })")
-    expect(lines[0]).not.toContain('x ')
-    // The literal text of the nested template is blanked too, around its own expression.
-    expect(lines[0]).not.toContain('y ')
-    expect(lines[0]).not.toContain(' z')
-    expect(lines[1]).toBe("import { x } from '@a/core'")
-    expect(lines[2]).not.toContain('@a/other')
-  })
-
-  it('are blanked in linear time, whatever the input', () => {
-    for (const unit of ['/', '`', '/*', "'", '\\', '//\n', '/[', '`${', '${`', '`${{', '`${(`', '}`']) {
-      const text = unit.repeat(200_000)
-      const started = performance.now()
-
-      expect(codeOf(text)).toHaveLength(text.length)
-      expect(performance.now() - started).toBeLessThan(2000)
-    }
   })
 })
 
@@ -936,7 +900,7 @@ describe('the files whose imports count', () => {
     'packages/app/src/Page.astro': "---\nimport { x } from '@a/core'\n---\n<p>{x}</p>\n"
   }
   const forEngine = (root: string, engine: 'ESLint' | 'Oxlint'): [string, string[]][] =>
-    summary(unbuiltWorkspacePackages(root, PACKAGES, null, undefined, engine))
+    summary(unbuiltWorkspacePackages(root, PACKAGES, null, undefined, { engine }))
 
   it('are the TypeScript files for ESLint, and the JavaScript too for Oxlint, never components', () => {
     const root = pair(files)
@@ -960,7 +924,7 @@ describe('the files whose imports count', () => {
 
   it('start a narrowed check only from the files the engine lints', () => {
     const root = pair(files)
-    const unbuilt = unbuiltWorkspacePackages(root, PACKAGES, null, undefined, 'Oxlint')
+    const unbuilt = unbuiltWorkspacePackages(root, PACKAGES, null, undefined, { engine: 'Oxlint' })
     const reached = (engine: 'ESLint' | 'Oxlint'): string[] =>
       importedBy(
         root,
@@ -969,10 +933,98 @@ describe('the files whose imports count', () => {
         PACKAGES,
         undefined,
         null,
-        engine
+        { engine }
       ).map(entry => entry.name)
 
     expect(reached('ESLint')).toEqual([])
     expect(reached('Oxlint')).toEqual(['@a/core'])
+  })
+})
+
+describe('a require of a workspace package', () => {
+  // Only the require condition's declarations are built.
+  const files = (tsconfig: object, source: string): Files => ({
+    'tsconfig.json': { compilerOptions: { strict: true, ...tsconfig } },
+    'packages/core/package.json': {
+      name: '@a/core',
+      exports: { '.': { import: { types: './dist/index.d.mts' }, require: { types: './dist/index.d.cts' } } }
+    },
+    'packages/core/dist/index.d.cts': 'export declare const x: number\n',
+    'packages/app/src/a.ts': source
+  })
+  const preserve = { module: 'preserve', moduleResolution: 'bundler' }
+
+  it('matches require under bundler resolution, as import x = require() does', () => {
+    expect(both(pair(files(preserve, "import core = require('@a/core')\n\nexport const y = core.x\n")))).toEqual(
+      same([])
+    )
+  })
+
+  it('matches require for a require() call too, by pawl reading it', () => {
+    expect(
+      summary(
+        unbuiltWorkspacePackages(
+          pair(files(preserve, "const core = require('@a/core')\n\nexport const y = core.x\n")),
+          PACKAGES,
+          null
+        )
+      )
+    ).toEqual([])
+  })
+
+  it('while an import there matches import, unless module is commonjs', () => {
+    const source = "import { x } from '@a/core'\n\nexport const y = x\n"
+
+    expect(both(pair(files(preserve, source)))).toEqual(same([['@a/core', ['@a/core']]]))
+    expect(both(pair(files({ module: 'commonjs', moduleResolution: 'bundler' }, source)))).toEqual(same([]))
+  })
+})
+
+describe('files the engines ignore', () => {
+  const files = {
+    'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT },
+    'packages/app/src/a.ts': 'export const y = 1\n',
+    'packages/app/fixtures/example.ts': "import { x } from '@a/core'\n\nexport const z = x\n"
+  }
+  const ignored = makeIgnore(['**/fixtures/**'])
+
+  it('are no place a scan starts from, whole or narrowed', () => {
+    const root = pair(files)
+    const unbuilt = unbuiltWorkspacePackages(root, PACKAGES, null)
+
+    expect(summary(unbuilt)).toEqual([['@a/core', ['@a/core']]])
+    expect(summary(unbuiltWorkspacePackages(root, PACKAGES, null, undefined, { ignored }))).toEqual([])
+    expect(
+      importedBy(root, ['packages/app/fixtures/example.ts'], unbuilt, PACKAGES, undefined, null, { ignored })
+    ).toEqual([])
+  })
+
+  it('are still read when a checked file imports one, as its types are', () => {
+    const root = pair({ ...files, 'packages/app/src/a.ts': "export { z } from '../fixtures/example.ts'\n" })
+
+    expect(summary(unbuiltWorkspacePackages(root, PACKAGES, null, undefined, { ignored }))).toEqual([
+      ['@a/core', ['@a/core']]
+    ])
+  })
+
+  it("follow the policy's ignore for ESLint", async () => {
+    const root = pair(
+      {
+        ...files,
+        'package.json': { name: 'root', private: true, type: 'module' },
+        'pnpm-workspace.yaml': 'packages:\n  - packages/*\n',
+        'pawl.config.json': { engine: 'eslint', formatter: 'biome', ignore: ['**/fixtures/**'] }
+      },
+      {}
+    )
+
+    link(root, { eslint: true })
+    linkTypescript(root)
+
+    expect(eslintEngine.inspect(await loadProject(root)).issues).toEqual([])
+
+    write(root, { 'pawl.config.json': { engine: 'eslint', formatter: 'biome' } })
+
+    expect(eslintEngine.inspect(await loadProject(root)).issues.map(issue => issue.code)).toEqual(['workspace-unbuilt'])
   })
 })

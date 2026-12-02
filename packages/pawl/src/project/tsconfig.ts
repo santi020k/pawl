@@ -18,6 +18,8 @@ export interface Resolution {
   custom: string[]
   /** How TypeScript resolves packages under it. */
   kind: ResolutionKind
+  /** `module: commonjs`, under which TypeScript reads even the imports of bundler resolution as CommonJS. */
+  commonjs: boolean
   /** The `paths` entries, with the folder their targets are relative to. */
   paths: Record<string, unknown>
   pathsBase: string
@@ -181,6 +183,7 @@ export const configResolution = (file: string, cache: ConfigCache, major: number
   return {
     custom: strings(conditions),
     kind: resolutionKind(moduleResolution, module, major),
+    commonjs: lower(module) === 'commonjs',
     paths,
     pathsBase: baseUrl ?? pathsDir
   }

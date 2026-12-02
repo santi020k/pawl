@@ -29,15 +29,16 @@ describe('the code of a file', () => {
     expect(lines[2]).not.toContain('@a/other')
   })
 
-  it('are blanked in linear time, whatever the input', () => {
-    for (const unit of ['/', '`', '/*', "'", '\\', '//\n', '/[', '`${', '${`', '`${{', '`${(`', '}`']) {
+  it.each(['/', '`', '/*', "'", '\\', '//\n', '/[', '`${', '${`', '`${{', '`${(`', '}`'])(
+    'are blanked in linear time, whatever the input: %j',
+    unit => {
       const text = unit.repeat(200_000)
       const started = performance.now()
 
       expect(codeOf(text)).toHaveLength(text.length)
       expect(performance.now() - started).toBeLessThan(2000)
     }
-  })
+  )
 })
 
 describe('the module strings of a file', () => {

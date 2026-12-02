@@ -1201,3 +1201,43 @@ describe('a narrowed check and the whole-repo scan', () => {
     }
   })
 })
+
+describe('reference directives', () => {
+  const unbuiltCore = { 'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT } }
+  const REFERENCE = '/// <reference types="@a/core" />'
+
+  it.each([
+    ['in a template literal', `const fixture = \`\n${REFERENCE}\n\`\n\nexport const y = fixture\n`, []],
+    ['in a block comment', `/*\n${REFERENCE}\n*/\nexport const y = 1\n`, []],
+    ['after the first statement', `export const y = 1\n${REFERENCE}\n`, []],
+    [
+      'at the top, after a comment',
+      `#!/usr/bin/env node\n// A banner.\n${REFERENCE}\n\nexport const y = 1\n`,
+      [['@a/core', ['@a/core']]]
+    ]
+  ])('count only in the leading comments: %s', (_, source, expected) => {
+    expect(both(pair({ ...unbuiltCore, 'packages/app/src/a.ts': source }))).toEqual(
+      same(expected as [string, string[]][])
+    )
+  })
+})
+
+describe('a tsconfig paths entry for a name the package depends on', () => {
+  it('leads to the local file first, as TypeScript reads paths before node_modules', () => {
+    const root = pair({
+      'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT },
+      'packages/app/package.json': {
+        name: 'app',
+        type: 'module',
+        dependencies: { '@a/core': 'workspace:*', lodash: '^4.0.0' }
+      },
+      'packages/app/tsconfig.json': {
+        compilerOptions: { strict: true, module: 'nodenext', paths: { lodash: ['./src/helper.ts'] } }
+      },
+      'packages/app/src/entry.ts': "import { x } from 'lodash'\n\nexport const y = x\n",
+      'packages/app/src/helper.ts': "export { x } from '@a/core'\n"
+    })
+
+    expect(reachedBoth(root, ['packages/app/src/entry.ts'])).toEqual({ fallback: ['@a/core'], typescript: ['@a/core'] })
+  })
+})

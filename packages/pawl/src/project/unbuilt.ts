@@ -948,8 +948,47 @@ const RELATIVE = /["'`](\.{1,2}\/[^"'`\n]*)["'`]/g
  */
 const SPECIFIER = /\b(from|import|require)\s*(\(\s*)?(["'`])([^"'`\n]+)["'`]/g
 
-/** A triple-slash reference directive at the start of a line, with its attributes. Linear: one class to the line's end. */
-const REFERENCE = /^[ \t]*\/\/\/[ \t]*<reference\b([^\n>]*)/gm
+/** A triple-slash reference directive, with its attributes. Linear: one class to the line's end. */
+const REFERENCE = /^\/\/\/[ \t]*<reference\b([^\n>]*)/
+
+/**
+ * The `///` comments of a file's leading trivia, the only place TypeScript reads reference
+ * directives: from the start, past a `#!` line, whitespace, line comments and block comments, up
+ * to the first token of code. A single linear pass that stops there.
+ */
+const leadingDirectives = (text: string): string[] => {
+  const directives: string[] = []
+  let index = text.startsWith('\uFEFF') ? 1 : 0
+
+  if (text.startsWith('#!', index)) {
+    const end = text.indexOf('\n', index)
+
+    index = end === -1 ? text.length : end
+  }
+
+  while (index < text.length) {
+    const char = text[index] ?? ''
+
+    if (/\s/.test(char)) {
+      index++
+    } else if (text.startsWith('//', index)) {
+      const end = text.indexOf('\n', index)
+      const to = end === -1 ? text.length : end
+
+      if (text.startsWith('///', index)) directives.push(text.slice(index, to))
+
+      index = to
+    } else if (text.startsWith('/*', index)) {
+      const end = text.indexOf('*/', index + 2)
+
+      index = end === -1 ? text.length : end + 2
+    } else {
+      break
+    }
+  }
+
+  return directives
+}
 
 /** The package a reference directive names in `types="..."`. */
 const REFERENCE_TYPES = /\btypes\s*=\s*["']([^"'\n]+)["']/
@@ -979,7 +1018,8 @@ const modeAfter = (text: string, end: number): Usage | undefined => {
 /**
  * The modules the imports, exports, `import()` calls, `require()` calls and `/// <reference
  * types>` directives of a file name, with how each names it. `code` is the file's text as
- * `codeOf` gives it, without comments; the reference directives are read from `text`. A plain
+ * `codeOf` gives it, without comments; the reference directives are read from the leading
+ * comments of `text` (see `leadingDirectives`). A plain
  * search, not a parse: a quoted import in a string also counts. A template literal counts only as
  * what `import(` or `require(` takes, and only without a `${}` part.
  */
@@ -999,7 +1039,11 @@ const importsIn = (text: string, code: string): Import[] => {
     found.push({ specifier, usage: modeAfter(code, match.index + match[0].length) ?? usage })
   }
 
-  for (const match of text.matchAll(REFERENCE)) {
+  for (const directive of leadingDirectives(text)) {
+    const match = REFERENCE.exec(directive)
+
+    if (!match) continue
+
     const attributes = match[1] ?? ''
     const specifier = REFERENCE_TYPES.exec(attributes)?.[1]
     const mode = RESOLUTION_MODE.exec(attributes)?.[1]
@@ -1431,14 +1475,9 @@ const aliasFollower = (
 
     const name = packageOf(specifier)
 
-    if (
-      isBuiltin(specifier) ||
-      workspaceNames.has(name) ||
-      rootNames.has(name) ||
-      dependencyNames(ctx.manifest(packageDirOf(ctx.packages, file))).includes(name)
-    )
-      return
+    if (isBuiltin(specifier) || workspaceNames.has(name)) return
 
+    // As TypeScript does, paths come before node_modules, even for a name the package depends on.
     const resolution = ctx.resolution(config)
 
     for (const target of pathTargets(resolution.paths, specifier)) {
@@ -1447,6 +1486,8 @@ const aliasFollower = (
 
       if (found !== undefined) return found
     }
+
+    if (rootNames.has(name) || dependencyNames(ctx.manifest(packageDirOf(ctx.packages, file))).includes(name)) return
 
     if (specifier.startsWith('#')) return subpathImport(ctx, file, specifier, usage, canonicalRoot)
 

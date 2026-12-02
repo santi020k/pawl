@@ -2,7 +2,6 @@ import { type Dirent, existsSync, readdirSync, readFileSync, statSync } from 'no
 import { join } from 'node:path'
 import { GATED_TAGS, type Technology } from '../catalog/rules.ts'
 import type { Detectable, Framework, Policy, Runtime } from '../types.ts'
-import { codeOf } from '../utils/code.ts'
 import { toPosix } from '../utils/fs.ts'
 import { readJson } from '../utils/json.ts'
 import { plural } from '../utils/text.ts'
@@ -32,6 +31,7 @@ import {
   markerLanguage,
   XCODE_BUNDLE
 } from './languages.ts'
+import { fileImports } from './unbuilt.ts'
 
 export type { Framework } from '../types.ts'
 
@@ -502,25 +502,16 @@ const TEST_FILE_LIMIT = 1_000_000
 /** The runners whose rules would misread a node:test suite. */
 const TEST_RUNNER_PACKAGES = ['vitest', 'jest']
 
-const NODE_TEST = ["'node:test'", '"node:test"']
-
 /**
- * Whether a script imports `node:test`. Only statements count: an import, the line that closes a
- * multi-line import, or a require, each starting its line, so a string that mentions the module in
- * a test of some other tool does not, nor a comment or a template literal (see `codeOf`). A line
- * scan, linear in the size of the file.
+ * Whether a script imports `node:test`: an import, an `export ... from`, an `import()` or a
+ * `require()` whose specifier is `node:test`, found by the unbuilt check's scan (see
+ * `fileImports`). A string, comment or template literal that mentions the module, as a test of
+ * some other tool does, is no import. Linear in the size of the file.
  */
 export const importsNodeTest = (source: string): boolean =>
-  // Comments and the text of template literals, such as a fixture that holds a node:test file, are not code.
-  codeOf(source)
-    .split('\n')
-    .some(raw => {
-      const line = raw.trim()
-
-      if (/^(?:import\b|export\b|\})/.test(line)) return NODE_TEST.some(name => line.includes(name))
-
-      return /^(?:const|let|var)\s/.test(line) && NODE_TEST.some(name => line.includes(`require(${name})`))
-    })
+  // The unbuilt check's own scan of module specifiers: a string, comment or template that holds a
+  // node:test file, as a fixture does, is no import.
+  fileImports(source).modules.some(({ specifier }) => specifier === 'node:test')
 
 /** The test files that run on Node's own test runner, found by what they import. */
 const findNodeTests = (root: string, skipped: (file: string) => boolean): string[] =>

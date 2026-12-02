@@ -350,6 +350,11 @@ suite('detect', () => {
     ).toBe(false)
     expect(importsNodeTest("/*\nimport { test } from 'node:test'\n*/")).toBe(false)
     expect(importsNodeTest("const { test } = require('node:test')\n")).toBe(true)
+    // A string that holds a node:test require, as a fixture does, is no require.
+    expect(importsNodeTest('const fixture = "const { test } = require(\'node:test\')"\n')).toBe(false)
+    expect(importsNodeTest("export { test } from 'node:test'\n")).toBe(true)
+    expect(importsNodeTest("const runner = await import('node:test')\n")).toBe(true)
+    expect(importsNodeTest("import 'node:test'\n")).toBe(true)
     expect(importsNodeTest("import {\n  test\n} from 'node:test'\n")).toBe(true)
 
     const long = `import ${'{ a, '.repeat(200_000)}`

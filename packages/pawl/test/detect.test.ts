@@ -357,6 +357,8 @@ suite('detect', () => {
     expect(importsNodeTest("import 'node:test'\n")).toBe(true)
     // Comments between the keyword and the specifier change nothing.
     expect(importsNodeTest("import { test } from /* runner */ 'node:test'\n")).toBe(true)
+    // A regular expression after return that names node:test is no require.
+    expect(importsNodeTest("export const pattern = () => { return /require('node:test')/ }\n")).toBe(false)
     expect(importsNodeTest("const { test } = require(\n  // the runner\n  'node:test'\n)\n")).toBe(true)
     expect(importsNodeTest("import {\n  test\n} from 'node:test'\n")).toBe(true)
 

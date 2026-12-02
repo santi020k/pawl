@@ -38,7 +38,7 @@ export const oxlint: Engine = {
     // sources of referenced projects, so the same packages count for both.
     const unbuilt =
       context.typeAware === true && !tsgolintMissing && detection.workspace.packages.length > 0
-        ? unbuiltIssue('Oxlint', workspaceUnbuilt(root, detection.workspace))
+        ? unbuiltIssue('Oxlint', workspaceUnbuilt(root, detection.workspace, 'Oxlint'))
         : undefined
 
     if (unbuilt) issues.push(unbuilt)

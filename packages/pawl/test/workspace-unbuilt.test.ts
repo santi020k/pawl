@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { check } from '../src/check/check.ts'
 import { loadProject } from '../src/policy/project.ts'
 import {
+  codeOf,
   IMPORT_SCAN_BYTES,
   IMPORT_SCAN_FILES,
   importedBy,
@@ -210,6 +211,7 @@ describe('a monorepo shaped like Lumen, with every package built', () => {
         type: 'module',
         dependencies: { '@l/core': 'workspace:*', '@l/astro': 'workspace:*' }
       },
+      'apps/docs/src/lib/token.ts': "import { token } from '@l/astro'\n\nexport const value = token\n",
       'apps/docs/src/pages/index.astro': [
         '---',
         "import Runtime from '@l/astro/runtime'",
@@ -436,21 +438,34 @@ describe('a package in a project the consumer references', () => {
 })
 
 describe('the answer for an import', () => {
+  const other = {
+    'packages/other/package.json': { name: 'other', type: 'module', dependencies: { '@a/core': 'workspace:*' } },
+    'packages/other/a.ts': "import { x } from '@a/core'\n\nexport const z = x\n"
+  }
+
   it('is kept per importing package, which finds its own installed copy', () => {
+    // packages/app finds a built copy of @a/core; packages/other finds the workspace's, not built.
     const root = pair(
       {
         'packages/core/package.json': { name: '@a/core', exports: TYPED_EXPORT },
-        ...BUILT,
-        // Depends on @a/core, but its install has not linked it yet.
-        'packages/other/package.json': { name: 'other', type: 'module', dependencies: { '@a/core': 'workspace:*' } },
-        'packages/other/a.ts': "import { x } from '@a/core'\n\nexport const z = x\n"
+        'vendor/core/package.json': { name: '@a/core', exports: TYPED_EXPORT },
+        'vendor/core/dist/index.d.ts': 'export declare const x: number\n',
+        ...other
       },
-      LINKED
+      { 'packages/app/node_modules/@a/core': 'vendor/core', 'packages/other/node_modules/@a/core': 'packages/core' }
     )
 
     linkTypescript(root)
 
     expect(summary(unbuiltWorkspacePackages(root, [...PACKAGES, 'packages/other']))).toEqual([['@a/core', ['@a/core']]])
+  })
+
+  it('is no build for a built package that an install has not linked yet, which TypeScript reports', () => {
+    const root = pair({ 'packages/core/package.json': { name: '@a/core', exports: TYPED_EXPORT }, ...BUILT, ...other })
+
+    linkTypescript(root)
+
+    expect(summary(unbuiltWorkspacePackages(root, [...PACKAGES, 'packages/other']))).toEqual([])
   })
 })
 
@@ -669,7 +684,7 @@ describe('the limits of the whole-repo scan', () => {
   it('apply to the check, which reads its workspace whole below them', async () => {
     const root = pair({ ...files, 'pnpm-workspace.yaml': 'packages:\n  - packages/*\n' })
 
-    expect(workspaceUnbuilt(root, (await loadProject(root)).detection.workspace)).toEqual([])
+    expect(workspaceUnbuilt(root, (await loadProject(root)).detection.workspace, 'ESLint')).toEqual([])
   })
 })
 
@@ -713,26 +728,221 @@ describe('a check of part of a workspace', () => {
   it('reads the workspace once, for every engine and the scope', async () => {
     const root = workspace('eslint')
     const { detection } = await loadProject(root)
-    const whole = workspaceUnbuilt(root, detection.workspace)
+    const whole = workspaceUnbuilt(root, detection.workspace, 'ESLint')
 
     expect(summary(whole)).toEqual([['@a/core', ['@a/core']]])
-    expect(workspaceUnbuilt(root, detection.workspace)).toBe(whole)
+    expect(workspaceUnbuilt(root, detection.workspace, 'ESLint')).toBe(whole)
 
     // Narrowed to a file that reaches nothing, without the whole-repo scan's answer.
     narrowWorkspaceTypes(root, detection.workspace, ['packages/app/src/plain.ts'])
 
-    const narrowed = workspaceUnbuilt(root, detection.workspace)
+    const narrowed = workspaceUnbuilt(root, detection.workspace, 'ESLint')
 
     expect(narrowed).toEqual([])
-    expect(workspaceUnbuilt(root, detection.workspace)).toBe(narrowed)
+    expect(workspaceUnbuilt(root, detection.workspace, 'ESLint')).toBe(narrowed)
 
     narrowWorkspaceTypes(root, detection.workspace, ['packages/app/src/a.ts'])
 
-    expect(summary(workspaceUnbuilt(root, detection.workspace))).toEqual([['@a/core', ['@a/core']]])
+    expect(summary(workspaceUnbuilt(root, detection.workspace, 'ESLint'))).toEqual([['@a/core', ['@a/core']]])
 
     // Another detection of the same root reads it again.
     write(root, BUILT)
 
-    expect(workspaceUnbuilt(root, (await loadProject(root)).detection.workspace)).toEqual([])
+    expect(workspaceUnbuilt(root, (await loadProject(root)).detection.workspace, 'ESLint')).toEqual([])
+  })
+})
+
+describe('comments and template literals', () => {
+  const unbuiltCore = { 'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT } }
+
+  it('are no imports, so a word in backticks in a comment blocks nothing', () => {
+    const root = pair({
+      ...unbuiltCore,
+      'packages/app/src/count.ts': [
+        '/** Counts up from `min` to `max`, as `import(`x`)` would not. */',
+        "// import { x } from '@a/core'",
+        "/* export * from '@a/core' */",
+        "const note = `import { x } from '@a/core'`",
+        'export const count = (min: number) => min + note.length',
+        ''
+      ].join('\n')
+    })
+
+    expect(
+      importedBy(
+        root,
+        ['packages/app/src/count.ts'],
+        unbuiltWorkspacePackages(root, PACKAGES, null),
+        PACKAGES,
+        undefined,
+        null
+      )
+    ).toEqual([])
+    expect(summary(unbuiltWorkspacePackages(root, PACKAGES, null))).toEqual([['@a/core', ['@a/core']]])
+  })
+
+  it('count only as what import() or require() takes, without a placeholder', () => {
+    const root = pair({
+      ...unbuiltCore,
+      'packages/app/src/a.ts': `export const load = () => import(\`@a/core\`)\nexport const pick = (name: string) => import(\`@a/core/\${name}\`)\n`
+    })
+
+    expect(both(root)).toEqual(same([['@a/core', ['@a/core']]]))
+  })
+
+  it('leave strings and regular expressions that look like comments or quotes alone', () => {
+    const code = codeOf("const url = 'http://x'\nconst re = /[\"'`]/g\nimport { x } from '@a/core'\n")
+
+    expect(code.split('\n')[2]).toBe("import { x } from '@a/core'")
+    expect(code.split('\n')[0]).toBe("const url = 'http://x'")
+  })
+
+  it('are blanked in linear time, whatever the input', () => {
+    for (const unit of ['/', '`', '/*', "'", '\\', '//\n', '/[']) {
+      const text = unit.repeat(200_000)
+      const started = performance.now()
+
+      expect(codeOf(text)).toHaveLength(text.length)
+      expect(performance.now() - started).toBeLessThan(2000)
+    }
+  })
+})
+
+describe('the targets of an exports entry', () => {
+  it('are tried in turn: a condition after a missing types target', () => {
+    const root = pair({
+      'tsconfig.json': { compilerOptions: { strict: true, module: 'nodenext', customConditions: ['source'] } },
+      'packages/core/package.json': {
+        name: '@a/core',
+        type: 'module',
+        exports: { '.': { types: './dist/index.d.ts', source: './src/index.ts' } }
+      }
+    })
+
+    expect(both(root)).toEqual(same([]))
+  })
+
+  it('are tried in turn: the entries of an array', () => {
+    const root = pair({
+      'packages/core/package.json': {
+        name: '@a/core',
+        type: 'module',
+        exports: { '.': ['./dist/index.d.ts', './src/index.ts'] }
+      }
+    })
+
+    expect(both(root)).toEqual(same([]))
+  })
+
+  it('are none for exports: null, which is no exports field', () => {
+    const root = pair({
+      'packages/core/package.json': { name: '@a/core', type: 'module', exports: null, types: './dist/index.d.ts' },
+      ...BUILT
+    })
+
+    expect(both(root)).toEqual(same([]))
+  })
+
+  it('are none for a subpath exported as null, which no build fixes', () => {
+    const root = pair({
+      'packages/core/package.json': {
+        name: '@a/core',
+        type: 'module',
+        exports: { ...TYPED_EXPORT, './internal': null }
+      },
+      ...BUILT,
+      'packages/app/src/a.ts':
+        "import { x } from '@a/core'\nimport { y } from '@a/core/internal'\n\nexport const z = [x, y]\n"
+    })
+
+    expect(both(root)).toEqual(same([]))
+  })
+
+  it('skip a types@ key whose range has a part TypeScript cannot read', () => {
+    const root = pair({
+      'packages/core/package.json': {
+        name: '@a/core',
+        type: 'module',
+        exports: {
+          '.': {
+            'types@>=4.0 || not-a-range': './legacy/index.d.ts',
+            types: './dist/index.d.ts',
+            default: './dist/index.js'
+          }
+        }
+      },
+      ...BUILT
+    })
+
+    expect(both(root)).toEqual(same([]))
+  })
+})
+
+describe('typesVersions', () => {
+  it('map a subpath of a package without exports to the declarations its build writes', () => {
+    const root = pair({
+      'tsconfig.json': { compilerOptions: { strict: true, module: 'commonjs', moduleResolution: 'node10' } },
+      'packages/core/package.json': {
+        name: '@a/core',
+        main: './dist/index.js',
+        types: './dist/index.d.ts',
+        typesVersions: { '*': { '*': ['dist/*'] } }
+      },
+      ...BUILT,
+      'packages/app/package.json': { name: 'app', dependencies: { '@a/core': 'workspace:*' } },
+      'packages/app/src/a.ts': "import { u } from '@a/core/utils'\n\nexport const v = u\n"
+    })
+
+    expect(both(root)).toEqual(same([['@a/core', ['@a/core/utils']]]))
+  })
+})
+
+describe('the files whose imports count', () => {
+  const unbuiltCore = { 'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT } }
+  const files = {
+    ...unbuiltCore,
+    'packages/app/src/a.ts': 'export const y = 1\n',
+    'packages/app/scripts/gen.mjs': "import { x } from '@a/core'\n\nconsole.log(x)\n",
+    'packages/app/src/Page.astro': "---\nimport { x } from '@a/core'\n---\n<p>{x}</p>\n"
+  }
+  const forEngine = (root: string, engine: 'ESLint' | 'Oxlint'): [string, string[]][] =>
+    summary(unbuiltWorkspacePackages(root, PACKAGES, null, undefined, engine))
+
+  it('are the TypeScript files for ESLint, and the JavaScript too for Oxlint, never components', () => {
+    const root = pair(files)
+
+    expect(forEngine(root, 'ESLint')).toEqual([])
+    expect(forEngine(root, 'Oxlint')).toEqual([['@a/core', ['@a/core']]])
+
+    write(root, { 'packages/app/scripts/gen.mjs': 'console.log(1)\n' })
+
+    expect(forEngine(root, 'Oxlint')).toEqual([])
+  })
+
+  it('include the JavaScript a TypeScript file imports by a relative path', () => {
+    const root = pair({
+      ...files,
+      'packages/app/src/a.ts': "export { x } from '../scripts/gen.mjs'\n"
+    })
+
+    expect(forEngine(root, 'ESLint')).toEqual([['@a/core', ['@a/core']]])
+  })
+
+  it('start a narrowed check only from the files the engine lints', () => {
+    const root = pair(files)
+    const unbuilt = unbuiltWorkspacePackages(root, PACKAGES, null, undefined, 'Oxlint')
+    const reached = (engine: 'ESLint' | 'Oxlint'): string[] =>
+      importedBy(
+        root,
+        ['packages/app/scripts/gen.mjs', 'packages/app/src/Page.astro'],
+        unbuilt,
+        PACKAGES,
+        undefined,
+        null,
+        engine
+      ).map(entry => entry.name)
+
+    expect(reached('ESLint')).toEqual([])
+    expect(reached('Oxlint')).toEqual(['@a/core'])
   })
 })

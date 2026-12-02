@@ -9,7 +9,7 @@ import { dirname, isAbsolute, join, normalize, relative, resolve } from 'node:pa
 import type { SetupIssue } from '../types.ts'
 import { toPosix } from '../utils/fs.ts'
 import { isRecord, readJson } from '../utils/json.ts'
-import { installedVersion, satisfies } from '../utils/semver.ts'
+import { installedVersion, satisfies, validRange } from '../utils/semver.ts'
 import { listFiles } from './files.ts'
 import {
   type ConfigCache,
@@ -68,6 +68,9 @@ const exportTypes = (value: unknown, typed = false, depth = 0): string[] => {
   )
 }
 
+/** A package's `exports` field, or undefined when it has none: `null`, as Node reads it, is none too. */
+const exportsOf = (manifest: Record<string, unknown>): unknown => manifest.exports ?? undefined
+
 /** The type entry points a package.json declares, relative to its folder, without repeats. */
 export const declaredTypes = (manifest: unknown): string[] => {
   if (!isRecord(manifest)) return []
@@ -102,41 +105,34 @@ const expectedTypes = (manifest: unknown): string[] => {
 const inside = (entry: string): boolean => !entry.startsWith('../') && entry !== '..' && !entry.startsWith('/')
 
 /**
- * True when an `exports` key that starts with `types@` applies to a TypeScript version, as in
- * `types@>=5.2`. A range pawl cannot read never applies.
+ * True when a version range of `typesVersions`, or of an `exports` key that starts with `types@`,
+ * applies to a TypeScript version, as `>=5.2` does to 5.4. As TypeScript, pawl ignores a range
+ * with any part it cannot read, even beside one it can.
  */
-const typesKeyApplies = (key: string, version: string): boolean => satisfies(version, key.slice('types@'.length))
+const rangeApplies = (range: string, version: string): boolean => validRange(range) && satisfies(version, range)
 
 /**
- * What TypeScript resolves an `exports` target to, as it does: the first key it matches, in the
- * order of the object, where `types` always matches and `types@<range>` when `version` is in the
- * range. Undefined when nothing matches.
+ * The targets TypeScript tries for an `exports` or `imports` entry, in its order: each key it
+ * matches, in the order of the object, where `types` always matches and `types@<range>` when
+ * `version` is in the range, and each entry of an array. TypeScript moves on to the next one when
+ * a target leads to no file, so a caller takes the first that does.
  */
-const exportTarget = (value: unknown, conditions: Set<string>, version: string, depth = 0): string | undefined => {
-  if (depth > MAX_EXPORTS_DEPTH) return undefined
+const exportTargets = (value: unknown, conditions: Set<string>, version: string, depth = 0): string[] => {
+  if (depth > MAX_EXPORTS_DEPTH) return []
 
-  if (typeof value === 'string') return value
+  if (typeof value === 'string') return [value]
 
-  if (Array.isArray(value)) {
-    for (const entry of value) {
-      const target = exportTarget(entry, conditions, version, depth + 1)
+  if (Array.isArray(value)) return value.flatMap(entry => exportTargets(entry, conditions, version, depth + 1))
 
-      if (target !== undefined) return target
-    }
+  if (!isRecord(value)) return []
 
-    return undefined
-  }
-
-  if (!isRecord(value)) return undefined
-
-  for (const [key, entry] of Object.entries(value))
-    if (key === 'types' || (key.startsWith('types@') && typesKeyApplies(key, version)) || conditions.has(key)) {
-      const target = exportTarget(entry, conditions, version, depth + 1)
-
-      if (target !== undefined) return target
-    }
-
-  return undefined
+  return Object.entries(value).flatMap(([key, entry]) =>
+    key === 'types' ||
+    (key.startsWith('types@') && rangeApplies(key.slice('types@'.length), version)) ||
+    conditions.has(key)
+      ? exportTargets(entry, conditions, version, depth + 1)
+      : []
+  )
 }
 
 /** Every file an `exports` entry can lead to, under any condition. */
@@ -224,9 +220,11 @@ const scriptPath = (path: string): boolean => {
  * one, so its import never needs a build of declarations.
  */
 const typeEntryPoint = (manifest: Record<string, unknown>, subpath: string): boolean => {
-  if (manifest.exports === undefined) return subpath === '.' || scriptPath(subpath)
+  const exports = exportsOf(manifest)
 
-  const entry = exportEntry(manifest.exports, subpath)
+  if (exports === undefined) return subpath === '.' || scriptPath(subpath)
+
+  const entry = exportEntry(exports, subpath)
 
   if (entry === undefined) return true
 
@@ -251,8 +249,10 @@ const subpathOf = (name: string, specifier: string): string => {
  * the package itself.
  */
 const declaresTypes = (manifest: Record<string, unknown>, subpath: string, kind: ResolutionKind): boolean => {
-  if (kind !== 'node10' && manifest.exports !== undefined) {
-    const entry = exportEntry(manifest.exports, subpath)
+  const exports = exportsOf(manifest)
+
+  if (kind !== 'node10' && exports !== undefined) {
+    const entry = exportEntry(exports, subpath)
 
     return entry !== undefined && hasTypes(entry.value)
   }
@@ -265,13 +265,29 @@ const declaresTypes = (manifest: Record<string, unknown>, subpath: string, kind:
  * without a `*` that leads to a script or declaration file, or only `"."`.
  */
 const exportedSubpaths = (manifest: Record<string, unknown> | undefined): string[] => {
-  const exports = manifest?.exports
+  const exports = manifest === undefined ? undefined : exportsOf(manifest)
 
   if (!mapsSubpaths(exports)) return ['.']
 
   return Object.keys(exports).filter(
     key => key.startsWith('.') && !key.includes('*') && manifest !== undefined && typeEntryPoint(manifest, key)
   )
+}
+
+/**
+ * The paths a package's `typesVersions` maps a subpath to for a TypeScript version, as TypeScript
+ * reads it for a package without `exports`: the first range that applies, then the subpath, as
+ * `utils` for `./utils`, matched as a `paths` key. Empty when it maps none.
+ */
+const typesVersionsTargets = (manifest: Record<string, unknown>, subpath: string, version: string): string[] => {
+  const versions = manifest.typesVersions
+
+  if (!isRecord(versions) || subpath === '.') return []
+
+  const range = Object.keys(versions).find(key => rangeApplies(key, version))
+  const map = range === undefined ? undefined : versions[range]
+
+  return isRecord(map) ? pathTargets(map, subpath.slice(2)) : []
 }
 
 /** The specifier that imports a subpath of a package: `name` for `"."`, `name/extra` for `"./extra"`. */
@@ -710,7 +726,12 @@ const resolvesByRules = (
     return typesAt(full) !== undefined || redirectedSource(full, projects) || (!declared && javascriptAt(full))
   }
 
-  if (kind === 'node10' || manifest.exports === undefined) {
+  const exports = exportsOf(manifest)
+
+  if (kind === 'node10' || exports === undefined) {
+    const mapped = typesVersionsTargets(manifest, subpath, ctx.version)
+
+    if (mapped.length > 0) return mapped.some(found)
     if (subpath !== '.') return found(subpath)
 
     return [manifest.types, manifest.typings, manifest.main, './index']
@@ -718,17 +739,15 @@ const resolvesByRules = (
       .some(found)
   }
 
-  const entry = exportEntry(manifest.exports, subpath)
+  const entry = exportEntry(exports, subpath)
 
   if (entry === undefined) return false
 
-  const target = exportTarget(entry.value, conditionsFor(resolution, kind, esm), ctx.version)
-
-  if (target === undefined) return false
-
   const match = entry.match
 
-  return found(match === undefined ? target : target.replaceAll('*', match))
+  return exportTargets(entry.value, conditionsFor(resolution, kind, esm), ctx.version).some(target =>
+    found(match === undefined ? target : target.replaceAll('*', match))
+  )
 }
 
 /** The file TypeScript resolves `name` to from `containingFile`, or undefined when it does not. */
@@ -797,7 +816,9 @@ const resolves = (ctx: Context, file: string, specifier: string, usage: Usage): 
       // A source or declaration file, `.d.css.ts` too, which SOURCE matches as well.
       (SOURCE.test(resolved) || (JAVASCRIPT.test(resolved) ? !declaresTypes(workspace.manifest, subpath, kind) : true))
 
-    answer = accepted || (projects.length > 0 && byRules())
+    // TypeScript finding nothing where the files are on disk, as before an install links the
+    // package, is not something a build fixes: it reports that itself.
+    answer = accepted || byRules()
   }
 
   ctx.answers.set(key, answer)
@@ -807,6 +828,23 @@ const resolves = (ctx: Context, file: string, specifier: string, usage: Usage): 
 
 /** Script files that can import a package. */
 const SCRIPT = /\.(?:[cm]?[jt]sx?|astro|vue|svelte)$/
+
+/** The JavaScript and TypeScript files an import can lead type information through. */
+const CODE = /\.[cm]?[jt]sx?$/
+
+/** An engine whose type-aware rules read the types of workspace packages. */
+export type TypedEngine = 'ESLint' | 'Oxlint'
+
+/**
+ * The files each engine's type-aware rules lint, which are the ones whose imports need types:
+ * TypeScript files for ESLint, as pawl gives typescript-eslint's project service only those, and
+ * JavaScript too for Oxlint, as oxlint-tsgolint type-checks both. Neither reads the types of
+ * the scripts in `.astro`, `.vue` or `.svelte` components.
+ */
+const TYPED_FILES: Readonly<Record<TypedEngine, RegExp>> = {
+  ESLint: /\.(?:[cm]?ts|tsx)$/,
+  Oxlint: CODE
+}
 
 /** The most files a scan of imports reads, following relative imports, before it gives up. */
 export const IMPORT_SCAN_FILES = 2000
@@ -832,12 +870,125 @@ const RELATIVE = /["'`](\.{1,2}\/[^"'`\n]*)["'`]/g
 
 /**
  * A module specifier an import, export, `import()` or `require()` names in quotes, with the word
- * before it. Linear: the whitespace before an optional parenthesis and after it are separate runs.
+ * before it and the quote. Linear: the whitespace before an optional parenthesis and after it are
+ * separate runs.
  */
-const SPECIFIER = /\b(from|import|require)\s*(\(\s*)?["'`]([^"'`\n]+)["'`]/g
+const SPECIFIER = /\b(from|import|require)\s*(\(\s*)?(["'`])([^"'`\n]+)["'`]/g
 
-/** A triple-slash reference directive, with its attributes. Linear: one class up to the line's end. */
-const REFERENCE = /\/\/\/[ \t]*<reference\b([^\n>]*)/g
+/** A triple-slash reference directive at the start of a line, with its attributes. Linear: one class to the line's end. */
+const REFERENCE = /^[ \t]*\/\/\/[ \t]*<reference\b([^\n>]*)/gm
+
+/** The end of the code before a template literal that `import(` or `require(` takes as its specifier. */
+const CALL_BEFORE = /\b(?:import|require)\s*\(\s*$/
+
+/** How far back pawl looks for that call: far enough for the call and the space after it. */
+const CALL_WINDOW = 32
+
+/** The characters after which a `/` starts a regular expression rather than a division. */
+const BEFORE_REGEX = new Set([
+  '',
+  '(',
+  ',',
+  '=',
+  ':',
+  '[',
+  '!',
+  '&',
+  '|',
+  '?',
+  '{',
+  '}',
+  ';',
+  '+',
+  '-',
+  '*',
+  '%',
+  '<',
+  '>',
+  '~',
+  '^'
+])
+
+/** A run of text with every character but line ends turned into a space, so offsets and lines stay. */
+const blank = (text: string): string => text.replace(/[^\n]/g, ' ')
+
+/**
+ * The code of a file with what cannot import anything blanked out: comments, the text of regular
+ * expressions, and template literals, except one that `import(` or `require(` takes as its
+ * specifier. A single linear pass that reads quoted strings as they are, so a `//` or a quote in a
+ * string or a comment is not mistaken for code. A string ends at its line's end, so a quote the
+ * pass misreads costs one line at most.
+ */
+export const codeOf = (text: string): string => {
+  const parts: string[] = []
+  let kept = 0
+  let previous = ''
+  const skip = (from: number, to: number): void => {
+    parts.push(text.slice(kept, from), blank(text.slice(from, to)))
+    kept = to
+  }
+
+  for (let index = 0; index < text.length; ) {
+    const char = text[index] ?? ''
+    const next = text[index + 1]
+
+    if (char === '/' && next === '/') {
+      const end = text.indexOf('\n', index)
+      const to = end === -1 ? text.length : end
+
+      skip(index, to)
+      index = to
+    } else if (char === '/' && next === '*') {
+      const end = text.indexOf('*/', index + 2)
+      const to = end === -1 ? text.length : end + 2
+
+      skip(index, to)
+      index = to
+    } else if (char === '"' || char === "'") {
+      let end = index + 1
+
+      while (end < text.length && text[end] !== char && text[end] !== '\n') end += text[end] === '\\' ? 2 : 1
+
+      index = end + 1
+      previous = char
+    } else if (char === '`') {
+      let end = index + 1
+
+      while (end < text.length && text[end] !== '`') end += text[end] === '\\' ? 2 : 1
+
+      if (!CALL_BEFORE.test(text.slice(Math.max(0, index - CALL_WINDOW), index)))
+        skip(index + 1, Math.min(end, text.length))
+
+      index = end + 1
+      previous = char
+    } else if (char === '/' && BEFORE_REGEX.has(previous)) {
+      let end = index + 1
+      let inClass = false
+
+      while (end < text.length && text[end] !== '\n' && (inClass || text[end] !== '/')) {
+        if (text[end] === '[') inClass = true
+        else if (text[end] === ']') inClass = false
+
+        end += text[end] === '\\' ? 2 : 1
+      }
+
+      // Without its closing slash on the line it is no regular expression pawl can read; the pass
+      // goes on after what it read, so no character is read twice.
+      if (text[end] === '/') skip(index + 1, end)
+
+      index = end + 1
+      previous = '/'
+    } else {
+      if (!/\s/.test(char)) previous = char
+
+      index++
+    }
+  }
+
+  parts.push(text.slice(kept))
+
+  return parts.join('')
+}
 
 /** The package a reference directive names in `types="..."`. */
 const REFERENCE_TYPES = /\btypes\s*=\s*["']([^"'\n]+)["']/
@@ -866,20 +1017,25 @@ const modeAfter = (text: string, end: number): Usage | undefined => {
 
 /**
  * The modules the imports, exports, `import()` calls, `require()` calls and `/// <reference
- * types>` directives of a file name, with how each names it. A plain search, not a parse: a quoted
- * import in a string also counts.
+ * types>` directives of a file name, with how each names it. `code` is the file's text as
+ * `codeOf` gives it, without comments; the reference directives are read from `text`. A plain
+ * search, not a parse: a quoted import in a string also counts. A template literal counts only as
+ * what `import(` or `require(` takes, and only without a `${}` part.
  */
-const importsIn = (text: string): Import[] => {
+const importsIn = (text: string, code: string): Import[] => {
   const found: Import[] = []
 
-  for (const match of text.matchAll(SPECIFIER)) {
-    const specifier = match[3] ?? ''
+  for (const match of code.matchAll(SPECIFIER)) {
+    const specifier = match[4] ?? ''
+
+    if (match[3] === '`' && (!match[2] || specifier.includes('${'))) continue
+
     let usage: Usage = 'static'
 
     if (match[1] === 'require') usage = 'require'
     else if (match[1] === 'import' && match[2]) usage = 'dynamic'
 
-    found.push({ specifier, usage: modeAfter(text, match.index + match[0].length) ?? usage })
+    found.push({ specifier, usage: modeAfter(code, match.index + match[0].length) ?? usage })
   }
 
   for (const match of text.matchAll(REFERENCE)) {
@@ -944,17 +1100,24 @@ const missingTypes = (ctx: Context, workspace: Workspace): string[] =>
 
 /**
  * True when a build of a package would fix an import of it that resolves to nothing: a type file
- * it declares, or implies next to `main`, is missing, or its `exports` name what the import does,
- * as a `./*` pattern does. An import of what it does not export, or of a subpath of a package
- * without `exports` whose types are all there, is not something a build is known to fix, and
- * TypeScript reports it itself.
+ * it declares, or implies next to `main`, is missing, its `exports` lead what the import names to
+ * a file, as a `./*` pattern does, or, without `exports`, its `typesVersions` map it. An import of
+ * what it does not export, or exports as `null`, or of a subpath of a package without `exports`
+ * whose types are all there, is not something a build is known to fix, and TypeScript reports it
+ * itself.
  */
 const buildFixes = (ctx: Context, workspace: Workspace, name: string, specifier: string): boolean => {
   if (missingTypes(ctx, workspace).length > 0) return true
 
-  const { exports } = workspace.manifest
+  const { manifest } = workspace
+  const exports = exportsOf(manifest)
+  const subpath = subpathOf(name, specifier)
 
-  return exports !== undefined && exportEntry(exports, subpathOf(name, specifier)) !== undefined
+  if (exports === undefined) return typesVersionsTargets(manifest, subpath, ctx.version).length > 0
+
+  const entry = exportEntry(exports, subpath)
+
+  return entry !== undefined && exportLeaves(entry.value).length > 0
 }
 
 /** One unbuilt package, with the specifiers of it that fail, sorted. */
@@ -970,36 +1133,69 @@ const unbuiltEntry = (ctx: Context, name: string, specifiers: Iterable<string>):
 const scriptFiles = (ctx: Context): string[] =>
   ctx.files().filter(file => SCRIPT.test(file) && !file.split('/').includes('node_modules'))
 
-const fullScan = (ctx: Context, limits: ScanLimits): UnbuiltPackage[] => {
+/** A file's text and its code without comments (see `codeOf`), or undefined when it cannot be read. */
+const readCode = (ctx: Context, file: string): { text: string; code: string } | undefined => {
+  try {
+    const text = readFileSync(join(ctx.root, file), 'utf8')
+
+    return { text, code: codeOf(text) }
+  } catch {
+    return undefined
+  }
+}
+
+/** The JavaScript and TypeScript files a file's relative imports name, relative to the root. */
+const relativeImports = (ctx: Context, file: string, code: string): string[] =>
+  [...code.matchAll(RELATIVE)].flatMap(match => {
+    const next = match[1] === undefined ? undefined : relativeFile(ctx.root, file, match[1])
+
+    return next !== undefined && CODE.test(next) ? [next] : []
+  })
+
+/**
+ * The whole-repo scan: the imports of workspace packages in every file `engine`'s type-aware rules
+ * lint (see `TYPED_FILES`), and in the JavaScript and TypeScript files their relative imports
+ * lead to, by a file that consumes the package (see `consumes`).
+ */
+const fullScan = (ctx: Context, limits: ScanLimits, engine: TypedEngine): UnbuiltPackage[] => {
   if (ctx.byName.size === 0) return []
 
-  const files = scriptFiles(ctx)
+  const queue = scriptFiles(ctx).filter(file => TYPED_FILES[engine].test(file))
+  const seen = new Set(queue)
   // The imports to resolve: each import of a workspace package in a script that consumes it.
   const imports: (Import & { file: string })[] = []
   let bytes = 0
-  let capped = files.length > limits.files
+  let capped = queue.length > limits.files
 
-  for (const file of capped ? [] : files) {
-    let text: string
-
-    try {
-      text = readFileSync(join(ctx.root, file), 'utf8')
-    } catch {
-      continue
+  // A for-of loop also reaches the files pushed while it runs.
+  for (const file of capped ? [] : queue) {
+    if (seen.size > limits.files) {
+      capped = true
+      break
     }
 
-    bytes += text.length
+    const read = readCode(ctx, file)
+
+    if (read === undefined) continue
+
+    bytes += read.text.length
 
     if (bytes > limits.bytes) {
       capped = true
       break
     }
 
-    for (const found of importsIn(text)) {
+    for (const found of importsIn(read.text, read.code)) {
       const workspace = ctx.byName.get(packageOf(found.specifier))
 
       if (workspace && consumes(ctx, file, workspace, found.specifier)) imports.push({ ...found, file })
     }
+
+    for (const next of relativeImports(ctx, file, read.code))
+      if (!seen.has(next)) {
+        seen.add(next)
+        queue.push(next)
+      }
   }
 
   // Too much to read: every subpath each package exports by name, for each package that declares it.
@@ -1048,8 +1244,9 @@ export const unbuiltWorkspacePackages = (
   packages: readonly string[],
   // Not public: a test passes null to use pawl's own reading of the rules instead of TypeScript.
   typescript: TypeScriptResolver | null = projectTypeScript(root, packages) ?? null,
-  limits: ScanLimits = WORKSPACE_LIMITS
-): UnbuiltPackage[] => fullScan(context(root, packages, typescript), limits)
+  limits: ScanLimits = WORKSPACE_LIMITS,
+  engine: TypedEngine = 'ESLint'
+): UnbuiltPackage[] => fullScan(context(root, packages, typescript), limits, engine)
 
 /**
  * The setup problem for workspace packages whose types are not built, for the engine whose
@@ -1153,15 +1350,18 @@ const subpathImport = (
       const { kind } = ctx.parsed(config)
       const resolution = ctx.resolution(config)
       const esm = isEsm(ctx, kind, join(ctx.root, file), usage)
-      const target = exportTarget(entry.value, conditionsFor(resolution, kind, esm), ctx.version)
       const match = entry.match
-      const path = match === undefined || target === undefined ? target : target.replaceAll('*', match)
 
-      if (path === undefined || !path.startsWith('./')) return undefined
+      // The first target that leads to a source file in the repo, as TypeScript tries them in turn.
+      for (const target of exportTargets(entry.value, conditionsFor(resolution, kind, esm), ctx.version)) {
+        const path = match === undefined ? target : target.replaceAll('*', match)
+        const source = path.startsWith('./') ? sourceAt(join(ctx.root, folder, path)) : undefined
+        const found = source === undefined ? undefined : repoFile(canonicalRoot, source)
 
-      const source = sourceAt(join(ctx.root, folder, path))
+        if (found !== undefined) return found
+      }
 
-      return source === undefined ? undefined : repoFile(canonicalRoot, source)
+      return undefined
     }
 
     if (folder === '') return undefined
@@ -1238,10 +1438,15 @@ const packageFiles = (ctx: Context, dir: string): string[] =>
  * its scripts of the packages it depends on at runtime, not in `devDependencies`, read the same
  * way, package after package.
  */
-const reach = (ctx: Context, files: readonly string[], limits: ScanLimits): Map<string, Set<string>> | undefined => {
+const reach = (
+  ctx: Context,
+  files: readonly string[],
+  limits: ScanLimits,
+  engine: TypedEngine
+): Map<string, Set<string>> | undefined => {
   const follow = aliasFollower(ctx)
   const found = new Map<string, Set<string>>()
-  const queue = files.filter(file => SCRIPT.test(file))
+  const queue = files.filter(file => TYPED_FILES[engine].test(file))
   const seen = new Set(queue)
   // Workspace packages imported, and resolved: their own imports are read next.
   const through: string[] = []
@@ -1249,20 +1454,16 @@ const reach = (ctx: Context, files: readonly string[], limits: ScanLimits): Map<
   let reads = 0
   let bytes = 0
 
-  const readText = (file: string): string | undefined | false => {
+  const readText = (file: string): { text: string; code: string } | undefined | false => {
     if (reads++ >= limits.files) return false
 
-    let text: string
+    const read = readCode(ctx, file)
 
-    try {
-      text = readFileSync(join(ctx.root, file), 'utf8')
-    } catch {
-      return undefined
-    }
+    if (read === undefined) return undefined
 
-    bytes += text.length
+    bytes += read.text.length
 
-    return bytes > limits.bytes ? false : text
+    return bytes > limits.bytes ? false : read
   }
   // One import of a workspace package: reached when it fails, else read through.
   const visit = (file: string, specifier: string, usage: Usage, name: string, workspace: Workspace): void => {
@@ -1276,17 +1477,14 @@ const reach = (ctx: Context, files: readonly string[], limits: ScanLimits): Map<
 
   // A for-of loop also reaches the files pushed while it runs.
   for (const file of queue) {
-    const text = readText(file)
+    const read = readText(file)
 
-    if (text === false) return undefined
-    if (text === undefined) continue
+    if (read === false) return undefined
+    if (read === undefined) continue
 
-    const followed: (string | undefined)[] = []
+    const followed: (string | undefined)[] = relativeImports(ctx, file, read.code)
 
-    for (const match of text.matchAll(RELATIVE))
-      followed.push(match[1] === undefined ? undefined : relativeFile(ctx.root, file, match[1]))
-
-    for (const { specifier, usage } of importsIn(text)) {
+    for (const { specifier, usage } of importsIn(read.text, read.code)) {
       // Relative ones are followed above.
       if (specifier.startsWith('.') || specifier.startsWith('/')) continue
 
@@ -1309,7 +1507,7 @@ const reach = (ctx: Context, files: readonly string[], limits: ScanLimits): Map<
     }
 
     for (const next of followed)
-      if (next !== undefined && SCRIPT.test(next) && !seen.has(next)) {
+      if (next !== undefined && CODE.test(next) && !seen.has(next)) {
         seen.add(next)
         queue.push(next)
       }
@@ -1322,13 +1520,13 @@ const reach = (ctx: Context, files: readonly string[], limits: ScanLimits): Map<
 
     if (!workspace || ![...dependencies].some(other => ctx.byName.has(other))) continue
 
-    for (const file of packageFiles(ctx, workspace.dir)) {
-      const text = readText(file)
+    for (const file of packageFiles(ctx, workspace.dir).filter(path => TYPED_FILES[engine].test(path))) {
+      const read = readText(file)
 
-      if (text === false) return undefined
-      if (text === undefined) continue
+      if (read === false) return undefined
+      if (read === undefined) continue
 
-      for (const { specifier, usage } of importsIn(text)) {
+      for (const { specifier, usage } of importsIn(read.text, read.code)) {
         const other = packageOf(specifier)
         const dependency = ctx.byName.get(other)
 
@@ -1352,15 +1550,22 @@ export const importedBy = (
   packages: readonly string[] = [],
   limits: ScanLimits = DEFAULT_LIMITS,
   // Not public: a test passes null to use pawl's own reading of the rules instead of TypeScript.
-  typescript: TypeScriptResolver | null = projectTypeScript(root, packages) ?? null
+  typescript: TypeScriptResolver | null = projectTypeScript(root, packages) ?? null,
+  engine: TypedEngine = 'ESLint'
 ): UnbuiltPackage[] => {
   if (unbuilt.length === 0) return []
 
   // The folders of the unbuilt packages too, for a caller that names none.
   const dirs = [...new Set([...packages, ...unbuilt.map(entry => entry.dir)])]
-  const reached = reach(context(root, dirs, typescript), files, limits)
+  const reached = reach(context(root, dirs, typescript), files, limits, engine)
 
   return reached === undefined ? [...unbuilt] : unbuilt.filter(entry => reached.has(entry.name))
+}
+
+/** What one check found for one engine: the whole workspace, and the part its files reach. */
+interface EngineAnswers {
+  full?: UnbuiltPackage[]
+  scoped?: UnbuiltPackage[]
 }
 
 /** One check's view of a workspace: what it read, the files it checks, and the answers so far. */
@@ -1368,8 +1573,7 @@ interface Session {
   root: string
   ctx: Context
   scope?: readonly string[]
-  full?: UnbuiltPackage[]
-  scoped?: UnbuiltPackage[] | undefined
+  answers: Partial<Record<TypedEngine, EngineAnswers>>
 }
 
 /** One session per workspace a check detected, so every engine and step shares its reading. */
@@ -1382,7 +1586,8 @@ const sessionFor = (root: string, workspace: { readonly packages: readonly strin
 
   const session: Session = {
     root,
-    ctx: context(root, workspace.packages, projectTypeScript(root, workspace.packages) ?? null)
+    ctx: context(root, workspace.packages, projectTypeScript(root, workspace.packages) ?? null),
+    answers: {}
   }
 
   sessions.set(workspace, session)
@@ -1406,35 +1611,42 @@ export const narrowWorkspaceTypes = (
   if (session.scope === files) return
 
   session.scope = files
-  session.scoped = undefined
+
+  for (const answers of Object.values(session.answers)) delete answers.scoped
 }
 
 /**
- * The unbuilt packages of a detected workspace, read once per check and shared by every engine
- * that asks (see `unbuiltWorkspacePackages`). After `narrowWorkspaceTypes`, only those its files
- * reach; when pawl cannot tell what they reach, all of them.
+ * The unbuilt packages of a detected workspace for an engine's type-aware rules, read once per
+ * check and shared by every step that asks (see `unbuiltWorkspacePackages`). After
+ * `narrowWorkspaceTypes`, only those its files reach; when pawl cannot tell what they reach, all
+ * of them.
  */
 export const workspaceUnbuilt = (
   root: string,
-  workspace: { readonly packages: readonly string[] }
+  workspace: { readonly packages: readonly string[] },
+  engine: TypedEngine
 ): UnbuiltPackage[] => {
   const session = sessionFor(root, workspace)
-  const whole = (): UnbuiltPackage[] => {
-    session.full ??= fullScan(session.ctx, WORKSPACE_LIMITS)
+  const answers = session.answers[engine] ?? {}
 
-    return session.full
+  session.answers[engine] = answers
+
+  const whole = (): UnbuiltPackage[] => {
+    answers.full ??= fullScan(session.ctx, WORKSPACE_LIMITS, engine)
+
+    return answers.full
   }
 
   if (session.scope === undefined) return whole()
 
-  if (session.scoped === undefined) {
-    const reached = reach(session.ctx, session.scope, DEFAULT_LIMITS)
+  if (answers.scoped === undefined) {
+    const reached = reach(session.ctx, session.scope, DEFAULT_LIMITS, engine)
 
-    session.scoped =
+    answers.scoped =
       reached === undefined
         ? whole()
         : [...reached.keys()].sort().flatMap(name => unbuiltEntry(session.ctx, name, reached.get(name) ?? []))
   }
 
-  return session.scoped
+  return answers.scoped
 }

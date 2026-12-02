@@ -24,7 +24,7 @@ export const typedLinting = ({ root, policy, detection, tools }: Project): boole
 export const unbuiltIssue = (project: Project): SetupIssue | undefined => {
   if (project.detection.workspace.packages.length === 0 || !typedLinting(project)) return undefined
 
-  return issueFor('ESLint', workspaceUnbuilt(project.root, project.detection.workspace))
+  return issueFor('ESLint', workspaceUnbuilt(project.root, project.detection.workspace, 'ESLint'))
 }
 
 const inspect = (project: Project): EngineState => {

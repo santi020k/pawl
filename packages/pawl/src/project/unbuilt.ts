@@ -164,14 +164,19 @@ const mapsSubpaths = (exports: unknown): exports is Record<string, unknown> =>
   isRecord(exports) && Object.keys(exports).some(key => key.startsWith('.'))
 
 /**
- * The entry of a map of `exports` subpaths or of `imports` names for a key, as TypeScript finds
- * it: the exact key, else the pattern with one `*` whose prefix is longest, with what the `*`
- * matched. Undefined when the map has no entry for it.
+ * The entry of a map of `exports` subpaths, `imports` names or `paths` for a key, as TypeScript
+ * finds it: the exact key, else the pattern with one `*` whose prefix is longest, with what the
+ * `*` matched. Between equal prefixes, `exports` and `imports` take the longer pattern, as Node
+ * does, and `paths` the first. Undefined when the map has no entry for it.
  */
-const mapEntry = (map: Record<string, unknown>, key: string): { value: unknown; match?: string } | undefined => {
+const mapEntry = (
+  map: Record<string, unknown>,
+  key: string,
+  rule: 'node' | 'paths' = 'node'
+): { value: unknown; match?: string } | undefined => {
   if (Object.hasOwn(map, key)) return { value: map[key] }
 
-  let best: { prefix: string; value: unknown; match: string } | undefined
+  let best: { prefix: string; pattern: string; value: unknown; match: string } | undefined
 
   for (const [pattern, value] of Object.entries(map)) {
     const star = pattern.indexOf('*')
@@ -180,14 +185,15 @@ const mapEntry = (map: Record<string, unknown>, key: string): { value: unknown; 
 
     const prefix = pattern.slice(0, star)
     const suffix = pattern.slice(star + 1)
+    // Node's PATTERN_KEY_COMPARE, which TypeScript follows for exports and imports: the longer
+    // prefix, then the longer pattern. For paths TypeScript keeps the first of equal prefixes.
+    const better =
+      best === undefined ||
+      prefix.length > best.prefix.length ||
+      (rule === 'node' && prefix.length === best.prefix.length && pattern.length > best.pattern.length)
 
-    if (
-      key.length >= prefix.length + suffix.length &&
-      key.startsWith(prefix) &&
-      key.endsWith(suffix) &&
-      (best === undefined || prefix.length > best.prefix.length)
-    )
-      best = { prefix, value, match: key.slice(prefix.length, key.length - suffix.length) }
+    if (key.length >= prefix.length + suffix.length && key.startsWith(prefix) && key.endsWith(suffix) && better)
+      best = { prefix, pattern, value, match: key.slice(prefix.length, key.length - suffix.length) }
   }
 
   return best && { value: best.value, match: best.match }
@@ -294,29 +300,62 @@ const typesVersionsTargets = (manifest: Record<string, unknown>, subpath: string
 /** The specifier that imports a subpath of a package: `name` for `"."`, `name/extra` for `"./extra"`. */
 const specifierOf = (name: string, subpath: string): string => (subpath === '.' ? name : `${name}${subpath.slice(1)}`)
 
-/** The TypeScript sources a JavaScript extension stands for, as TypeScript substitutes them. */
-const SUBSTITUTES: Readonly<Record<string, readonly string[]>> = {
-  '.js': ['.ts', '.tsx'],
-  '.jsx': ['.tsx'],
-  '.mjs': ['.mts'],
-  '.cjs': ['.cts']
+/** The extensions TypeScript tries for a path, by the extension it is written with, in its order. */
+const TRY_ORDER: Readonly<Record<string, readonly string[]>> = {
+  '': ['.ts', '.tsx', '.d.ts', '.js', '.jsx'],
+  '.ts': ['.ts', '.tsx', '.d.ts', '.js', '.jsx'],
+  '.js': ['.ts', '.tsx', '.d.ts', '.js', '.jsx'],
+  '.tsx': ['.tsx', '.ts', '.d.ts', '.jsx', '.js'],
+  '.jsx': ['.tsx', '.ts', '.d.ts', '.jsx', '.js'],
+  '.mts': ['.mts', '.d.mts', '.mjs'],
+  '.mjs': ['.mts', '.d.mts', '.mjs'],
+  '.cts': ['.cts', '.d.cts', '.cjs'],
+  '.cjs': ['.cts', '.d.cts', '.cjs']
 }
+
+/** The script extension a path is written with: `.d.ts` and its kin, or one of `TRY_ORDER`. */
+const WRITTEN = /\.d\.[cm]?ts$|\.[cm]?[jt]sx?$/
 
 /**
- * A source file TypeScript reads for a path: the path itself, with an extension, its index, or the
- * `.ts` file a `.js` path stands for.
+ * The files TypeScript tries for a path, in its order: a declaration file as it is; otherwise the
+ * path without its script extension with each extension `TRY_ORDER` gives for it, so `./a.js`
+ * finds `a.ts` before `a.js`; and, for a path without one, its `index` the same way. A path whose
+ * extension is another one, such as `./v1.2`, is read as one without.
  */
-const sourceAt = (path: string): string | undefined => {
-  const extension = JAVASCRIPT.exec(path)?.[0]
-  const stem = extension === undefined ? path : path.slice(0, -extension.length)
-  const substituted = extension === undefined ? [] : (SUBSTITUTES[extension] ?? []).map(next => `${stem}${next}`)
+const candidatesOf = (path: string): string[] => {
+  const written = WRITTEN.exec(path)?.[0] ?? ''
+
+  if (DECLARATION.test(written)) return [path]
+
+  const order = TRY_ORDER[written] ?? []
+  const stem = path.slice(0, path.length - written.length)
 
   return [
-    path,
-    ...substituted,
-    ...['.ts', '.tsx', '.mts', '.cts'].flatMap(next => [`${path}${next}`, join(path, `index${next}`)])
-  ].find(candidate => SOURCE.test(candidate) && !DECLARATION.test(candidate) && existsSync(candidate))
+    ...order.map(next => `${stem}${next}`),
+    ...(written === '' ? order.map(next => join(path, `index${next}`)) : [])
+  ]
 }
+
+const isFile = (path: string): boolean => {
+  try {
+    return statSync(path).isFile()
+  } catch {
+    return false
+  }
+}
+
+/** The file TypeScript reads for a path: the first of `candidatesOf` that exists. */
+const fileAt = (path: string): string | undefined => candidatesOf(path).find(isFile)
+
+/** The source or declaration file TypeScript reads for a path, when the file it reads is one. */
+const typesAt = (path: string): string | undefined => {
+  const found = fileAt(path)
+
+  return found !== undefined && SOURCE.test(found) ? found : undefined
+}
+
+/** True when the file TypeScript reads for a path is JavaScript, which has no types of its own. */
+const javascriptAt = (path: string): boolean => JAVASCRIPT.test(fileAt(path) ?? '')
 
 /**
  * The targets `paths` maps a module name to, as TypeScript picks them: an exact key first, else the
@@ -328,7 +367,7 @@ const pathTargets = (paths: Record<string, unknown>, name: string): string[] => 
 
   if (Object.hasOwn(paths, name)) return strings(paths[name]).filter(target => !target.includes('*'))
 
-  const found = mapEntry(paths, name)
+  const found = mapEntry(paths, name, 'paths')
 
   if (found === undefined || found.match === undefined) return []
 
@@ -336,27 +375,6 @@ const pathTargets = (paths: Record<string, unknown>, name: string): string[] => 
 
   return strings(found.value).map(target => target.replaceAll('*', match))
 }
-
-/** The declaration file TypeScript reads for a JavaScript path, or the path itself when it is one. */
-const declarationAt = (path: string): string | undefined =>
-  [path, declarationNextTo(path), `${path}.d.ts`, join(path, 'index.d.ts')].find(
-    candidate => DECLARATION.test(candidate) && existsSync(candidate)
-  )
-
-/** A file TypeScript reads for a path: its source, or a declaration file that exists. */
-const typesAt = (path: string): string | undefined => sourceAt(path) ?? declarationAt(path)
-
-const isFile = (path: string): boolean => {
-  try {
-    return statSync(path).isFile()
-  } catch {
-    return false
-  }
-}
-
-/** A JavaScript file TypeScript falls back to for a path: the path, with `.js` added, or its `index.js`. */
-const javascriptAt = (path: string): boolean =>
-  [path, `${path}.js`, join(path, 'index.js')].some(candidate => JAVASCRIPT.test(candidate) && isFile(candidate))
 
 /** The source extensions a build output's flavor comes from: `m` for `.mjs` and `.d.mts`, `c` for CommonJS. */
 const SOURCES_OF: Readonly<Record<string, readonly string[]>> = { m: ['.mts'], c: ['.cts'] }
@@ -1262,19 +1280,10 @@ export const describeUnbuilt = (unbuilt: readonly UnbuiltPackage[]): string =>
 const isBuiltin = (specifier: string): boolean =>
   specifier.startsWith('node:') || builtinModules.includes(packageOf(specifier))
 
-/** The extensions TypeScript tries for a relative import, and the source a `.js` one stands for. */
-const EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs']
-
 /** The file a relative import names, relative to the root, or undefined when there is none inside it. */
 const relativeFile = (root: string, from: string, specifier: string): string | undefined => {
-  const base = resolve(root, dirname(from), specifier)
-  const stem = base.replace(/\.[cm]?jsx?$/, '')
-  const candidates = [
-    base,
-    ...EXTENSIONS.map(extension => `${stem}${extension}`),
-    ...EXTENSIONS.map(extension => join(base, `index${extension}`))
-  ]
-  const found = candidates.find(isFile)
+  // As TypeScript picks it: `./helper.js` is helper.ts when both exist.
+  const found = fileAt(resolve(root, dirname(from), specifier))
 
   if (found === undefined) return undefined
 
@@ -1334,7 +1343,7 @@ const subpathImport = (
       // The first target that leads to a source file in the repo, as TypeScript tries them in turn.
       for (const target of exportTargets(entry.value, conditionsFor(resolution, kind, esm), ctx.version)) {
         const path = match === undefined ? target : target.replaceAll('*', match)
-        const source = path.startsWith('./') ? sourceAt(join(ctx.root, folder, path)) : undefined
+        const source = path.startsWith('./') ? fileAt(join(ctx.root, folder, path)) : undefined
         const found = source === undefined ? undefined : repoFile(canonicalRoot, source)
 
         if (found !== undefined) return found
@@ -1402,7 +1411,7 @@ const aliasFollower = (
     const resolution = ctx.resolution(config)
 
     for (const target of pathTargets(resolution.paths, specifier)) {
-      const source = sourceAt(resolve(resolution.pathsBase, target))
+      const source = fileAt(resolve(resolution.pathsBase, target))
       const found = source === undefined ? undefined : repoFile(canonicalRoot, source)
 
       if (found !== undefined) return found

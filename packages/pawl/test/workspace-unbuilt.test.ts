@@ -1059,3 +1059,54 @@ describe('the local imports the whole-repo scan follows', () => {
     expect(both(root)).toEqual(same([['@a/core', ['@a/core']]]))
   })
 })
+
+describe('the file TypeScript picks', () => {
+  const unbuiltCore = { 'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT } }
+
+  it.each([
+    ['./helper.js', 'helper.ts', 'helper.js'],
+    ['./helper', 'helper.ts', 'helper.js'],
+    ['./helper.mjs', 'helper.mts', 'helper.mjs']
+  ])('for %s is %s, not %s beside it', (specifier, source, emitted) => {
+    const root = pair({
+      ...unbuiltCore,
+      'packages/app/src/entry.ts': `export { x } from '${specifier}'\n`,
+      [`packages/app/src/${source}`]: "export { x } from '@a/core'\n",
+      [`packages/app/src/${emitted}`]: 'export const x = 1\n'
+    })
+
+    expect(reachedBoth(root, ['packages/app/src/entry.ts'])).toEqual({ fallback: ['@a/core'], typescript: ['@a/core'] })
+  })
+})
+
+describe('equal prefixes of patterns', () => {
+  it('in exports, the longer pattern wins, as in Node', () => {
+    const root = pair({
+      'packages/core/package.json': {
+        name: '@a/core',
+        type: 'module',
+        exports: { './*': './dist/*.d.ts', './*.js': './src/*.ts' }
+      },
+      'packages/core/src/foo.ts': 'export const foo = 1\n',
+      'packages/app/src/a.ts': "import { foo } from '@a/core/foo.js'\n\nexport const y = foo\n"
+    })
+
+    expect(both(root)).toEqual(same([]))
+  })
+
+  it('in paths, the first one wins, as in TypeScript', () => {
+    const root = pair({
+      'tsconfig.json': {
+        compilerOptions: {
+          strict: true,
+          module: 'nodenext',
+          baseUrl: '.',
+          paths: { '@a/*': ['./nowhere/*'], '@a/*e': ['./packages/core/src/index.ts'] }
+        }
+      },
+      'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT }
+    })
+
+    expect(both(root)).toEqual(same([['@a/core', ['@a/core']]]))
+  })
+})

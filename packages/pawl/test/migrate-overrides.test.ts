@@ -168,6 +168,23 @@ describe('migration preserves ESLint file scopes', { timeout: 60_000 }, () => {
     expect(migration.leftOut.join('\n')).not.toContain('changed only their level')
   })
 
+  it('treats an ignored dot folder as real files, not code blocks inside other files', async () => {
+    const { before, after, migration } = await migrate(
+      fixture(
+        `export default [
+  { rules: { 'no-console': 'error' } },
+  { files: ['**/*.js'], ignores: ['.config/**'], rules: { 'no-console': 'off' } }
+]\n`,
+        { '.config/tool.js': 'export const tool = 1\n' }
+      )
+    )
+
+    expect(await resolvedRule(before, '.config/tool.js', 'no-console')).toEqual(expect.arrayContaining([2]))
+    await expectSame(before, after, ['.config/tool.js', '.config/future.js'], ['no-console'])
+    expect(migration.leftOut.join('\n')).toContain('.config/**')
+    expect(migration.leftOut.join('\n')).not.toContain('code blocks inside other files')
+  })
+
   it('keeps global options through a scoped off and a scoped severity after it', async () => {
     expect.hasAssertions()
 

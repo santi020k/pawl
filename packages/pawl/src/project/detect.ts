@@ -2,6 +2,7 @@ import { type Dirent, existsSync, readdirSync, readFileSync, statSync } from 'no
 import { join } from 'node:path'
 import { GATED_TAGS, type Technology } from '../catalog/rules.ts'
 import type { Detectable, Framework, Policy, Runtime } from '../types.ts'
+import { codeOf } from '../utils/code.ts'
 import { toPosix } from '../utils/fs.ts'
 import { readJson } from '../utils/json.ts'
 import { plural } from '../utils/text.ts'
@@ -506,16 +507,20 @@ const NODE_TEST = ["'node:test'", '"node:test"']
 /**
  * Whether a script imports `node:test`. Only statements count: an import, the line that closes a
  * multi-line import, or a require, each starting its line, so a string that mentions the module in
- * a test of some other tool does not. A line scan, linear in the size of the file.
+ * a test of some other tool does not, nor a comment or a template literal (see `codeOf`). A line
+ * scan, linear in the size of the file.
  */
 export const importsNodeTest = (source: string): boolean =>
-  source.split('\n').some(raw => {
-    const line = raw.trim()
+  // Comments and the text of template literals, such as a fixture that holds a node:test file, are not code.
+  codeOf(source)
+    .split('\n')
+    .some(raw => {
+      const line = raw.trim()
 
-    if (/^(?:import\b|export\b|\})/.test(line)) return NODE_TEST.some(name => line.includes(name))
+      if (/^(?:import\b|export\b|\})/.test(line)) return NODE_TEST.some(name => line.includes(name))
 
-    return /^(?:const|let|var)\s/.test(line) && NODE_TEST.some(name => line.includes(`require(${name})`))
-  })
+      return /^(?:const|let|var)\s/.test(line) && NODE_TEST.some(name => line.includes(`require(${name})`))
+    })
 
 /** The test files that run on Node's own test runner, found by what they import. */
 const findNodeTests = (root: string, skipped: (file: string) => boolean): string[] =>

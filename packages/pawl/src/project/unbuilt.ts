@@ -7,6 +7,7 @@ import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { builtinModules, createRequire } from 'node:module'
 import { dirname, isAbsolute, join, normalize, relative, resolve } from 'node:path'
 import type { SetupIssue } from '../types.ts'
+import { codeOf } from '../utils/code.ts'
 import { toPosix } from '../utils/fs.ts'
 import { isRecord, readJson } from '../utils/json.ts'
 import { installedVersion, satisfies, validRange } from '../utils/semver.ts'
@@ -492,6 +493,8 @@ interface Import {
 interface Parsed {
   options: unknown
   kind: ResolutionKind
+  /** `module: commonjs`, under which TypeScript reads even the imports of bundler resolution as CommonJS. */
+  commonjs: boolean
 }
 
 /** A workspace package: its folder, relative to the root, and its package.json. */
@@ -611,11 +614,20 @@ const context = (root: string, packages: readonly string[], ts: TypeScriptResolv
   })
   const resolution = memo(config => configResolution(config, configs, major))
   const parsed = memo((config): Parsed => {
-    if (ts === null) return { options: {}, kind: resolution(config).kind }
+    if (ts === null) {
+      const { kind, commonjs } = resolution(config)
+
+      return { options: {}, kind, commonjs }
+    }
 
     const options = parsedOptions(ts, config)
+    const module = isRecord(options) ? options.module : undefined
 
-    return { options, kind: parsedKind(ts, options, major) }
+    return {
+      options,
+      kind: parsedKind(ts, options, major),
+      commonjs: module !== undefined && module === enumValue(ts.ModuleKind, 'CommonJS', 1)
+    }
   })
 
   return {
@@ -650,17 +662,19 @@ const context = (root: string, packages: readonly string[], ts: TypeScriptResolv
 
 /**
  * True when TypeScript reads an import as ESM, which matches `import` conditions, rather than
- * CommonJS, which matches `require`. A `resolution-mode` attribute decides first. Bundler
- * resolution reads every import as ESM. Under Node resolution an `import()` is ESM and a
- * `require()` CommonJS; any other import follows the file: `.mts` and `.mjs` files are ESM, `.cts`
- * and `.cjs` CommonJS, and any other file follows the nearest package.json `type`.
+ * CommonJS, which matches `require`, as TypeScript 6 does. A `resolution-mode` attribute decides
+ * first. An `import x = require()` or a `require()` is always CommonJS, under any resolution.
+ * Bundler resolution reads an import or `import()` as ESM, unless `module` is `commonjs`. Under
+ * Node resolution an `import()` is ESM, and any other import follows the file: `.mts` and `.mjs`
+ * files are ESM, `.cts` and `.cjs` CommonJS, and any other file follows the nearest package.json
+ * `type`.
  */
-const isEsm = (ctx: Context, kind: ResolutionKind, file: string, usage: Usage): boolean => {
+const isEsm = (ctx: Context, { kind, commonjs }: Parsed, file: string, usage: Usage): boolean => {
   if (usage === 'import-mode') return true
   if (usage === 'require-mode') return false
-  if (kind === 'bundler') return true
-  if (usage === 'dynamic') return true
   if (usage === 'require') return false
+  if (kind === 'bundler') return !commonjs
+  if (usage === 'dynamic') return true
   if (/\.m[jt]s$/.test(file)) return true
   if (/\.c[jt]s$/.test(file)) return false
 
@@ -794,8 +808,9 @@ const resolves = (ctx: Context, file: string, specifier: string, usage: Usage): 
 
   const path = join(ctx.root, file)
   const config = ctx.owner(path)
-  const { options, kind } = ctx.parsed(config)
-  const esm = isEsm(ctx, kind, path, usage)
+  const parsed = ctx.parsed(config)
+  const { options, kind } = parsed
+  const esm = isEsm(ctx, parsed, path, usage)
   const key = `${config}\0${packageDirOf(ctx.packages, file)}\0${esm}\0${specifier}`
   const known = ctx.answers.get(key)
 
@@ -834,6 +849,15 @@ const CODE = /\.[cm]?[jt]sx?$/
 
 /** An engine whose type-aware rules read the types of workspace packages. */
 export type TypedEngine = 'ESLint' | 'Oxlint'
+
+/** Which engine's files a scan starts from, and the files the engines ignore, which it does not start from. */
+export interface ScanOptions {
+  engine?: TypedEngine
+  ignored?: (file: string) => boolean
+}
+
+/** No file ignored. */
+const NONE = (): boolean => false
 
 /**
  * The files each engine's type-aware rules lint, which are the ones whose imports need types:
@@ -877,158 +901,6 @@ const SPECIFIER = /\b(from|import|require)\s*(\(\s*)?(["'`])([^"'`\n]+)["'`]/g
 
 /** A triple-slash reference directive at the start of a line, with its attributes. Linear: one class to the line's end. */
 const REFERENCE = /^[ \t]*\/\/\/[ \t]*<reference\b([^\n>]*)/gm
-
-/** The end of the code before a template literal that `import(` or `require(` takes as its specifier. */
-const CALL_BEFORE = /\b(?:import|require)\s*\(\s*$/
-
-/** How far back pawl looks for that call: far enough for the call and the space after it. */
-const CALL_WINDOW = 32
-
-/** The characters after which a `/` starts a regular expression rather than a division. */
-const BEFORE_REGEX = new Set([
-  '',
-  '(',
-  ',',
-  '=',
-  ':',
-  '[',
-  '!',
-  '&',
-  '|',
-  '?',
-  '{',
-  '}',
-  ';',
-  '+',
-  '-',
-  '*',
-  '%',
-  '<',
-  '>',
-  '~',
-  '^'
-])
-
-/** A run of text with every character but line ends turned into a space, so offsets and lines stay. */
-const blank = (text: string): string => text.replace(/[^\n]/g, ' ')
-
-/** An open `${}` of a template literal: how many braces of its own are open, and whether its template is kept. */
-interface Interpolation {
-  depth: number
-  keep: boolean
-}
-
-/**
- * The code of a file with what cannot import anything blanked out: comments, the text of regular
- * expressions, and the literal text of template literals, except a template that `import(` or
- * `require(` takes as its specifier. The `${}` expressions of a template stay code, however deep
- * templates nest inside them: a stack keeps each open one and the braces open in it. A single
- * linear pass that reads quoted strings as they are, so a `//`, a brace or a quote in a string or
- * a comment is not mistaken for code. A string ends at its line's end, so a quote the pass
- * misreads costs one line at most.
- */
-export const codeOf = (text: string): string => {
-  const parts: string[] = []
-  let kept = 0
-  let previous = ''
-  const skip = (from: number, to: number): void => {
-    if (to <= from) return
-
-    parts.push(text.slice(kept, from), blank(text.slice(from, to)))
-    kept = to
-  }
-  const open: Interpolation[] = []
-  // Inside the literal text of a template, from `literal`, and whether that template is kept.
-  let inTemplate = false
-  let keep = false
-  let literal = 0
-  let index = 0
-
-  while (index < text.length) {
-    const char = text[index] ?? ''
-    const next = text[index + 1]
-
-    if (inTemplate) {
-      if (char === '\\') {
-        index += 2
-      } else if (char === '`' || (char === '$' && next === '{')) {
-        const interpolation = char === '$'
-        const to = interpolation ? index + 2 : index
-
-        if (!keep) skip(literal, to)
-        if (interpolation) open.push({ depth: 0, keep })
-
-        inTemplate = false
-        index = to + (interpolation ? 0 : 1)
-        previous = interpolation ? '{' : '`'
-      } else {
-        index++
-      }
-    } else if (char === '/' && next === '/') {
-      const end = text.indexOf('\n', index)
-      const to = end === -1 ? text.length : end
-
-      skip(index, to)
-      index = to
-    } else if (char === '/' && next === '*') {
-      const end = text.indexOf('*/', index + 2)
-      const to = end === -1 ? text.length : end + 2
-
-      skip(index, to)
-      index = to
-    } else if (char === '"' || char === "'") {
-      let end = index + 1
-
-      while (end < text.length && text[end] !== char && text[end] !== '\n') end += text[end] === '\\' ? 2 : 1
-
-      index = end + 1
-      previous = char
-    } else if (char === '`') {
-      keep = CALL_BEFORE.test(text.slice(Math.max(0, index - CALL_WINDOW), index))
-      inTemplate = true
-      index++
-      literal = index
-    } else if (char === '}' && open.length > 0 && open.at(-1)?.depth === 0) {
-      // The end of a `${}`: back to the literal text of its template.
-      keep = open.pop()?.keep ?? false
-      inTemplate = true
-      index++
-      literal = index - 1
-    } else if (char === '/' && BEFORE_REGEX.has(previous)) {
-      let end = index + 1
-      let inClass = false
-
-      while (end < text.length && text[end] !== '\n' && (inClass || text[end] !== '/')) {
-        if (text[end] === '[') inClass = true
-        else if (text[end] === ']') inClass = false
-
-        end += text[end] === '\\' ? 2 : 1
-      }
-
-      // Without its closing slash on the line it is no regular expression pawl can read; the pass
-      // goes on after what it read, so no character is read twice.
-      if (text[end] === '/') skip(index + 1, end)
-
-      index = end + 1
-      previous = '/'
-    } else {
-      const top = open.at(-1)
-
-      if (top && char === '{') top.depth++
-      else if (top && char === '}') top.depth--
-
-      if (!/\s/.test(char)) previous = char
-
-      index++
-    }
-  }
-
-  if (inTemplate && !keep) skip(literal, text.length)
-
-  parts.push(text.slice(kept))
-
-  return parts.join('')
-}
 
 /** The package a reference directive names in `types="..."`. */
 const REFERENCE_TYPES = /\btypes\s*=\s*["']([^"'\n]+)["']/
@@ -1194,13 +1066,20 @@ const relativeImports = (ctx: Context, file: string, code: string): string[] =>
 
 /**
  * The whole-repo scan: the imports of workspace packages in every file `engine`'s type-aware rules
- * lint (see `TYPED_FILES`), and in the JavaScript and TypeScript files their relative imports
- * lead to, by a file that consumes the package (see `consumes`).
+ * lint (see `TYPED_FILES`) that the engines do not ignore, and in the JavaScript and TypeScript
+ * files their relative imports lead to, ignored or not, by a file that consumes the package (see
+ * `consumes`).
  */
-const fullScan = (ctx: Context, limits: ScanLimits, engine: TypedEngine): UnbuiltPackage[] => {
+const fullScan = (
+  ctx: Context,
+  limits: ScanLimits,
+  engine: TypedEngine,
+  ignored: (file: string) => boolean
+): UnbuiltPackage[] => {
   if (ctx.byName.size === 0) return []
 
-  const queue = scriptFiles(ctx).filter(file => TYPED_FILES[engine].test(file))
+  // An ignored file is never linted, but one a linted file imports is read for its types.
+  const queue = scriptFiles(ctx).filter(file => TYPED_FILES[engine].test(file) && !ignored(file))
   const seen = new Set(queue)
   // The imports to resolve: each import of a workspace package in a script that consumes it.
   const imports: (Import & { file: string })[] = []
@@ -1285,8 +1164,8 @@ export const unbuiltWorkspacePackages = (
   // Not public: a test passes null to use pawl's own reading of the rules instead of TypeScript.
   typescript: TypeScriptResolver | null = projectTypeScript(root, packages) ?? null,
   limits: ScanLimits = WORKSPACE_LIMITS,
-  engine: TypedEngine = 'ESLint'
-): UnbuiltPackage[] => fullScan(context(root, packages, typescript), limits, engine)
+  { engine = 'ESLint', ignored = NONE }: ScanOptions = {}
+): UnbuiltPackage[] => fullScan(context(root, packages, typescript), limits, engine, ignored)
 
 /**
  * The setup problem for workspace packages whose types are not built, for the engine whose
@@ -1387,9 +1266,10 @@ const subpathImport = (
       if (entry === undefined) return undefined
 
       const config = ctx.owner(join(ctx.root, file))
-      const { kind } = ctx.parsed(config)
+      const parsed = ctx.parsed(config)
+      const { kind } = parsed
       const resolution = ctx.resolution(config)
-      const esm = isEsm(ctx, kind, join(ctx.root, file), usage)
+      const esm = isEsm(ctx, parsed, join(ctx.root, file), usage)
       const match = entry.match
 
       // The first target that leads to a source file in the repo, as TypeScript tries them in turn.
@@ -1431,8 +1311,8 @@ const aliasFollower = (
     const ts = ctx.ts
 
     if (ts !== null) {
-      const { options, kind } = ctx.parsed(config)
-      const resolved = resolveModule(ts, options, path, specifier, isEsm(ctx, kind, path, usage))
+      const parsed = ctx.parsed(config)
+      const resolved = resolveModule(ts, parsed.options, path, specifier, isEsm(ctx, parsed, path, usage))
 
       return resolved === undefined ? undefined : repoFile(canonicalRoot, resolved)
     }
@@ -1482,11 +1362,13 @@ const reach = (
   ctx: Context,
   files: readonly string[],
   limits: ScanLimits,
-  engine: TypedEngine
+  engine: TypedEngine,
+  ignored: (file: string) => boolean
 ): Map<string, Set<string>> | undefined => {
   const follow = aliasFollower(ctx)
   const found = new Map<string, Set<string>>()
-  const queue = files.filter(file => TYPED_FILES[engine].test(file))
+  // The engine lints none of the files it ignores, but reads the types of those its files import.
+  const queue = files.filter(file => TYPED_FILES[engine].test(file) && !ignored(file))
   const seen = new Set(queue)
   // Workspace packages imported, and resolved: their own imports are read next.
   const through: string[] = []
@@ -1560,7 +1442,9 @@ const reach = (
 
     if (!workspace || ![...dependencies].some(other => ctx.byName.has(other))) continue
 
-    for (const file of packageFiles(ctx, workspace.dir).filter(path => TYPED_FILES[engine].test(path))) {
+    for (const file of packageFiles(ctx, workspace.dir).filter(
+      path => TYPED_FILES[engine].test(path) && !ignored(path)
+    )) {
       const read = readText(file)
 
       if (read === false) return undefined
@@ -1591,13 +1475,13 @@ export const importedBy = (
   limits: ScanLimits = DEFAULT_LIMITS,
   // Not public: a test passes null to use pawl's own reading of the rules instead of TypeScript.
   typescript: TypeScriptResolver | null = projectTypeScript(root, packages) ?? null,
-  engine: TypedEngine = 'ESLint'
+  { engine = 'ESLint', ignored = NONE }: ScanOptions = {}
 ): UnbuiltPackage[] => {
   if (unbuilt.length === 0) return []
 
   // The folders of the unbuilt packages too, for a caller that names none.
   const dirs = [...new Set([...packages, ...unbuilt.map(entry => entry.dir)])]
-  const reached = reach(context(root, dirs, typescript), files, limits, engine)
+  const reached = reach(context(root, dirs, typescript), files, limits, engine, ignored)
 
   return reached === undefined ? [...unbuilt] : unbuilt.filter(entry => reached.has(entry.name))
 }
@@ -1664,7 +1548,9 @@ export const narrowWorkspaceTypes = (
 export const workspaceUnbuilt = (
   root: string,
   workspace: { readonly packages: readonly string[] },
-  engine: TypedEngine
+  engine: TypedEngine,
+  // The files the engines ignore, as `ignoreMatcher` gives them for the check's policy.
+  ignored: (file: string) => boolean = NONE
 ): UnbuiltPackage[] => {
   const session = sessionFor(root, workspace)
   const answers = session.answers[engine] ?? {}
@@ -1672,7 +1558,7 @@ export const workspaceUnbuilt = (
   session.answers[engine] = answers
 
   const whole = (): UnbuiltPackage[] => {
-    answers.full ??= fullScan(session.ctx, WORKSPACE_LIMITS, engine)
+    answers.full ??= fullScan(session.ctx, WORKSPACE_LIMITS, engine, ignored)
 
     return answers.full
   }
@@ -1680,7 +1566,7 @@ export const workspaceUnbuilt = (
   if (session.scope === undefined) return whole()
 
   if (answers.scoped === undefined) {
-    const reached = reach(session.ctx, session.scope, DEFAULT_LIMITS, engine)
+    const reached = reach(session.ctx, session.scope, DEFAULT_LIMITS, engine, ignored)
 
     answers.scoped =
       reached === undefined

@@ -344,6 +344,13 @@ suite('detect', () => {
     expect(importsNodeTest("// import { test } from 'node:test'")).toBe(false)
     expect(importsNodeTest('expect(code).toContain("from \'node:test\'")')).toBe(false)
     expect(importsNodeTest("import { test } from 'node:testing'")).toBe(false)
+    // A template literal holding a node:test file, as a fixture does, is no import of it.
+    expect(
+      importsNodeTest("import { test } from 'vitest'\nconst fixture = `\nimport { test } from 'node:test'\n`\n")
+    ).toBe(false)
+    expect(importsNodeTest("/*\nimport { test } from 'node:test'\n*/")).toBe(false)
+    expect(importsNodeTest("const { test } = require('node:test')\n")).toBe(true)
+    expect(importsNodeTest("import {\n  test\n} from 'node:test'\n")).toBe(true)
 
     const long = `import ${'{ a, '.repeat(200_000)}`
     const started = performance.now()

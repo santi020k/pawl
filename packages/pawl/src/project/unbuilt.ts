@@ -895,7 +895,8 @@ const resolves = (ctx: Context, file: string, specifier: string, usage: Usage): 
 
   if (known !== undefined) return known
 
-  const projects = projectsIn(ctx, config, workspace.dir)
+  // Unless the tsconfig turns the redirect off, a referenced project's source stands for its declarations.
+  const projects = ctx.resolution(config).sourceRedirect ? projectsIn(ctx, config, workspace.dir) : []
   const byRules = (): boolean =>
     resolvesByRules(ctx, workspace, name, specifier, ctx.resolution(config), kind, esm, projects)
   let answer: boolean
@@ -1026,6 +1027,27 @@ const leadingDirectives = (text: string): string[] => {
 
 /** The package a reference directive names in `types="..."`. */
 const REFERENCE_TYPES = /\btypes\s*=\s*["']([^"'\n]+)["']/
+
+/** The file a reference directive names in `path="..."`. */
+const REFERENCE_PATH = /\bpath\s*=\s*["']([^"'\n]+)["']/
+
+/**
+ * The files the `/// <reference path>` directives of a file's leading comments include, relative
+ * to the root, as TypeScript takes them: the path as written, from the file's folder, else with
+ * TypeScript's extensions when it has none. Each is a local dependency, as a relative import is.
+ */
+const referencedPaths = (root: string, file: string, text: string): string[] =>
+  leadingDirectives(text).flatMap(directive => {
+    const path = REFERENCE.test(directive) ? REFERENCE_PATH.exec(directive)?.[1] : undefined
+
+    if (path === undefined) return []
+
+    const written = resolve(root, dirname(file), path)
+    const found = isFile(written) ? written : fileAt(written)
+    const local = found === undefined ? undefined : toPosix(relative(root, found))
+
+    return local === undefined || local.startsWith('../') || isAbsolute(local) ? [] : [local]
+  })
 
 /** A `resolution-mode` attribute, in an import's `with { ... }` or a reference directive. */
 const RESOLUTION_MODE = /resolution-mode["']?\s*[:=]\s*["'](import|require)["']/
@@ -1291,7 +1313,10 @@ const traverse = (
     if (read === false) return 'capped'
     if (read === undefined) continue
 
-    const followed: (string | undefined)[] = relativeImports(ctx, file, read.code)
+    const followed: (string | undefined)[] = [
+      ...relativeImports(ctx, file, read.code),
+      ...referencedPaths(ctx.root, file, read.text)
+    ]
 
     for (const written of importsIn(read.text, read.code)) {
       // A `#` import the package.json maps to a package, as `"#core": "@a/core"`, imports that package.

@@ -1393,3 +1393,57 @@ describe('a relative import under rootDirs', () => {
     expect({ fallback, typescript: run(undefined) }).toEqual({ fallback: expected, typescript: expected })
   })
 })
+
+describe('a /// <reference path> directive', () => {
+  it('includes the file it names, ignored or not, in both scans', () => {
+    const ignored = makeIgnore(['**/fixtures/**'])
+    const root = pair({
+      'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT },
+      'packages/app/src/a.ts': '/// <reference path="../fixtures/helper.d.ts" />\nexport const y = 1\n',
+      'packages/app/fixtures/helper.d.ts': "export { x } from '@a/core'\n"
+    })
+    const run = (typescript: null | undefined) => {
+      const whole = unbuiltWorkspacePackages(root, PACKAGES, typescript, undefined, { ignored })
+      const narrowed = importedBy(root, ['packages/app/src/a.ts'], whole, PACKAGES, undefined, typescript, { ignored })
+
+      return { whole: summary(whole), narrowed: narrowed.map(entry => entry.name) }
+    }
+    const fallback = run(null)
+
+    linkTypescript(root)
+
+    const expected = { whole: [['@a/core', ['@a/core']]], narrowed: ['@a/core'] }
+
+    expect({ fallback, typescript: run(undefined) }).toEqual({ fallback: expected, typescript: expected })
+  })
+})
+
+describe('disableSourceOfProjectReferenceRedirect', () => {
+  const files = (app: object, extra: Files = {}): Files => ({
+    'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT },
+    'packages/core/tsconfig.json': {
+      compilerOptions: { composite: true, outDir: 'dist', rootDir: 'src', module: 'nodenext' },
+      include: ['src']
+    },
+    'packages/app/tsconfig.json': { references: [{ path: '../core' }], include: ['src'], ...app },
+    ...extra
+  })
+
+  it.each([
+    ['without it, the source counts', { compilerOptions: { module: 'nodenext' } }, {}, []],
+    [
+      'set, the declarations must be built',
+      { compilerOptions: { module: 'nodenext', disableSourceOfProjectReferenceRedirect: true } },
+      {},
+      [['@a/core', ['@a/core']]]
+    ],
+    [
+      'inherited from a base, the declarations must be built',
+      { extends: './tsconfig.base.json', compilerOptions: { module: 'nodenext' } },
+      { 'packages/app/tsconfig.base.json': { compilerOptions: { disableSourceOfProjectReferenceRedirect: true } } },
+      [['@a/core', ['@a/core']]]
+    ]
+  ])('%s', (_, app, extra, expected) => {
+    expect(both(pair(files(app, extra as Files)))).toEqual(same(expected as [string, string[]][]))
+  })
+})

@@ -2047,3 +2047,34 @@ describe('the mode of a type reference', () => {
     expect(both(repo('mts', types({ module: 'preserve', moduleResolution: 'bundler' })))).toEqual(same([]))
   })
 })
+
+describe('a file two tsconfigs could own', () => {
+  it("is resolved with the options of the program that reads it, not its own tsconfig's", () => {
+    const ignored = makeIgnore(['shared/**'])
+    const root = pair(
+      {
+        'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT },
+        'packages/app/src/a.ts': "export { x } from '../../../shared/helper.js'\n",
+        // Only shared/tsconfig.json maps @a/core to its source; the app's program does not.
+        'shared/tsconfig.json': {
+          compilerOptions: { strict: true, module: 'nodenext', paths: { '@a/core': ['../packages/core/src/index.ts'] } }
+        },
+        'shared/helper.ts': "export { x } from '@a/core'\n"
+      },
+      { ...LINKED, 'node_modules/@a/core': 'packages/core' }
+    )
+    const run = (typescript: null | undefined) => {
+      const whole = unbuiltWorkspacePackages(root, PACKAGES, typescript, undefined, { ignored })
+      const narrowed = importedBy(root, ['packages/app/src/a.ts'], whole, PACKAGES, undefined, typescript, { ignored })
+
+      return { whole: summary(whole), narrowed: narrowed.map(entry => entry.name) }
+    }
+    const fallback = run(null)
+
+    linkTypescript(root)
+
+    const expected = { whole: [['@a/core', ['@a/core']]], narrowed: ['@a/core'] }
+
+    expect({ fallback, typescript: run(undefined) }).toEqual({ fallback: expected, typescript: expected })
+  })
+})

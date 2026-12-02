@@ -7,8 +7,8 @@ import { type Dirent, existsSync, readdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { ESLINT_CONFIG_FILES, OXLINT_CONFIG_FILES, PAWL_CONFIG_FILES } from '../../project/config-files.ts'
-import { enumValue, fileImports, importIsEsm } from '../../project/unbuilt.ts'
-import { toPosix } from '../../utils/fs.ts'
+import { enumValue, fileImports, importIsEsm, typeDirectiveNames } from '../../project/unbuilt.ts'
+import { ancestors, toPosix } from '../../utils/fs.ts'
 import { isRecord } from '../../utils/json.ts'
 import { importVia } from './load.ts'
 
@@ -35,6 +35,7 @@ const MAX_REFERENCE_DEPTH = 8
 interface TypeScriptApi {
   sys: unknown
   resolveModuleName?: unknown
+  resolveTypeReferenceDirective?: unknown
   getEmitModuleResolutionKind?: unknown
   ModuleKind?: unknown
   ModuleResolutionKind?: unknown
@@ -142,6 +143,40 @@ const importedFiles = (ts: TypeScriptApi, roots: readonly string[], options: unk
   return found
 }
 
+/**
+ * The files of the type packages a program loads by itself: its `types`, with `*` and the default
+ * for the TypeScript major (see `typeDirectiveNames`), each resolved as TypeScript resolves the
+ * program's automatic type references, from the tsconfig's folder with no resolution mode.
+ */
+const automaticTypeFiles = (ts: TypeScriptApi, config: string, options: unknown): string[] => {
+  const resolveReference = ts.resolveTypeReferenceDirective
+
+  if (typeof resolveReference !== 'function' || !isRecord(options)) return []
+
+  const types = Array.isArray(options.types)
+    ? options.types.filter((entry: unknown): entry is string => typeof entry === 'string')
+    : undefined
+  const typeRoots = Array.isArray(options.typeRoots)
+    ? options.typeRoots.filter((entry: unknown): entry is string => typeof entry === 'string')
+    : ancestors(dirname(config)).map(dir => join(dir, 'node_modules', '@types'))
+  const major = Number.parseInt(typeof ts.version === 'string' ? ts.version : '7', 10)
+  const containing = join(dirname(config), '__inferred type names__.ts')
+
+  return typeDirectiveNames(types, typeRoots, major).flatMap(name => {
+    try {
+      const result: unknown = resolveReference(name, containing, options, ts.sys)
+      const found =
+        isRecord(result) && isRecord(result.resolvedTypeReferenceDirective)
+          ? result.resolvedTypeReferenceDirective.resolvedFileName
+          : undefined
+
+      return typeof found === 'string' ? [found] : []
+    } catch {
+      return []
+    }
+  })
+}
+
 /** The tsconfig a project reference points at: the file itself, or the tsconfig.json in its folder. */
 const referenceConfig = (path: string): string => (path.endsWith('.json') ? path : join(path, 'tsconfig.json'))
 
@@ -167,7 +202,9 @@ const projectFiles = (ts: TypeScriptApi, path: string, root: string): Set<string
 
     if (!isRecord(parsed) || !Array.isArray(parsed.fileNames)) return false
 
-    const roots = parsed.fileNames.filter((file: unknown): file is string => typeof file === 'string')
+    const named = parsed.fileNames.filter((file: unknown): file is string => typeof file === 'string')
+    // The type packages the program loads by itself are inputs too, as `types: ['custom']` is.
+    const roots = [...named, ...automaticTypeFiles(ts, config, parsed.options)]
 
     for (const file of roots) files.add(toPosix(resolve(file)))
 

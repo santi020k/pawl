@@ -5,10 +5,14 @@ import { describe, expect, it } from 'vitest'
 import { check } from '../src/check/check.ts'
 import { loadProject } from '../src/policy/project.ts'
 import {
+  IMPORT_SCAN_BYTES,
+  IMPORT_SCAN_FILES,
   importedBy,
   narrowWorkspaceTypes,
   type UnbuiltPackage,
   unbuiltWorkspacePackages,
+  WORKSPACE_SCAN_BYTES,
+  WORKSPACE_SCAN_FILES,
   workspaceUnbuilt
 } from '../src/project/unbuilt.ts'
 import { link, linkTypescript, project, write } from './helpers.ts'
@@ -631,6 +635,41 @@ describe('a types@ condition in exports', () => {
     })
 
     expect(both(root)).toEqual(same([]))
+  })
+})
+
+describe('the limits of the whole-repo scan', () => {
+  // Built for what is imported; an exported subpath nothing imports is not built.
+  const files = {
+    'packages/core/package.json': {
+      name: '@a/core',
+      type: 'module',
+      exports: { ...TYPED_EXPORT, './extra': { types: './dist/extra.d.ts' } }
+    },
+    ...BUILT
+  }
+  const capped = [['@a/core', ['@a/core/extra']]]
+
+  it('are larger than those of a narrowed check', () => {
+    expect([WORKSPACE_SCAN_FILES, WORKSPACE_SCAN_BYTES]).toEqual([20_000, 200 * 1024 * 1024])
+    expect([IMPORT_SCAN_FILES, IMPORT_SCAN_BYTES]).toEqual([2000, 20 * 1024 * 1024])
+  })
+
+  it('read every import below them, and every exported subpath past them', () => {
+    const root = pair(files)
+    const at = (limits?: { files: number; bytes: number }): [string, string[]][] =>
+      summary(unbuiltWorkspacePackages(root, PACKAGES, null, limits))
+
+    expect(at()).toEqual([])
+    expect(at({ files: WORKSPACE_SCAN_FILES, bytes: WORKSPACE_SCAN_BYTES })).toEqual([])
+    expect(at({ files: 1, bytes: WORKSPACE_SCAN_BYTES })).toEqual(capped)
+    expect(at({ files: WORKSPACE_SCAN_FILES, bytes: 10 })).toEqual(capped)
+  })
+
+  it('apply to the check, which reads its workspace whole below them', async () => {
+    const root = pair({ ...files, 'pnpm-workspace.yaml': 'packages:\n  - packages/*\n' })
+
+    expect(workspaceUnbuilt(root, (await loadProject(root)).detection.workspace)).toEqual([])
   })
 })
 

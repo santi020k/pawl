@@ -816,6 +816,17 @@ export const IMPORT_SCAN_BYTES = 20 * 1024 * 1024
 
 const DEFAULT_LIMITS: ScanLimits = { files: IMPORT_SCAN_FILES, bytes: IMPORT_SCAN_BYTES }
 
+/**
+ * The most script files the whole-repo scan reads before every package's exported subpaths must
+ * resolve instead. It reads every script once, so a medium monorepo stays under it.
+ */
+export const WORKSPACE_SCAN_FILES = 20_000
+
+/** The most bytes the whole-repo scan reads before it falls back the same way. */
+export const WORKSPACE_SCAN_BYTES = 200 * 1024 * 1024
+
+const WORKSPACE_LIMITS: ScanLimits = { files: WORKSPACE_SCAN_FILES, bytes: WORKSPACE_SCAN_BYTES }
+
 /** A relative specifier in quotes: `'./a'`, `"../b/c.js"`. Linear: one class, no nesting. */
 const RELATIVE = /["'`](\.{1,2}\/[^"'`\n]*)["'`]/g
 
@@ -1025,18 +1036,19 @@ const fullScan = (ctx: Context, limits: ScanLimits): UnbuiltPackage[] => {
  * folders relative to the root. It is decided per imported entry point: every import of a
  * workspace package in the repo's scripts is resolved as the importing file sees it (see
  * `resolves`), when the file's package declares it, the file is in that package itself, or Node
- * finds it from the file, as after npm or Yarn hoist it. A package is unbuilt when one of them finds nothing and a build would fix that (see
- * `buildFixes`). An entry point nothing imports does not count, nor one that is not a type entry
- * point, such as a stylesheet. Past `limits` of files or bytes read, every subpath each package
- * exports by name must resolve for each package that declares it instead. The message lists the
- * specifiers that fail and the type files that are missing.
+ * finds it from the file, as after npm or Yarn hoist it. A package is unbuilt when one of them
+ * finds nothing and a build would fix that (see `buildFixes`). An entry point nothing imports
+ * does not count, nor one that is not a type entry point, such as a stylesheet. Past `limits` of
+ * files or bytes read, by default `WORKSPACE_SCAN_FILES` and `WORKSPACE_SCAN_BYTES`, every
+ * subpath each package exports by name must resolve for each package that declares it instead.
+ * The message lists the specifiers that fail and the type files that are missing.
  */
 export const unbuiltWorkspacePackages = (
   root: string,
   packages: readonly string[],
   // Not public: a test passes null to use pawl's own reading of the rules instead of TypeScript.
   typescript: TypeScriptResolver | null = projectTypeScript(root, packages) ?? null,
-  limits: ScanLimits = DEFAULT_LIMITS
+  limits: ScanLimits = WORKSPACE_LIMITS
 ): UnbuiltPackage[] => fullScan(context(root, packages, typescript), limits)
 
 /**
@@ -1408,7 +1420,7 @@ export const workspaceUnbuilt = (
 ): UnbuiltPackage[] => {
   const session = sessionFor(root, workspace)
   const whole = (): UnbuiltPackage[] => {
-    session.full ??= fullScan(session.ctx, DEFAULT_LIMITS)
+    session.full ??= fullScan(session.ctx, WORKSPACE_LIMITS)
 
     return session.full
   }

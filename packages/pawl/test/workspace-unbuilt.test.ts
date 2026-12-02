@@ -797,8 +797,38 @@ describe('comments and template literals', () => {
     expect(code.split('\n')[0]).toBe("const url = 'http://x'")
   })
 
+  it('keep the interpolated expressions of a template as code, where an import() still counts', () => {
+    const root = pair({
+      ...unbuiltCore,
+      'packages/app/src/a.ts': `export const value = async () => \`\${(await import('@a/core')).x}\`\n`
+    })
+
+    expect(both(root)).toEqual(same([['@a/core', ['@a/core']]]))
+    expect(reachedBoth(root, ['packages/app/src/a.ts'])).toEqual({ fallback: ['@a/core'], typescript: ['@a/core'] })
+  })
+
+  it('read templates nested in an interpolation, and braces and quotes inside one, without losing track', () => {
+    const text = [
+      ['const a = `x ', '${', '`y ', '${', "f({ k: '}' })} z`} w`"].join(''),
+      "import { x } from '@a/core'",
+      "const b = `from '@a/other'`",
+      ''
+    ].join('\n')
+    const code = codeOf(text)
+    const lines = code.split('\n')
+
+    expect(code).toHaveLength(text.length)
+    expect(lines[0]).toContain("f({ k: '}' })")
+    expect(lines[0]).not.toContain('x ')
+    // The literal text of the nested template is blanked too, around its own expression.
+    expect(lines[0]).not.toContain('y ')
+    expect(lines[0]).not.toContain(' z')
+    expect(lines[1]).toBe("import { x } from '@a/core'")
+    expect(lines[2]).not.toContain('@a/other')
+  })
+
   it('are blanked in linear time, whatever the input', () => {
-    for (const unit of ['/', '`', '/*', "'", '\\', '//\n', '/[']) {
+    for (const unit of ['/', '`', '/*', "'", '\\', '//\n', '/[', '`${', '${`', '`${{', '`${(`', '}`']) {
       const text = unit.repeat(200_000)
       const started = performance.now()
 

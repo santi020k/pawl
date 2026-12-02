@@ -41,6 +41,9 @@ type Frame =
   | { kind: 'template'; depth: number; keep: boolean }
   | { kind: 'jsx'; depth: number; back: 'tag' | 'children'; elements: number }
 
+/** The modifiers a type parameter can have before its name: `<const T,>`, `<in out T,>`. */
+const MODIFIERS: ReadonlySet<string> = new Set(['const', 'in', 'out'])
+
 /** The start of a JSX element's name, or `>` for a fragment. */
 const JSX_START = /[A-Za-z_$>]/
 
@@ -86,14 +89,41 @@ export const codeOf = (
     parts.push(text.slice(kept, from), blank(text.slice(from, to)))
     kept = to
   }
-  // `<T,>` and `<T extends U>` in a .tsx file are type parameters, not JSX.
+  // A type parameter list in a .tsx file, not JSX, as TypeScript tells them apart: after `<` and a
+  // name comes `,`, `=` for a default, or `extends`, or the name is a `const`, `in` or `out`
+  // modifier followed by another name, as `<T,>`, `<T = unknown>`, `<T extends U>` or `<const T,>`.
+  // `<T>` alone is JSX. The look-ahead reads one or two names and the space after them only.
   const typeParameters = (at: number): boolean => {
-    let end = at + 1
+    const word = (from: number): number => {
+      let end = from
 
-    while (end < text.length && WORD.test(text[end] ?? '')) end++
-    while (end < text.length && /[ \t]/.test(text[end] ?? '')) end++
+      while (end < text.length && WORD.test(text[end] ?? '')) end++
 
-    return end > at + 1 && (text[end] === ',' || text.startsWith('extends', end))
+      return end
+    }
+    const space = (from: number): number => {
+      let end = from
+
+      while (end < text.length && /\s/.test(text[end] ?? '')) end++
+
+      return end
+    }
+    const nameEnd = word(at + 1)
+
+    if (nameEnd === at + 1) return false
+
+    const after = space(nameEnd)
+    const name = text.slice(at + 1, nameEnd)
+
+    if (MODIFIERS.has(name) && after > nameEnd && word(after) > after) return true
+
+    const extendsEnd = after + 'extends'.length
+
+    return (
+      text[after] === ',' ||
+      (text[after] === '=' && text[after + 1] !== '>') ||
+      (text.startsWith('extends', after) && !WORD.test(text[extendsEnd] ?? ''))
+    )
   }
   const open: Frame[] = []
   // What the pass is reading: code, the literal text of a template, a JSX tag or JSX children.

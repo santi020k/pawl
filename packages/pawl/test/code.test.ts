@@ -124,3 +124,23 @@ describe('the JSX of a .tsx or .jsx file', () => {
     expect(codeOf(text)).toBe(text)
   })
 })
+
+describe('type parameters in a .tsx file', () => {
+  const jsx = (text: string): string => codeOf(text, { jsx: true })
+
+  it.each([
+    'const id = <T = unknown>(value: T) => value\n',
+    'const id = <const T,>(value: T) => value\n',
+    'const id = <in T,>(value: T) => value\n',
+    'const id = <in out T,>(value: T) => value\n',
+    'const id = <T extends A = B>(value: T) => value\n'
+  ])('are no JSX, and code after them stays: %s', head => {
+    const text = `${head}import { kept } from 'kept'\n`
+
+    expect(jsx(text)).toBe(text)
+  })
+
+  it('leave <T>text</T> JSX', () => {
+    expect(jsx("const view = <T>require('x')</T>\n")).not.toContain("require('x')")
+  })
+})

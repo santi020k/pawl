@@ -638,6 +638,61 @@ describe('installed packages that depend on each other in a cycle', () => {
   })
 })
 
+describe('installed packages in a dense graph of cycles', () => {
+  // The ladder: wrapper depends on p1, each pi on wrapper, p(i+1) and p(i+2), the last two on
+  // wrapper only. Each declaration re-exports the next package; the last re-exports `last`.
+  const COUNT = 40
+  const ladder = (last: string, lastDependencies: Record<string, string>): string => {
+    const files: Files = {
+      'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT },
+      'packages/app/package.json': { name: 'app', type: 'module', dependencies: { wrapper: '*' } },
+      'packages/app/src/a.ts': "export * from 'wrapper'\n",
+      'packages/app/src/b.ts': "export * from '@a/core'\n",
+      'node_modules/wrapper/package.json': { name: 'wrapper', types: './index.d.ts', dependencies: { p1: '*' } },
+      'node_modules/wrapper/index.d.ts': "export * from 'p1'\n"
+    }
+
+    for (let index = 1; index <= COUNT; index++) {
+      const next = [index + 1, index + 2].filter(other => other <= COUNT).map(other => `p${other}`)
+      const dependencies = Object.fromEntries(['wrapper', ...next].map(name => [name, '*']))
+
+      files[`node_modules/p${index}/package.json`] = {
+        name: `p${index}`,
+        types: './index.d.ts',
+        dependencies: index === COUNT ? { ...dependencies, ...lastDependencies } : dependencies
+      }
+      files[`node_modules/p${index}/index.d.ts`] =
+        index === COUNT ? `export * from '${last}'\n` : `export * from 'p${index + 1}'\n`
+    }
+
+    return pair(files, { 'node_modules/@a/core': 'packages/core' })
+  }
+  const run = (root: string) => {
+    const scan = (typescript: null | undefined) =>
+      importedBy(
+        root,
+        ['packages/app/src/a.ts'],
+        unbuiltWorkspacePackages(root, PACKAGES, typescript),
+        PACKAGES,
+        undefined,
+        typescript
+      ).map(entry => entry.name)
+    const fallback = scan(null)
+
+    linkTypescript(root)
+
+    return { fallback, typescript: scan(undefined) }
+  }
+
+  it('lead nowhere when none depends on a workspace package, read once each', () => {
+    expect(run(ladder('wrapper', {}))).toEqual({ fallback: [], typescript: [] })
+  })
+
+  it('lead to the workspace package the last one depends on and re-exports', () => {
+    expect(run(ladder('@a/core', { '@a/core': '*' }))).toEqual({ fallback: ['@a/core'], typescript: ['@a/core'] })
+  })
+})
+
 describe('an installed package whose declarations re-export a workspace package', () => {
   const wrapper = {
     name: 'wrapper',

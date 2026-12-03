@@ -557,18 +557,33 @@ const applyOptions = ({ options, coreRules, pluginRules, tsRules, packRules }: B
   }
 }
 
+/**
+ * Each item once, at its last place. In a list where the last match decides, as ignores with `!`
+ * patterns are, the earlier copies of an item never decide, so dropping them changes nothing.
+ */
+const lastOfEach = (items: readonly string[]): string[] => {
+  const seen = new Set<string>()
+  const kept: string[] = []
+
+  for (const item of items.toReversed()) {
+    if (seen.has(item)) continue
+
+    seen.add(item)
+    kept.push(item)
+  }
+
+  return kept.toReversed()
+}
+
 /** The ignores, the base block for scripts and the TypeScript block. */
 const baseConfigs = async (build: Build): Promise<FlatConfig[]> => {
   const { options, ts, plugins, coreRules, pluginRules, tsRules, notEnforced } = build
   const { root, policy, typescript } = options
 
   // The defaults, the root .gitignore and the policy's own patterns, in that order, as pawl reads them.
-  const ignores = [
-    ...new Set([
-      ...ALWAYS_IGNORED.map(dir => `**/${dir}/**`),
-      ...allIgnores(root, policy, options.ignores).flatMap(toEslintIgnores)
-    ])
-  ]
+  // The last pattern that matches decides, so a repeated one keeps only its latest place.
+  const patterns = lastOfEach(allIgnores(root, policy, options.ignores))
+  const ignores = lastOfEach([...ALWAYS_IGNORED.map(dir => `**/${dir}/**`), ...patterns.flatMap(toEslintIgnores)])
   const config: FlatConfig[] = [{ name: 'pawl/ignores', ignores }]
   const tseslint = ts.module
   // The policy's own globals, such as a host application's API, go beside the runtimes'.
@@ -595,10 +610,7 @@ const baseConfigs = async (build: Build): Promise<FlatConfig[]> => {
     // Root config files no tsconfig includes go to typescript-eslint's default project, up to its
     // limit. The ones ESLint ignores take no place; the ones pawl cannot place are linted untyped.
     const { allow, untyped, undecided } = build.needsTypes
-      ? splitDefaultProject(
-          await outsideTsconfig(root, options.pluginRoots),
-          makeIgnore(allIgnores(root, policy, options.ignores))
-        )
+      ? splitDefaultProject(await outsideTsconfig(root, options.pluginRoots), makeIgnore(patterns))
       : { allow: [], untyped: [], undecided: [] }
     const projectService = allow.length > 0 ? { allowDefaultProject: allow } : true
 

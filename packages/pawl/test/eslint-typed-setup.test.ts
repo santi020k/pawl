@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { ESLint } from 'eslint'
 import { describe, expect, it } from 'vitest'
 import { check } from '../src/check/check.ts'
 import { exitCode } from '../src/check/result.ts'
@@ -1395,6 +1396,48 @@ describe('root config files that no tsconfig includes', () => {
       outside: [],
       undecided: ['vite.config.ts', 'vitest.config.ts']
     })
+  })
+
+  describe('that a .gitignore negation re-includes and the policy ignores again', () => {
+    const planWith = async (root: string, ignore: string[]) =>
+      eslintPlan({
+        root,
+        policy: mergeLayers([
+          { source: 'repo', input: { ignore, rules: { '@typescript-eslint/no-floating-promises': 'error' } } }
+        ]),
+        biomeActive: false,
+        typescript: true,
+        pluginRoots: [pluginRoot]
+      })
+    const placed = async (ignore: string[]) => {
+      const root = rootConfigs(['src'], ['vite.config.ts', 'vitest.config.ts'])
+
+      write(root, { '.gitignore': '*.config.ts\n!vite.config.ts\n' })
+
+      const plan = await planWith(root, ignore)
+      const runner = new ESLint({ cwd: root, overrideConfigFile: true, overrideConfig: plan.config })
+
+      return {
+        projectService: plan.config.find(entry => entry.name === 'pawl/typescript')?.languageOptions,
+        eslintIgnores: await runner.isPathIgnored(join(root, 'vite.config.ts'))
+      }
+    }
+
+    it('are placed as ESLint reads the emitted ignores: the latest pattern decides', async () => {
+      const result = await placed(['*.config.ts'])
+
+      expect(result.eslintIgnores).toBe(true)
+      expect(result.projectService).toMatchObject({ parserOptions: { projectService: true } })
+    }, 60_000)
+
+    it('go to the default project when only the negation follows the ignore', async () => {
+      const result = await placed([])
+
+      expect(result.eslintIgnores).toBe(false)
+      expect(result.projectService).toMatchObject({
+        parserOptions: { projectService: { allowDefaultProject: ['vite.config.ts'] } }
+      })
+    }, 60_000)
   })
 
   describe('in a program too large to follow its imports', () => {

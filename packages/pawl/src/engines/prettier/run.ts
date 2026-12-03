@@ -2,7 +2,16 @@ import { listFiles } from '../../project/files.ts'
 import { makeIgnore, skippedFolders, toEslintIgnores } from '../../project/ignores.ts'
 import type { Finding } from '../../types.ts'
 import { toPosix } from '../../utils/fs.ts'
-import { binVersion, EngineError, type EngineRun, type RunOptions, resolveBin, runChunked, runNode } from '../engine.ts'
+import {
+  binVersion,
+  EngineError,
+  type EngineRun,
+  type RunOptions,
+  ranBefore,
+  resolveBin,
+  runChunked,
+  runNode
+} from '../engine.ts'
 
 const BIN = { packageName: 'prettier', bin: 'prettier', fallback: 'bin/prettier.cjs' }
 
@@ -202,7 +211,14 @@ export const runPrettier = async ({
 
   if (back.length === 0) return main
 
-  const again = await runChunked(back, `prettier ${mode}`, runWith(root, bin, mode, quiet, write))
+  let again: { findings: Finding[]; command: string }
+
+  try {
+    again = await runChunked(back, `prettier ${mode}`, runWith(root, bin, mode, quiet, write))
+  } catch (error) {
+    // The main run ended, and with --write its files are written: the failure says so.
+    throw error instanceof EngineError ? ranBefore(error, [main.command]) : error
+  }
 
   return { findings: [...main.findings, ...again.findings], command: main.command }
 }

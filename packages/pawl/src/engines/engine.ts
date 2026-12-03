@@ -257,13 +257,25 @@ export const runChunked = async <F>(
   const named = files ?? []
   const chunks = named.length > 0 ? chunkFiles(named) : [['.']]
   const runs: F[][] = []
+  // One run with its files, or several with a count.
+  const shownFor = (done: readonly (readonly string[])[]): string => {
+    const [only = []] = done
 
-  for (const chunk of chunks) runs.push(await run(chunk))
+    return `${shown} ${done.length === 1 ? only.join(' ') : `(${done.flat().length} files in ${done.length} runs)`}`
+  }
 
-  const [only = []] = chunks
-  const targets = chunks.length === 1 ? only.join(' ') : `(${named.length} files in ${chunks.length} runs)`
+  for (const [index, chunk] of chunks.entries()) {
+    try {
+      runs.push(await run(chunk))
+    } catch (error) {
+      // The chunks before it ran, and a fix wrote their files: the failure says so.
+      if (error instanceof EngineError && index > 0) throw ranBefore(error, [shownFor(chunks.slice(0, index))])
 
-  return { findings: runs.flat(), command: `${shown} ${targets}` }
+      throw error
+    }
+  }
+
+  return { findings: runs.flat(), command: shownFor(chunks) }
 }
 
 /** How many lines readReport tries. Each try reads the rest of the output, so they are counted. */
@@ -301,18 +313,42 @@ export class EngineError extends Error {
   readonly signal: string | undefined
   /** What the process wrote to stderr before a signal stopped it. */
   readonly stderr: string | undefined
+  /**
+   * The runs of the same engine that ended before this one failed, as a person would type them:
+   * the earlier chunks of a long file list. A fix has written their files.
+   */
+  readonly ran: readonly string[]
 
   constructor(
     message: string,
-    { command, cause, signal, stderr }: { command: string; cause?: unknown; signal?: string; stderr?: string }
+    {
+      command,
+      cause,
+      signal,
+      stderr,
+      ran = []
+    }: { command: string; cause?: unknown; signal?: string; stderr?: string; ran?: readonly string[] }
   ) {
     super(message, cause === undefined ? undefined : { cause })
     this.name = 'EngineError'
     this.command = command
     this.signal = signal
     this.stderr = stderr
+    this.ran = ran
   }
 }
+
+/** The same failure, with the runs that ended before it added in front of the ones it names. */
+export const ranBefore = (error: EngineError, ran: readonly string[]): EngineError =>
+  ran.length === 0
+    ? error
+    : new EngineError(error.message, {
+        command: error.command,
+        cause: error.cause,
+        ...(error.signal === undefined ? {} : { signal: error.signal }),
+        ...(error.stderr === undefined ? {} : { stderr: error.stderr }),
+        ran: [...ran, ...error.ran]
+      })
 
 /**
  * An engine's JSON report, or an EngineError that says why there is none. `valid` checks the

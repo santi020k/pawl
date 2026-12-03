@@ -12,12 +12,13 @@ import {
   changedSince,
   fileAt,
   listFiles,
+  policyListing,
   projectPath,
   SinceError,
   sinceBase,
   trailersSince
 } from '../project/files.ts'
-import { allIgnores, configIgnores, ignoreMatcher, skippedFolders } from '../project/ignores.ts'
+import { configIgnores, ignoreMatcher } from '../project/ignores.ts'
 import { idlePacksIssue } from '../project/toolset.ts'
 import { narrowWorkspaceTypes } from '../project/unbuilt.ts'
 import { runScans, scansReadIgnored } from '../scans/registry.ts'
@@ -278,11 +279,7 @@ export const check = async (options: CheckOptions): Promise<CheckResult> => {
   const ownIgnored = scanIgnores(root, policy, detection.ignores, scansReadIgnored)
   let cachedFiles: string[] | undefined
   // Under `gitignore: false` the engines check what git ignores too, so pawl lists it, past its own ignores.
-  const repoFiles = (): string[] =>
-    (cachedFiles ??= listFiles(
-      root,
-      policy.gitignore ? {} : { gitignored: true, skip: skippedFolders(allIgnores(root, policy, detection.ignores)) }
-    ))
+  const repoFiles = (): string[] => (cachedFiles ??= listFiles(root, policyListing(root, policy, detection.ignores)))
   const named = options.files ? namedScope(root, options.files, repoFiles) : gitScope(root, options, setup)
   const asked = options.scope === 'root' ? rootScope(named, repoFiles, detection.workspace.packages) : named
   const scoped = asked && {

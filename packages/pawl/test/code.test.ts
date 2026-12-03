@@ -54,6 +54,23 @@ describe('the module strings of a file', () => {
     expect(kept(text)).toContain(specifier)
   })
 
+  it.each([
+    ["registry.import('@a/core')\n"],
+    ["registry?.import('@a/core')\n"],
+    ["registry. /* c */ require('@a/core')\n"],
+    ["Array.from('@a/core')\n"]
+  ])('are not what a method named import, require or from takes: %s', text => {
+    expect(kept(text)).not.toContain('@a/core')
+  })
+
+  it.each([
+    ["const all = [...require('@a/core')]\n"],
+    ["import x = require('@a/core')\n"],
+    ["const core = await import('@a/core')\n"]
+  ])('are what a real import() or require() takes: %s', text => {
+    expect(kept(text)).toContain('@a/core')
+  })
+
   it('are no other strings', () => {
     expect(kept('const fixture = "import { x } from \'@a/core\'"\n')).not.toContain('@a/core')
     expect(kept("const label = 'from'\nconst other = '@a/core'\n")).not.toContain('@a/core')

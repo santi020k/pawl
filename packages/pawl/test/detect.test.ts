@@ -363,6 +363,14 @@ suite('detect', () => {
     expect(importsNodeTest(`// import { test } from 'node:test'${end}export const x = 1${end}`)).toBe(false)
   })
 
+  it.each([
+    ["import { vi } from 'vitest'\nmock.require('node:test')\n"],
+    ["import { vi } from 'vitest'\nmock?.require('node:test')\n"],
+    ["import { vi } from 'vitest'\nloader.import('node:test')\n"]
+  ])('does not take a method named require or import for an import of node:test: %s', suite => {
+    expect(importsNodeTest(suite, 'example.test.ts')).toBe(false)
+  })
+
   it('does not take a regular expression after the head of an if for an import of node:test', () => {
     expect(
       importsNodeTest("import {it} from 'vitest'; if (ready) /require('node:test')/.test(text)", 'example.test.ts')

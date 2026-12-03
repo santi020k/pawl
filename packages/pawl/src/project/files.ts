@@ -6,8 +6,9 @@
 import { execFileSync } from 'node:child_process'
 import { readdirSync, realpathSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import type { Policy } from '../types.ts'
 import { isFile, toPosix } from '../utils/fs.ts'
-import { ALWAYS_IGNORED, WALK_SKIP } from './ignores.ts'
+import { ALWAYS_IGNORED, allIgnores, skippedFolders, WALK_SKIP } from './ignores.ts'
 
 const realpath = (path: string): string => {
   try {
@@ -200,6 +201,17 @@ export interface ListOptions {
   /** A folder, as a project path, not to enter while listing ignored files: one the policy ignores. */
   skip?: (folder: string) => boolean
 }
+
+/**
+ * How a check lists the project's files under its policy: under `gitignore: false` the engines check
+ * what the .gitignore lists too, so the list takes it in, past the folders the policy ignores.
+ */
+export const policyListing = (
+  root: string,
+  policy: Pick<Policy, 'defaultIgnores' | 'gitignore' | 'ignore'>,
+  detected: readonly string[] = []
+): ListOptions =>
+  policy.gitignore ? {} : { gitignored: true, skip: skippedFolders(allIgnores(root, policy, detected)) }
 
 /** Every project file: what git tracks or would track, else a directory walk. */
 export const listFiles = (root: string, { gitignored = false, skip }: ListOptions = {}): string[] => {

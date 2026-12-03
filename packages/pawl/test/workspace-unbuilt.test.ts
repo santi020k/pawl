@@ -1087,6 +1087,38 @@ describe('a check of part of a workspace', () => {
   })
 })
 
+describe('a method named import, require or from', () => {
+  const core = { 'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT } }
+  const scan = (source: string) => {
+    const root = pair({ ...core, 'packages/app/src/a.ts': source })
+
+    return { whole: both(root), narrowed: reachedBoth(root, ['packages/app/src/a.ts']) }
+  }
+  const none = { whole: same([]), narrowed: { fallback: [], typescript: [] } }
+  const reached = {
+    whole: same([['@a/core', ['@a/core']]]),
+    narrowed: { fallback: ['@a/core'], typescript: ['@a/core'] }
+  }
+
+  it.each([
+    ["const registry = { import(name: string) { return name } }\nexport const r = registry.import('@a/core')\n"],
+    [
+      "declare const registry: { import(name: string): string } | undefined\nexport const r = registry?.import('@a/core')\n"
+    ],
+    ["declare const mock: { require(name: string): unknown }\nexport const r = mock. /* c */ require('@a/core')\n"],
+    ["export const letters = Array.from('@a/core')\n"]
+  ])('imports no module: %s', source => {
+    expect(scan(source)).toEqual(none)
+  })
+
+  it.each([
+    ["export const load = () => import('@a/core')\n"],
+    ["import core = require('@a/core')\n\nexport const y = core\n"]
+  ])('leaves a real import() or require() an import: %s', source => {
+    expect(scan(source)).toEqual(reached)
+  })
+})
+
 describe('comments and template literals', () => {
   const unbuiltCore = { 'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT } }
 
@@ -1395,6 +1427,63 @@ describe('files the engines ignore', () => {
     write(root, { 'pawl.config.json': { engine: 'eslint', formatter: 'biome' } })
 
     expect(eslintEngine.inspect(await loadProject(root)).issues.map(issue => issue.code)).toEqual(['workspace-unbuilt'])
+  })
+})
+
+describe('a consumer the .gitignore lists', () => {
+  // packages/app/src/ignored.ts, which git ignores, is the only file that imports the unbuilt @a/core.
+  const root = (config: object): string => {
+    const at = pair(
+      {
+        'package.json': { name: 'root', private: true, type: 'module' },
+        'pnpm-workspace.yaml': 'packages:\n  - packages/*\n',
+        'pawl.config.json': { engine: 'eslint', formatter: 'biome', ...config },
+        '.gitignore': 'packages/app/src/ignored.ts\n',
+        'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT },
+        'packages/app/src/a.ts': 'export const y = 1\n',
+        'packages/app/src/ignored.ts': "import { x } from '@a/core'\n\nexport const z = x\n"
+      },
+      LINKED
+    )
+
+    for (const args of [
+      ['init', '-q', '-b', 'main'],
+      ['add', '-A']
+    ]) {
+      const result = spawnSync('git', args, { cwd: at, encoding: 'utf8' })
+
+      expect(result.status, result.stderr).toBe(0)
+    }
+
+    return at
+  }
+
+  it('is scanned when the scan lists what git ignores, by either resolver', () => {
+    const at = root({})
+    const scan = (typescript: null | undefined, listing: { gitignored?: boolean }) =>
+      summary(unbuiltWorkspacePackages(at, PACKAGES, typescript, undefined, { listing }))
+    const fallback = [scan(null, {}), scan(null, { gitignored: true })]
+
+    linkTypescript(at)
+
+    const typescript = [scan(undefined, {}), scan(undefined, { gitignored: true })]
+    const expected = [[], [['@a/core', ['@a/core']]]]
+
+    expect({ fallback, typescript }).toEqual({ fallback: expected, typescript: expected })
+  })
+
+  it('stops ESLint under gitignore: false, and only then', async () => {
+    const inspect = async (config: object): Promise<string[]> => {
+      const at = root(config)
+
+      link(at, { eslint: true })
+      linkTypescript(at)
+
+      return eslintEngine.inspect(await loadProject(at)).issues.map(issue => issue.code)
+    }
+
+    expect(await inspect({ gitignore: false })).toEqual(['workspace-unbuilt'])
+    expect(await inspect({})).toEqual([])
   })
 })
 

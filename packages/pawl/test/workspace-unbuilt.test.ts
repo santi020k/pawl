@@ -2155,3 +2155,16 @@ describe('the typesVersions of a folder a relative import names', () => {
     expect({ fallback: scan(null), typescript: scan(undefined) }).toEqual(same([['@a/core', ['@a/core']]]))
   })
 })
+
+describe('a division by a postfix operator', () => {
+  it('leaves an import later on its line to the scan, after ++ or a non-null assertion', () => {
+    const root = pair({
+      'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT },
+      'packages/app/src/a.ts':
+        "let count = 4\nexport const half = count++ / 2; export const core = import('@a/core')\n" +
+        "const value: number | undefined = 4\nexport const third = value! / 3; export const again = import('@a/core')\n"
+    })
+
+    expect(reachedBoth(root, ['packages/app/src/a.ts'])).toEqual({ fallback: ['@a/core'], typescript: ['@a/core'] })
+  })
+})

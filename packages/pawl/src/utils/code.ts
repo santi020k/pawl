@@ -132,7 +132,8 @@ export const codeOf = (
   // the parameters of a function or a method, and `arrow` when it may hold an arrow function's, so
   // that a `:` after its `)` starts a return type. A `{` is marked `members` when it holds the
   // members of an interface, a class or an object type, whose `:` gives a member its type.
-  const brackets: ('control' | 'function' | 'arrow' | 'members' | '(' | '[' | '{')[] = []
+  // Inside a type, `<` opens type arguments or parameters too, so a `,` or `=` in them stays in it.
+  const brackets: ('control' | 'function' | 'arrow' | 'members' | '(' | '[' | '{' | '<')[] = []
   // The depth of brackets at which an `interface` or a `class` waits for the `{` of its body.
   let bodyHead: number | undefined
   // A member of the innermost `members` brace has an initializer, as `x = ready ? a : b` in a class.
@@ -144,10 +145,11 @@ export const codeOf = (
   let typeKeyword = false
   let aliasNamed = false
   let returnNext: 'function' | 'arrow' | undefined
-  // The type being read, of an alias or a return, with the depth of brackets it is read at: no `<`
-  // in it starts JSX, as in `type Identity = <T>(value: T) => T`. A line ends after a whole type at
+  // The type being read, of an alias, an annotation or a return, with the depth of brackets it is
+  // read at: no `<` in it, at any depth, starts JSX, as in `type Identity = <T>(value: T) => T` or
+  // `let all: Array<<T>(value: T) => T>`. It ends only at its own depth. A line ends after a whole type at
   // its depth, and the next line decides whether the type goes on.
-  let typed: { depth: number; kind: 'alias' | 'function' | 'arrow' } | undefined
+  let typed: { depth: number; kind: 'alias' | 'annotation' | 'function' | 'arrow' } | undefined
   let typeBreak = false
   const token = (value: string): void => {
     beforeLast = last
@@ -188,8 +190,18 @@ export const codeOf = (
   }
   // One punctuation character of code, kept track of: the brackets it opens and closes, and the
   // start and end of a type it marks.
-  const punctuation = (char: string): void => {
-    if (char === '(') {
+  const punctuation = (char: string, next: string | undefined): void => {
+    // An annotation's type ends at its own depth at a `,` or an `=` that is no `=>`, as the next
+    // parameter or an initializer starts.
+    if (typed?.kind === 'annotation' && typedHere() && (char === ',' || (char === '=' && next !== '>'))) {
+      typed = undefined
+    }
+
+    if (char === '<' && typed !== undefined) {
+      brackets.push('<')
+    } else if (char === '>' && last !== '=' && brackets.at(-1) === '<') {
+      brackets.pop()
+    } else if (char === '(') {
       const name = WORD.test(last.at(-1) ?? '') && !REGEX_KEYWORDS.has(last)
 
       if ((CONTROL.has(last) && beforeLast !== '.') || (last === 'await' && beforeLast === 'for')) {
@@ -210,7 +222,7 @@ export const codeOf = (
       if (typed?.kind !== 'alias' && typedHere() && typeWhole()) typed = undefined
 
       // The body of an interface or a class, or an object type after an annotation's `:`.
-      const members = bodyHead === brackets.length || typeNext
+      const members = bodyHead === brackets.length || typeNext || typed !== undefined
 
       if (bodyHead === brackets.length) bodyHead = undefined
 
@@ -218,6 +230,9 @@ export const codeOf = (
 
       if (members) initializer = false
     } else if (char === ')' || char === ']' || char === '}') {
+      // A `<` a type left open, as a misread comparison would, closes with the bracket around it.
+      while (brackets.at(-1) === '<') brackets.pop()
+
       const opened = brackets.pop()
 
       if (typed !== undefined && brackets.length < typed.depth) typed = undefined
@@ -267,6 +282,7 @@ export const codeOf = (
       typeNext = annotation
 
       if (returns !== undefined) typed = { depth: brackets.length, kind: returns }
+      else if (annotation && typed === undefined) typed = { depth: brackets.length, kind: 'annotation' }
 
       return
     }
@@ -612,7 +628,7 @@ export const codeOf = (
           // A line that ends after a whole value ends a class field's initializer.
           if (brackets.at(-1) === 'members' && typeWhole()) initializer = false
         } else if (!/\s/.test(char)) {
-          punctuation(char)
+          punctuation(char, next)
         }
 
         index++

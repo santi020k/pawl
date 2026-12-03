@@ -473,3 +473,44 @@ describe('type arguments after a tag name and trivia', () => {
     }
   )
 })
+
+describe('nested types in a .tsx file', () => {
+  const jsx = (text: string): string => codeOf(text, { jsx: true })
+  const after = "export const load = () => import('@a/core')\n"
+
+  it.each([
+    'export let callbacks: Array<<T>(value: T) => T>;\n',
+    'let byName: Map<string, <T>() => T>\n',
+    'let later: Promise<Array<<T>(x: T) => T>>\n',
+    'let box: { a: Array<<T>() => T> }\n',
+    'function use(all: Map<string, <T>() => T>, other: Array<<T>(x: T) => T>) {}\n',
+    'type Pairs = [Array<<T>() => T>, { b: Set<<U>(u: U) => U> }]\n',
+    'interface Store { all: Record<string, Array<<T>(x: T) => T>> }\n',
+    'function make(): Promise<Array<<T>(x: T) => T>> { return load() }\n'
+  ])('have no JSX at any depth, and code after them stays: %j', head => {
+    const text = `${head}${after}`
+
+    expect(jsx(text)).toBe(text)
+  })
+
+  it.each([
+    "let view: View = <T>require('x')</T>\n",
+    "let all: Array<string> = [], view = <T>require('x')</T>\n",
+    "function use(a: Map<string, number>, b = <T>require('x')</T>) {}\n",
+    "const handler = (a: Array<number>) => <T>require('x')</T>\n",
+    "let count: number\nconst view = <T>require('x')</T>\n"
+  ])('end at their own depth, so JSX after them is read: %j', text => {
+    expect(jsx(text)).not.toContain("require('x')")
+  })
+
+  it.each(['let a:Array<', 'let a:Array<<T>()=>T>', 'let a:b<c,', 'let a:(<', 'f(a:<,)'])(
+    'are read in linear time: %j',
+    unit => {
+      const text = unit.repeat(200_000)
+      const started = performance.now()
+
+      expect(codeOf(text, { jsx: true })).toHaveLength(text.length)
+      expect(performance.now() - started).toBeLessThan(2000)
+    }
+  )
+})

@@ -7,6 +7,7 @@ import { resolvePolicy } from '../src/policy/load.ts'
 import { makeIgnore } from '../src/project/ignores.ts'
 import { MIGRATION_REPORT } from '../src/setup/migrate/migration.ts'
 import { planMigrate } from '../src/setup/migrate/plan.ts'
+import { keptIgnores } from '../src/setup/migrate/read.ts'
 import { describeMigration } from '../src/setup/migrate/report.ts'
 import { readMigrationScopes } from '../src/setup/migrate/scopes.ts'
 import { applyPlan } from '../src/setup/plan.ts'
@@ -114,6 +115,98 @@ describe('migration from workspace projects', { timeout: 60_000 }, () => {
     }
 
     expect(skipped('apps/api/generated.js')).toBe(false)
+  })
+
+  it('keeps a re-inclusion after the ignore it takes a file back from, written from the base path', async () => {
+    const root = fixture(
+      `export default [
+  { rules: { 'no-debugger': 'error' } },
+  { name: 'web/ignores', basePath: 'apps/web', ignores: ['generated/**/*', '!generated/keep.js'] }
+]
+`,
+      {
+        'apps/web/generated/out.js': 'export const out = 1\n',
+        'apps/web/generated/keep.js': 'export const keep = 1\n'
+      }
+    )
+    const { before, after, migration } = await migrate(root)
+    const ignore = migration.policy.ignore ?? []
+
+    expect(ignore).toEqual(['apps/web/generated/**/*', '!apps/web/generated/keep.js'])
+
+    const skipped = makeIgnore(ignore)
+
+    for (const file of ['apps/web/generated/out.js', 'apps/web/generated/keep.js', 'apps/web/index.js']) {
+      const ignored = await before.isPathIgnored(join(root, file))
+
+      expect(skipped(file), file).toBe(ignored)
+      expect(await after.isPathIgnored(join(root, file)), file).toBe(ignored)
+    }
+
+    expect(await before.isPathIgnored(join(root, 'apps/web/generated/keep.js'))).toBe(false)
+  })
+
+  it('keeps an ignore list with re-inclusions in order, and only the last copy of a repeated pattern', () => {
+    expect(keptIgnores(['generated/**/*', '!generated/keep.js', 'dist/**'])).toEqual([
+      'generated/**/*',
+      '!generated/keep.js',
+      'dist/**'
+    ])
+    // The second `generated/**/*` skips keep.js again, so it stays after the re-inclusion.
+    expect(keptIgnores(['generated/**/*', '!generated/keep.js', 'generated/**/*', '', '!'])).toEqual([
+      '!generated/keep.js',
+      'generated/**/*'
+    ])
+    // Without a re-inclusion the list is pruned as before.
+    expect(keptIgnores(['generated/**', '**/dist'])).toEqual(['generated'])
+  })
+
+  it('takes a file back only where ESLint does, which looks inside no folder it skips', async () => {
+    const root = fixture(
+      `export default [
+  { rules: { 'no-debugger': 'error' } },
+  { ignores: ['vendor/**', '!vendor/own.js', 'lib/**/*', '!lib/own.js', '!lib/deep/own.js', 'out/', '!out/own.js'] }
+]
+`,
+      {
+        'vendor/lib.js': 'export const lib = 1\n',
+        'vendor/own.js': 'export const own = 1\n',
+        'lib/other.js': 'export const other = 1\n',
+        'lib/own.js': 'export const own = 1\n',
+        'lib/deep/own.js': 'export const own = 1\n',
+        'out/own.js': 'export const own = 1\n'
+      }
+    )
+    const { before, migration } = await migrate(root)
+    const skipped = makeIgnore(migration.policy.ignore ?? [])
+
+    // `vendor/**`, `out/` and `lib/**/*` skip those folders and `lib/deep` itself, so ESLint takes
+    // back only `lib/own.js`, and the policy keeps only that re-inclusion.
+    expect(migration.policy.ignore).toEqual(['vendor/**', 'lib/**/*', '!lib/own.js', 'out/**'])
+    expect(migration.notes.join('\n')).not.toContain('re-inclusion')
+
+    for (const file of [
+      'vendor/lib.js',
+      'vendor/own.js',
+      'lib/other.js',
+      'lib/own.js',
+      'lib/deep/own.js',
+      'out/own.js',
+      'src/index.js'
+    ])
+      expect(skipped(file), file).toBe(await before.isPathIgnored(join(root, file)))
+  })
+
+  it('keeps a re-inclusion whose folders are a glob and says it may check more files', async () => {
+    const root = fixture(`export default [
+  { rules: { 'no-debugger': 'error' } },
+  { ignores: ['generated/**/*', '!**/keep.js'] }
+]
+`)
+    const migration = await planMigrate({ root })
+
+    expect(migration.policy.ignore).toEqual(['generated/**/*', '!**/keep.js'])
+    expect(migration.notes.join('\n')).toContain('1 ignore re-inclusion whose folders are a glob (!**/keep.js)')
   })
 
   it('keeps only what a workspace changes when it repeats the root entries', async () => {

@@ -94,6 +94,8 @@ Once the shared config is gone your project needs those plugins itself. `migrate
 
 The ignore patterns of your config are carried over, from a JavaScript or a TypeScript config. A pattern pawl already skips by default is left out, also when it is repeated for each workspace, as in `packages/a/**/dist`. A path of your own, such as `apps/web/public/archive`, is kept.
 
+A list with `!` patterns keeps its order and its patterns as written, so `generated/**/*` and then `!generated/keep.js` still checks `keep.js`. ESLint looks inside no folder it skips, so a re-inclusion after `vendor/**` or `vendor/` takes nothing back and is left out. One whose folders are a glob, such as `!**/keep.js`, is kept, and `migrate` says pawl may now check files ESLint didn't.
+
 ## Onto a company policy
 
 ```sh

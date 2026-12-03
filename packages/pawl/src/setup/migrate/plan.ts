@@ -542,7 +542,8 @@ export const planMigrate = async ({
     )
   }
 
-  const read = source.legacy ? readLegacyIgnores(root) : await readIgnores(source.path)
+  const unsureIgnores: string[] = []
+  const read = source.legacy ? readLegacyIgnores(root) : await readIgnores(source.path, unsureIgnores)
   /** The policy it extends does not skip this already. */
   const fresh = (pattern: string): boolean => !basePolicy.ignore.includes(pattern)
   const ignore = read && policyIgnores(root, read.filter(fresh), notes).filter(fresh)
@@ -555,6 +556,11 @@ export const planMigrate = async ({
       ? { rules: Object.fromEntries(Object.entries(rules).sort(([a], [b]) => a.localeCompare(b))) }
       : {})
   }
+
+  if (unsureIgnores.length > 0)
+    notes.push(
+      `Kept ${plural(unsureIgnores.length, 'ignore re-inclusion')} whose folders are a glob (${unsureIgnores.join(', ')}). ESLint takes no file back from a folder an earlier pattern skips, so pawl may now check files ESLint did not. Check them.`
+    )
 
   if (ignore === undefined)
     notes.push(

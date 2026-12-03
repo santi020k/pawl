@@ -1136,6 +1136,40 @@ describe('root config files that no tsconfig includes', () => {
     expect(outsideTsconfigSync(root)).toEqual(VITEST_OUTSIDE)
   })
 
+  it('leave out a config an installed package re-exports in its declarations', async () => {
+    const wrapped = (files: Record<string, string | object>): string => {
+      const root = rootConfigs(['src'], ['vite.config.ts', 'vitest.config.ts'])
+
+      write(root, {
+        'tsconfig.json': { compilerOptions: { strict: true, noEmit: true, module: 'preserve' }, include: ['src'] },
+        'src/index.ts': "export * from 'wrapper'\n",
+        'vite.config.ts': 'export const plugins: string[] = []\n',
+        'node_modules/wrapper/package.json': { name: 'wrapper', version: '1.0.0', main: 'index.js' },
+        ...files
+      })
+
+      return root
+    }
+    const declared = wrapped({
+      'node_modules/wrapper/package.json': { name: 'wrapper', version: '1.0.0', types: 'index.d.ts' },
+      'node_modules/wrapper/index.d.ts': "export * from '../../vite.config.js'\n"
+    })
+
+    expect(await outsideTsconfig(declared, [pluginRoot])).toEqual(VITEST_OUTSIDE)
+
+    linkTypescript(declared)
+
+    expect(outsideTsconfigSync(declared)).toEqual(VITEST_OUTSIDE)
+
+    // TypeScript takes in no JavaScript from node_modules, so a re-export there reaches nothing.
+    const untyped = wrapped({ 'node_modules/wrapper/index.js': "export * from '../../vite.config.js'\n" })
+
+    expect(await outsideTsconfig(untyped, [pluginRoot])).toEqual({
+      outside: ['vite.config.ts', 'vitest.config.ts'],
+      undecided: []
+    })
+  })
+
   it('follow imports in the mode TypeScript uses, as a # import under an import condition', async () => {
     const root = rootConfigs(['src'], ['vite.config.ts', 'vitest.config.ts'])
 

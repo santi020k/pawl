@@ -139,6 +139,38 @@ const exportTargets = (value: unknown, conditions: Set<string>, version: string,
   )
 }
 
+/**
+ * What an `exports` or `imports` entry gives an import under its conditions, as TypeScript and Node
+ * read it: the first condition that matches, in the order of the object, decides, and `null` there
+ * means the subpath is not exported; an array gives a target when any entry does. `none` when no
+ * condition matches.
+ */
+const exportOutcome = (
+  value: unknown,
+  conditions: Set<string>,
+  version: string,
+  depth = 0
+): 'target' | 'null' | 'none' => {
+  if (depth > MAX_EXPORTS_DEPTH) return 'none'
+  if (value === null) return 'null'
+  if (typeof value === 'string') return 'target'
+  if (Array.isArray(value))
+    return value.some(entry => exportOutcome(entry, conditions, version, depth + 1) === 'target') ? 'target' : 'none'
+  if (!isRecord(value)) return 'none'
+
+  for (const [key, entry] of Object.entries(value)) {
+    const matches =
+      key === 'types' ||
+      (key.startsWith('types@') && rangeApplies(key.slice('types@'.length), version)) ||
+      conditions.has(key)
+    const outcome = matches ? exportOutcome(entry, conditions, version, depth + 1) : 'none'
+
+    if (outcome !== 'none') return outcome
+  }
+
+  return 'none'
+}
+
 /** Every file an `exports` entry can lead to, under any condition. */
 const exportLeaves = (value: unknown, depth = 0): string[] => {
   if (depth > MAX_EXPORTS_DEPTH) return []
@@ -1238,7 +1270,7 @@ const buildWouldFix = (
   !resolves(ctx, file, specifier, usage, reference) &&
   // Kept per import with the answer, so this reads it again from there.
   resolution(ctx, file, specifier, usage, reference).installedCopy !== true &&
-  buildFixes(ctx, workspace, name, specifier)
+  buildFixes(ctx, file, { specifier, usage }, name, workspace)
 
 /**
  * Whether an import of a workspace package finds what TypeScript reads its types from (see
@@ -1664,12 +1696,31 @@ const missingTypes = (ctx: Context, workspace: Workspace): string[] =>
  * whose types are all there, is not something a build is known to fix, and TypeScript reports it
  * itself.
  */
-const buildFixes = (ctx: Context, workspace: Workspace, name: string, specifier: string): boolean => {
-  if (missingTypes(ctx, workspace).length > 0) return true
-
+const buildFixes = (
+  ctx: Context,
+  file: string,
+  { specifier, usage }: Import,
+  name: string,
+  workspace: Workspace
+): boolean => {
   const { manifest } = workspace
   const exports = exportsOf(manifest)
   const subpath = subpathOf(name, specifier)
+  const path = join(ctx.root, file)
+  const config = ctx.config(path)
+  const resolution = ctx.resolution(config)
+
+  // A subpath the package does not export to this import, or exports as null, no build makes
+  // available, whatever declaration of another entry it is missing.
+  if (resolution.packageExports && exports !== undefined) {
+    const entry = exportEntry(exports, subpath)
+    const parsed = ctx.parsed(config)
+    const conditions = conditionsFor(resolution, parsed.kind, isEsm(ctx, parsed, path, usage))
+
+    if (entry === undefined || exportOutcome(entry.value, conditions, ctx.version) !== 'target') return false
+  }
+
+  if (missingTypes(ctx, workspace).length > 0) return true
 
   if (exports === undefined) return typesVersionsTargets(manifest, subpath, ctx.version) !== undefined
 

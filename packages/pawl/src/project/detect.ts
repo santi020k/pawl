@@ -17,7 +17,7 @@ import {
   PRETTIER_CONFIG_FILES,
   TSCONFIG_FILES
 } from './config-files.ts'
-import { isGitRepo, listFiles } from './files.ts'
+import { isGitRepo, type ListOptions, listFiles, policyListing } from './files.ts'
 import { expandBraces, ignoreMatcher, makeIgnore, WALK_SKIP } from './ignores.ts'
 import {
   isBuildFolder,
@@ -514,9 +514,12 @@ export const importsNodeTest = (source: string, file = ''): boolean =>
   // node:test file, as a fixture does, is no import.
   fileImports(source, file).modules.some(({ specifier }) => specifier === 'node:test')
 
-/** The test files that run on Node's own test runner, found by what they import. */
-const findNodeTests = (root: string, skipped: (file: string) => boolean): string[] =>
-  listFiles(root)
+/**
+ * The test files that run on Node's own test runner, found by what they import, among the files the
+ * check lists under the policy (see `policyListing`): under `gitignore: false`, what git ignores too.
+ */
+const findNodeTests = (root: string, skipped: (file: string) => boolean, listing: ListOptions): string[] =>
+  listFiles(root, listing)
     .filter(file => SCRIPT_FILE.test(file) && TEST_PATH.test(file) && !skipped(file))
     .filter(file => {
       try {
@@ -549,11 +552,12 @@ export const detect = (root: string, options: DetectOptions = {}): Detection => 
   const excluded: Detectable[] = enabled ? [...(options.detect?.exclude ?? [])] : [...DETECTABLE]
   const keep = (frameworks: Framework[]): Framework[] => frameworks.filter(framework => !excluded.includes(framework))
   const probe: Probe = enabled ? probeFiles(root) : { formats: new Set(), astro: false, markers: [] }
-  const skipped = ignoreMatcher(root, {
+  const ignorePolicy = {
     defaultIgnores: options.defaultIgnores ?? true,
     gitignore: options.gitignore ?? true,
     ignore: options.ignore ?? []
-  })
+  }
+  const skipped = ignoreMatcher(root, ignorePolicy)
   // A project the repo ignores is generated, such as the ios and android folders of an Expo prebuild.
   const languages = languageProjects(root, probe.markers).filter(
     project => !excluded.includes(project.language) && (project.dir === '' || !skipped(project.dir))
@@ -603,7 +607,10 @@ export const detect = (root: string, options: DetectOptions = {}): Detection => 
     ignores: languageIgnores(languages),
     excluded,
     // Only a repo with another test runner needs to know: the files are then kept from its rules.
-    nodeTests: enabled && TEST_RUNNER_PACKAGES.some(name => dependencies.has(name)) ? findNodeTests(root, skipped) : [],
+    nodeTests:
+      enabled && TEST_RUNNER_PACKAGES.some(name => dependencies.has(name))
+        ? findNodeTests(root, skipped, policyListing(root, ignorePolicy, languageIgnores(languages)))
+        : [],
     tools
   }
 }

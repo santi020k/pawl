@@ -155,6 +155,20 @@ describe('pawl doctor, with Oxlint', () => {
 })
 
 describe('pawl doctor', () => {
+  it('finds the example of such a pattern among the files the .gitignore lists under gitignore: false', async () => {
+    const root = await ready({
+      'pawl.config.json': { gitignore: false, ignore: ['legacy/v[0-9]'] },
+      '.gitignore': 'legacy/\n',
+      'legacy/v1/a.js': 'export const a = 1\n'
+    })
+    const git = spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: root, encoding: 'utf8' })
+
+    expect(git.status, git.stderr).toBe(0)
+    expect((await doctor(root)).problems).toContain(
+      '"legacy/v[0-9]" in ignore matches no file: pawl reads brackets as the characters themselves. As a character class it would match legacy/v1/a.js, so list the paths it should match instead.'
+    )
+  })
+
   it('names a pattern whose brackets match no file, but would as a character class', async () => {
     const root = await ready({
       'pawl.config.json': {

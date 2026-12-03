@@ -11,7 +11,7 @@ head: [{ tag: title, content: "CI and hooks: GitHub Actions and pre-commit | paw
 pawl check --ci
 ```
 
-`--ci` also fails when the setup has drifted from the policy, for example when someone edited `biome.json` by hand instead of changing the policy and running `pawl sync`. It is on automatically when the `CI` environment variable is set, which CI services do: `true`, `1` and any other value count, except an empty one, `0` and `false`.
+`--ci` also fails when the setup has drifted from the policy, for example when someone edited `biome.json` by hand instead of changing the policy and running `pawl sync`. A config file that only a pawl update made stale does not fail it: it is [`config-outdated`](/guide/troubleshooting/#a-config-file-is-outdated), a warning until you run `pawl sync`. It is on automatically when the `CI` environment variable is set, which CI services do: `true`, `1` and any other value count, except an empty one, `0` and `false`.
 
 | Exit code | Meaning                                                                                       |
 | --------- | --------------------------------------------------------------------------------------------- |

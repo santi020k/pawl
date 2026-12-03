@@ -14,6 +14,7 @@
 import { existsSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, posix, resolve } from 'node:path'
 import { BASELINE_FILE } from '../check/baseline.ts'
+import { GENERATED_FILE } from '../engines/generated.ts'
 import {
   BIOME_CONFIG_FILES,
   ESLINT_CONFIG_FILES,
@@ -140,7 +141,13 @@ const BASELINE_FOLDER = posix.dirname(BASELINE_FILE)
 
 const isBaseline = (path: string): boolean => path === BASELINE_FILE || path.endsWith(`/${BASELINE_FILE}`)
 
-const guarded = (path: string): boolean => isBaseline(path) || GUARDED.has(posix.basename(path))
+/**
+ * The record of what `pawl sync` wrote. A config file still as it records passes a pawl update, so
+ * a change to the record can make an edited config file pass the check in CI.
+ */
+const isGenerated = (path: string): boolean => path === GENERATED_FILE || path.endsWith(`/${GENERATED_FILE}`)
+
+const guarded = (path: string): boolean => isBaseline(path) || isGenerated(path) || GUARDED.has(posix.basename(path))
 
 /** A path as a POSIX shell or PowerShell on Windows names it, with forward slashes. */
 const slashes = (path: string): string => path.replaceAll('\\', '/')
@@ -335,7 +342,9 @@ const coveredBy = (top: string, base: string, pathspec: string): string[] => {
 
   const baseline = join(top, BASELINE_FILE)
   const holdsBaseline = projectPath(dir, baseline) !== undefined
-  const candidates = [BASELINE_FILE, ...GUARDED].map(file => join(dir, file)).filter(file => existsSync(file))
+  const candidates = [BASELINE_FILE, GENERATED_FILE, ...GUARDED]
+    .map(file => join(dir, file))
+    .filter(file => existsSync(file))
 
   return holdsBaseline ? [baseline, ...candidates] : candidates
 }

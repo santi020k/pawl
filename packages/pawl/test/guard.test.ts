@@ -51,6 +51,21 @@ describe('the guard before an agent tool runs', () => {
       expect(decision(decide(root, claude('Bash', { command }))), command).toBe('ask')
   })
 
+  it('asks before the record of what sync wrote changes, which decides whether an edited config passes', () => {
+    for (const file of ['.pawl/generated.json', `${root}/.pawl/generated.json`]) {
+      expect(decision(decide(root, claude('Write', { file_path: file, content: '{}' }))), file).toBe('ask')
+    }
+
+    for (const command of [
+      'echo "{}" > .pawl/generated.json',
+      'cp /tmp/generated.json .pawl/',
+      'git checkout main -- .pawl/generated.json'
+    ])
+      expect(decision(decide(root, claude('Bash', { command }))), command).toBe('ask')
+
+    expect(decide(root, claude('Bash', { command: 'cat .pawl/generated.json' }))).toEqual({})
+  })
+
   it('lets everything else through without a word', () => {
     expect(decide(root, claude('Edit', { file_path: 'src/index.ts' }))).toEqual({})
     expect(decide(root, claude('Bash', { command: 'cat .pawl/baseline.json && npx --no pawl check' }))).toEqual({})

@@ -16,12 +16,14 @@ import { writeText } from '../utils/fs.ts'
 import { plural } from '../utils/text.ts'
 import { PACKAGE_NAME } from '../version.ts'
 import { planEngineConfigs } from './engine-configs.ts'
+import { planRecord } from './generated.ts'
 import { installCommand, listed, missingPlugins } from './install.ts'
 import { planAgents, planEditor, planHook, planScripts, planTurboTasks, planWorkflow } from './integrations.ts'
 import {
   assertPacks,
   describeActions,
   legacyNote,
+  type PlannedWrite,
   planBackupsIgnore,
   planPolicyFile,
   type SetupAction,
@@ -74,6 +76,11 @@ export interface InitPlan extends SetupPlan {
   /** The linters that will run, the main one first. */
   engines: EngineName[]
   formatter: FormatterName
+  /**
+   * How `.pawl/generated.json`, the record of what init wrote, changes, or undefined when it stays
+   * as it is. Init writes it after the install, with `recordGenerated`.
+   */
+  record: PlannedWrite | undefined
 }
 
 interface Choice {
@@ -254,7 +261,8 @@ export const planInit = async (options: InitOptions): Promise<InitPlan> => {
 
   assertPacks(requested)
 
-  const { policy: loaded, detection } = await loadProject(root)
+  const project = await loadProject(root)
+  const { policy: loaded, detection } = project
   const { tools } = detection
   const choice = chooseTools(options, detection, loaded)
   const { linter, formatter } = choice
@@ -273,14 +281,19 @@ export const planInit = async (options: InitOptions): Promise<InitPlan> => {
   else if (baseline) notes.push(`After setup, record existing findings in ${BASELINE_FILE}.`)
   else notes.push('No baseline will be recorded. Existing findings remain visible to "pawl check".')
 
-  const actions: (SetupAction | undefined)[] = [
-    planPolicyFile(root, pinned, notes),
-    ...planEngineConfigs(root, policy, detection, choice, notes, {
-      updatePrettier: false,
-      adding: choice.typeAware ? [TYPE_AWARE_PACKAGE] : []
-    }),
-    planBackupsIgnore(root, detection.git, notes)
-  ]
+  const policyFile = planPolicyFile(root, pinned, notes)
+  const configs = planEngineConfigs(root, policy, detection, choice, notes, {
+    updatePrettier: false,
+    adding: choice.typeAware ? [TYPE_AWARE_PACKAGE] : []
+  })
+  const ignore = planBackupsIgnore(root, detection.git, notes)
+  const actions: (SetupAction | undefined)[] = [policyFile, ...configs, ignore]
+  // The policy file and the .gitignore change what the config files are written from.
+  const record = planRecord(
+    project,
+    configs,
+    [policyFile, ignore].filter((action): action is SetupAction => action !== undefined)
+  )
 
   if (formatter !== 'prettier' && tools.prettier)
     notes.push(`Biome now formats the code. You can remove Prettier and ${tools.prettier} when you are ready.`)
@@ -336,9 +349,16 @@ export const planInit = async (options: InitOptions): Promise<InitPlan> => {
     notes,
     install: install && packages.length > 0 ? installCommand(detection, needed, plugins) : undefined,
     packages,
-    policy
+    policy,
+    record
   }
 }
+
+/** Every write of an init plan, for people: the files, then the record of what was written, which comes last. */
+export const plannedWrites = (plan: InitPlan): PlannedWrite[] => [
+  ...plan.actions,
+  ...(plan.record ? [plan.record] : [])
+]
 
 /**
  * Format the files a plan wrote, so pawl's own output passes its own check.
@@ -398,9 +418,11 @@ export const describePlan = (plan: InitPlan, { header = true }: { header?: boole
 
   lines.push(`Lint:     ${linters}`, `Format:   ${plan.formatter === 'biome' ? 'Biome' : 'Prettier'}`, '')
 
-  lines.push(...describeActions(plan.actions))
+  const writes = plannedWrites(plan)
 
-  if (plan.actions.length === 0) lines.push('Nothing to change. This repo is already set up.')
+  lines.push(...describeActions(writes))
+
+  if (writes.length === 0) lines.push('Nothing to change. This repo is already set up.')
 
   return lines
 }

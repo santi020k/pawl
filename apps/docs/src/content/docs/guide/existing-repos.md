@@ -123,6 +123,12 @@ no generated name looking like the project's own, and the check reports the
 configuration stale until a sync finishes the record. Oxlint's record of policy
 globals, `.pawl/oxlint-globals.json`, is written the same way. Missing or invalid
 metadata cannot authorize replacing an unknown array.
+`pawl sync` and `pawl init` also record, in `.pawl/generated.json`, which Pawl
+wrote each configuration file, a hash of it, and a fingerprint of the policy and
+the project it was written from. Commit it with the configuration. After a Pawl
+update, a file still as the earlier release wrote it, from the same policy and
+project, is `config-outdated`, a warning that does not fail CI; an edited file,
+or one an unsynced policy change left behind, still fails it.
 Before writing, Pawl verifies that the configuration, metadata and backup paths
 are plain files inside plain directories. It refuses symbolic links, linked files
 and unknown existing metadata; it never uses them as permission to overwrite

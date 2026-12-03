@@ -255,6 +255,7 @@ export interface SetupIssue {
     | 'prettier-missing'
     | 'prettier-config-missing'
     | 'prettier-config-stale'
+    | 'config-outdated'
     | 'pack-missing'
     | 'packs-inactive'
     | 'locked-rule'

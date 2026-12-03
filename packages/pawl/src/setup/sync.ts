@@ -3,11 +3,17 @@ import { join } from 'node:path'
 import { loadProject } from '../policy/project.ts'
 import { idlePacksIssue, type Toolset } from '../project/toolset.ts'
 import { planEngineConfigs } from './engine-configs.ts'
-import { BACKUPS_IGNORE, planBackupsIgnore, type SetupPlan } from './plan.ts'
+import { planRecord } from './generated.ts'
+import { BACKUPS_IGNORE, type PlannedWrite, planBackupsIgnore, type SetupPlan } from './plan.ts'
 
 export interface SyncPlan extends SetupPlan {
   /** The tools the config files were planned for. */
   tools: Toolset
+  /**
+   * How `.pawl/generated.json`, the record of what sync wrote, changes after the writes, or
+   * undefined when it stays as it is. `recordGenerated` writes it, after the config files.
+   */
+  record: PlannedWrite | undefined
 }
 
 /**
@@ -16,7 +22,8 @@ export interface SyncPlan extends SetupPlan {
  * sync keeps backups, the .gitignore gets a line for them.
  */
 export const planSync = async (root: string): Promise<SyncPlan> => {
-  const { policy, detection, tools } = await loadProject(root)
+  const project = await loadProject(root)
+  const { policy, detection, tools } = project
   const notes: string[] = []
   const actions = planEngineConfigs(root, policy, detection, tools, notes, { updatePrettier: true })
   const backups =
@@ -33,6 +40,7 @@ export const planSync = async (root: string): Promise<SyncPlan> => {
     install: undefined,
     packages: [],
     policy,
-    tools
+    tools,
+    record: planRecord(project, actions, ignore ? [ignore] : [])
   }
 }

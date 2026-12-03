@@ -44,22 +44,22 @@ Then it lists each problem, or `No problems found.` A problem is:
 - a rule or pack ESLint cannot enforce, with the plugin it needs, or the reason an installed plugin failed to load. One plugin is named once, with the first of the rules that wait on it; `--format json` lists them all;
 - workspace packages whose types are not built yet, when ESLint, or Oxlint with `oxlint-tsgolint`, runs rules that need type information.
 
-Some lines are warnings, not problems: they show up as `Coverage` lines and do not change the exit code. Those are root config files that no tsconfig includes, such as `vitest.config.ts`; packs the policy names that do not run because ESLint does not; and a rule the policy turns on that can crash ESLint in the installed version of its plugin.
+Some lines are warnings, not problems: they show up as `Coverage` lines and do not change the exit code. Those are root config files that no tsconfig includes, such as `vitest.config.ts`; packs the policy names that do not run because ESLint does not; a rule the policy turns on that can crash ESLint in the installed version of its plugin; and a config file a pawl update made stale, [`config-outdated`](#a-config-file-is-outdated).
 
 `pawl doctor` exits with 0 when there are no problems and 2 when there are. `pawl doctor --format json` prints the same report as one JSON document, for CI; `init --workflow` uploads it as an artifact.
 
 ## Exit codes
 
-| Command        | 0                                                    | 1                                                           | 2                                                                 |
-| -------------- | ---------------------------------------------------- | ----------------------------------------------------------- | ----------------------------------------------------------------- |
-| `check`, `fix` | No new errors. Warnings alone pass, up to the limit. | At least one new error, or more new warnings than the limit | Part of the check did not run, or, with `--ci`, any setup problem |
-| `baseline`     | Baseline written                                     |                                                             | Part of the check did not run; the baseline is left as it was     |
-| `init`, `add`  | Done, a dry run, or you said no                      |                                                             | The install failed, or `init` could not record the baseline       |
-| `upgrade`      | Done, or a dry run                                   |                                                             | The install failed                                                |
-| `migrate`      | As `init`                                            |                                                             | As `init`                                                         |
-| `explain`      | The rule was found                                   | Pawl has no rule of that name                               |                                                                   |
-| `doctor`       | No problems                                          |                                                             | At least one problem                                              |
-| Any            |                                                      |                                                             | An unknown command, option or option value, or any other error    |
+| Command        | 0                                                    | 1                                                           | 2                                                                                       |
+| -------------- | ---------------------------------------------------- | ----------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `check`, `fix` | No new errors. Warnings alone pass, up to the limit. | At least one new error, or more new warnings than the limit | Part of the check did not run, or, with `--ci`, any setup problem but `config-outdated` |
+| `baseline`     | Baseline written                                     |                                                             | Part of the check did not run; the baseline is left as it was                           |
+| `init`, `add`  | Done, a dry run, or you said no                      |                                                             | The install failed, or `init` could not record the baseline                             |
+| `upgrade`      | Done, or a dry run                                   |                                                             | The install failed                                                                      |
+| `migrate`      | As `init`                                            |                                                             | As `init`                                                                               |
+| `explain`      | The rule was found                                   | Pawl has no rule of that name                               |                                                                                         |
+| `doctor`       | No problems                                          |                                                             | At least one problem                                                                    |
+| Any            |                                                      |                                                             | An unknown command, option or option value, or any other error                          |
 
 `--ci` is on automatically when the `CI` environment variable is set, as CI services set it; an empty value, `0` and `false` mean it is not.
 
@@ -201,13 +201,24 @@ Most often two branches changed the file and git left conflict markers in it. Re
 
 ### It passes locally but fails in CI
 
-In CI, `--ci` is on, and any setup problem fails the run with 2, not only the ones that stop an engine. The usual cause is drift: someone edited `biome.json`, `.oxlintrc.json` or the Prettier config by hand, or changed the policy without running `pawl sync`.
+In CI, `--ci` is on, and any setup problem fails the run with 2, not only the ones that stop an engine. The one exception is [`config-outdated`](#a-config-file-is-outdated), which stays a warning. The usual cause is drift: someone edited `biome.json`, `.oxlintrc.json` or the Prettier config by hand, or changed the policy without running `pawl sync`.
 
 ```sh
 pawl sync
 ```
 
 Commit what it writes. In a monorepo, a package that starts using a new technology also needs `pawl sync`; see [Monorepos](/guide/monorepos/).
+
+### A config file is outdated
+
+```txt wrap
+setup  .oxlintrc.json is as pawl 0.8.0 wrote it, and pawl 0.9.0 writes it differently.
+       Run "pawl sync" and commit the result.
+```
+
+The setup code is `config-outdated`. A pawl update writes the file differently, and nothing else changed since `pawl sync` last wrote it: not the file, not the policy, not what pawl found in the project. The check runs with the file as it is and passes, in CI too; the message is a warning. Run `pawl sync` to bring the file up to date, and commit what it writes, `.pawl/generated.json` included. A file missing for the same reason, such as one of pawl's own rules for Biome that only the new release writes, is reported the same way.
+
+Pawl tells this case from drift by `.pawl/generated.json`, which `pawl sync` and `pawl init` write: the pawl that wrote each config file, a hash of it, and a fingerprint of the policy and the project it was written from. When the file was edited since, when the policy or the project changed in a way the file is written from, or when the record is missing, unreadable or was written by this same pawl, the file is out of date with the policy instead, as `biome-config-stale`, `oxlint-config-stale` or `prettier-config-stale`, and fails the check in CI. See [It passes locally but fails in CI](#it-passes-locally-but-fails-in-ci).
 
 ### ESLint cannot find a rule of the standard
 

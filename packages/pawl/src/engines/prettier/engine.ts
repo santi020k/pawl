@@ -1,5 +1,6 @@
 import { PEER_RANGES } from '../../version.ts'
 import type { Engine } from '../engine.ts'
+import { outdatedIssue } from '../generated.ts'
 import { checkPrettierConfig } from './config.ts'
 import { prettierInstalled, prettierVersion, runPrettier } from './run.ts'
 
@@ -16,14 +17,14 @@ export const prettier: Engine = {
     message: 'This project formats with Prettier, but Prettier is not installed.',
     fix: 'Add prettier to devDependencies.'
   },
-  inspect: ({ root, policy }) => {
-    const config = checkPrettierConfig(root, policy)
+  inspect: project => {
+    const config = checkPrettierConfig(project.root, project.policy)
 
     return {
       ...(config.file ? { config: config.file } : {}),
       status: config.status,
       runnable: true,
-      issues: config.issue ? [config.issue] : []
+      issues: config.issue ? [config.file ? outdatedIssue(project, config.file, config.issue) : config.issue] : []
     }
   },
   run: runPrettier

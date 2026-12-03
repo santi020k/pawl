@@ -4,6 +4,7 @@ import { ignoreMatcher } from '../../project/ignores.ts'
 import { unbuiltIssue, workspaceUnbuilt } from '../../project/unbuilt.ts'
 import { PEER_RANGES } from '../../version.ts'
 import type { Engine } from '../engine.ts'
+import { outdatedIssue } from '../generated.ts'
 import { checkOxlintConfig, oxlintContextFor, TYPE_AWARE_PACKAGE, tsgolintInstalled } from './config.ts'
 import { oxlintInstalled, oxlintVersion, runOxlint } from './run.ts'
 
@@ -20,12 +21,16 @@ export const oxlint: Engine = {
     message: 'This project lints with Oxlint, but Oxlint is not installed.',
     fix: 'Add oxlint to devDependencies.'
   },
-  inspect: ({ root, policy, detection }, { runs } = { runs: true }) => {
+  inspect: (project, { runs } = { runs: true }) => {
+    const { root, policy, detection } = project
     const context = oxlintContextFor(detection, root)
     const config = checkOxlintConfig(root, policy, context)
     // The config asks Oxlint for type information, which it cannot get without the package.
     const tsgolintMissing = context.typeAware === true && !tsgolintInstalled(root)
     const issues = config.issue ? [config.issue] : []
+
+    if (config.issue?.code === 'oxlint-config-stale')
+      issues[0] = outdatedIssue(project, OXLINT_CONFIG_FILE, config.issue)
 
     if (tsgolintMissing) {
       issues.push({

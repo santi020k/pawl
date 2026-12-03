@@ -2,6 +2,7 @@ import { relative } from 'node:path'
 import { activeGuards } from '../catalog/guards.ts'
 import { getPack } from '../catalog/packs.ts'
 import { readBaseline, unreadableBaseline } from '../check/baseline.ts'
+import { ADVISORY } from '../check/result.ts'
 import { BIOME_PRESET, BIOME_VERSION } from '../engines/biome/config.ts'
 import { biomeFileHints } from '../engines/biome/hints.ts'
 import { DEFAULT_PROJECT_LIMIT, outsideTsconfig, splitDefaultProject } from '../engines/eslint/default-project.ts'
@@ -298,7 +299,11 @@ export const doctor = async (root: string): Promise<DoctorReport> => {
     if (installed) push(compatibility(root, engine.packageName, engine.range, engine.name === 'biome'))
     else problems.push(problem(engine.missing))
 
-    problems.push(...state.issues.map(issue => doctorWording(issue, state.config) ?? problem(issue)))
+    for (const issue of state.issues) {
+      // A config file a pawl update left as the older pawl wrote it is worth a look, not a problem.
+      if (ADVISORY.includes(issue.code)) warnings.push(problem(issue))
+      else problems.push(doctorWording(issue, state.config) ?? problem(issue))
+    }
 
     if (engine.name !== 'eslint') {
       const report = {

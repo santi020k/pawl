@@ -182,11 +182,10 @@ export const pickGroupSamples = async (
 }
 
 /**
- * A file a pattern names, made up from it: `future/**\/*.js` gives `future/x.js`, and `legacy/**`
+ * A file an engine glob with no braces names, made up from it: `future/**\/*.js` gives `future/x.js`, and `legacy/**`
  * gives `legacy/x.js`. Undefined for a pattern no file of a known kind can stand for.
  */
-const standIn = (pattern: string): string | undefined => {
-  const glob = expandBraces(toEngineGlob(pattern))[0] ?? ''
+const standIn = (glob: string): string | undefined => {
   const parts = glob.split('/')
 
   // A pattern for code blocks inside other files, such as `**\/*.md/*.js`, names no file on disk.
@@ -230,28 +229,30 @@ export const standInSamples = async (
   for (const pattern of new Set(patterns)) {
     if (pattern.startsWith('!')) continue
 
-    const globs = expandBraces(toEngineGlob(pattern))
+    // Each alternative of a brace pattern, such as `{future,legacy}/**\/*.js`, names files of its
+    // own, so each one no sample is in gets its own made-up file.
+    for (const glob of new Set(expandBraces(toEngineGlob(pattern)))) {
+      if ([...files].some(file => matchesGlob(file, glob))) continue
 
-    if ([...files].some(file => globs.some(glob => matchesGlob(file, glob)))) continue
+      const file = standIn(glob)
+      const found = file === undefined ? undefined : locate(file, deepest)
 
-    const file = standIn(pattern)
-    const found = file === undefined ? undefined : locate(file, deepest)
+      if (!found) {
+        if (!unmatched.includes(pattern)) unmatched.push(pattern)
+        continue
+      }
 
-    if (!found) {
-      unmatched.push(pattern)
-      continue
+      // A made-up file the old config ignores says nothing about it.
+      if (!(await reads(found.file))) continue
+
+      files.add(found.file)
+      samples.push({
+        file: found.file,
+        dir: found.dir,
+        kind: found.kind,
+        ...(found.special ? { special: found.special } : {})
+      })
     }
-
-    // A made-up file the old config ignores says nothing about it.
-    if (!(await reads(found.file))) continue
-
-    files.add(found.file)
-    samples.push({
-      file: found.file,
-      dir: found.dir,
-      kind: found.kind,
-      ...(found.special ? { special: found.special } : {})
-    })
   }
 
   return { samples, unmatched }

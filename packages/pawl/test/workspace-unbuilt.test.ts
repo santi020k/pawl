@@ -497,9 +497,41 @@ describe('the answer for an import', () => {
       { 'packages/app/node_modules/@a/core': 'vendor/core', 'packages/other/node_modules/@a/core': 'packages/core' }
     )
 
-    linkTypescript(root)
+    expect(both(root, [...PACKAGES, 'packages/other'])).toEqual(same([['@a/core', ['@a/core']]]))
+  })
 
-    expect(summary(unbuiltWorkspacePackages(root, [...PACKAGES, 'packages/other']))).toEqual([['@a/core', ['@a/core']]])
+  // packages/app depends on a published @a/core@^1.0.0, whose complete copy is in its node_modules;
+  // the workspace's own @a/core is 2.0.0, and not built.
+  const published = (copy: Files, links: Record<string, string> = {}): string =>
+    pair(
+      {
+        'packages/core/package.json': { name: '@a/core', version: '2.0.0', type: 'module', exports: TYPED_EXPORT },
+        'packages/app/package.json': { name: 'app', type: 'module', dependencies: { '@a/core': '^1.0.0' } },
+        'packages/app/node_modules/@a/core/package.json': {
+          name: '@a/core',
+          version: '1.0.0',
+          type: 'module',
+          exports: TYPED_EXPORT
+        },
+        ...copy
+      },
+      links
+    )
+  const publishedBuild = { 'packages/app/node_modules/@a/core/dist/index.d.ts': 'export declare const x: number\n' }
+
+  it('reads the published version an install put in the importing package, not the workspace one', () => {
+    expect(both(published(publishedBuild))).toEqual(same([]))
+    expect(reachedBoth(published(publishedBuild), ['packages/app/src/a.ts'])).toEqual({ fallback: [], typescript: [] })
+  })
+
+  it('still names the workspace package when that copy has no types either', () => {
+    expect(both(published({}))).toEqual(same([['@a/core', ['@a/core']]]))
+  })
+
+  it('reads the workspace package for an importer the install links to it', () => {
+    const root = published({ ...publishedBuild, ...other }, { 'packages/other/node_modules/@a/core': 'packages/core' })
+
+    expect(both(root, [...PACKAGES, 'packages/other'])).toEqual(same([['@a/core', ['@a/core']]]))
   })
 
   it('is no build for a built package that an install has not linked yet, which TypeScript reports', () => {

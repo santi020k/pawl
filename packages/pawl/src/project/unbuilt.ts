@@ -637,6 +637,8 @@ interface Context {
   parsed: (config: string) => Parsed
   references: (config: string) => ReferencedProject[]
   installed: (dir: string, name: string) => boolean
+  /** The folder of the package Node finds from a folder in the repo, absolute, when it finds one. */
+  installedFolder: (dir: string, name: string) => string | undefined
   /** The file in the repo a relative import in a file leads to, as TypeScript resolves it in its mode. */
   relative: (file: string, specifier: string, usage: Usage) => string | undefined
   answers: Map<string, Answer>
@@ -821,6 +823,14 @@ const context = (root: string, packages: readonly string[], ts: TypeScriptResolv
       for (let current = dir; ; current = dirname(current)) {
         if (existsSync(join(root, current, 'node_modules', name))) return true
         if (current === '' || current === '.') return false
+      }
+    },
+    installedFolder: (dir, name) => {
+      for (let current = dir; ; current = dirname(current)) {
+        const folder = join(root, current, 'node_modules', name)
+
+        if (existsSync(join(folder, 'package.json'))) return folder
+        if (current === '' || current === '.') return undefined
       }
     },
     relative: (file, specifier, usage) => {
@@ -1091,6 +1101,22 @@ const resolveModule = (
 }
 
 /**
+ * The copy of a workspace package Node finds from a file's folder when it is another folder than
+ * the workspace's own, as a published version an install put in node_modules, with its folder
+ * relative to the root and its package.json. Undefined when Node finds the workspace's own folder,
+ * as a pnpm or npm workspace link leads to, or nothing.
+ */
+const installedCopy = (ctx: Context, file: string, name: string, workspace: Workspace): Workspace | undefined => {
+  const folder = ctx.installedFolder(toPosix(dirname(file)), name)
+
+  if (folder === undefined || canonicalPath(folder) === canonicalPath(join(ctx.root, workspace.dir))) return undefined
+
+  const manifest = readJson<unknown>(join(folder, 'package.json'))
+
+  return isRecord(manifest) ? { dir: toPosix(relative(ctx.root, folder)), manifest } : undefined
+}
+
+/**
  * True when one import of a workspace package finds what TypeScript reads its types from, as the
  * importing file sees it: under the tsconfig that owns the file (see `ownerConfig`), in the mode
  * TypeScript uses for the import (see `isEsm`). An import of what is not a type entry point, such
@@ -1131,12 +1157,17 @@ const resolution = (ctx: Context, file: string, specifier: string, usage: Usage,
 
   if (known !== undefined) return known
 
+  // The copy Node finds from the importing folder, when it is not the workspace's own folder, as a
+  // published version an install put in node_modules: TypeScript reads that one, built or not.
+  const copy = installedCopy(ctx, file, name, workspace)
+  const read = copy ?? workspace
   // Unless the tsconfig turns the redirect off, a referenced project's source stands for its declarations.
-  const projects = ctx.resolution(config).sourceRedirect ? projectsIn(ctx, config, workspace.dir) : []
+  const projects =
+    copy === undefined && ctx.resolution(config).sourceRedirect ? projectsIn(ctx, config, workspace.dir) : []
   // A type reference is resolved without `paths`: only the selected package's own type entry counts.
   const rules = reference === undefined ? ctx.resolution(config) : { ...ctx.resolution(config), paths: {} }
   const byRules = (): Answer => {
-    const found = resolvesByRules(ctx, workspace, name, specifier, rules, kind, esm, projects)
+    const found = resolvesByRules(ctx, read, name, specifier, rules, kind, esm, projects)
 
     return found === undefined ? { ok: false } : { ok: true, file: found }
   }
@@ -1155,7 +1186,7 @@ const resolution = (ctx: Context, file: string, specifier: string, usage: Usage,
       // A source or declaration file, `.d.css.ts` too, which SOURCE matches as well.
       (SOURCE.test(resolved) ||
         (JAVASCRIPT.test(resolved)
-          ? !declaresTypes(workspace.manifest, subpath, ctx.resolution(config).packageExports)
+          ? !declaresTypes(read.manifest, subpath, ctx.resolution(config).packageExports)
           : true))
 
     // TypeScript finding nothing because it cannot find the package at all, as before an install

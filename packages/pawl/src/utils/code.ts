@@ -30,6 +30,28 @@ const ATTRIBUTE_WORDS: ReadonlySet<string> = new Set(['resolution-mode', 'import
 /** A line terminator, as automatic semicolon insertion counts one. */
 const LINE_END = /[\n\r\u2028\u2029]/
 
+/**
+ * Past the whitespace and the `//` and `/* *\/` comments that start at `from`: where the next token
+ * is, for a look-ahead. Each character is read once; a comment that does not close runs to the end.
+ */
+const pastTrivia = (text: string, from: number): number => {
+  let at = from
+
+  for (;;) {
+    if (/\s/.test(text[at] ?? '')) {
+      at++
+    } else if (text[at] === '/' && text[at + 1] === '/') {
+      while (at < text.length && !LINE_END.test(text[at] ?? '')) at++
+    } else if (text[at] === '/' && text[at + 1] === '*') {
+      const end = text.indexOf('*/', at + 2)
+
+      at = end === -1 ? text.length : end + 2
+    } else {
+      return at
+    }
+  }
+}
+
 /** A character of an identifier or keyword. */
 const WORD = /[\w$]/
 /** A run of text with every character but line ends turned into a space, so offsets and lines stay. */
@@ -149,8 +171,17 @@ export const codeOf = (
   // read at: no `<` in it, at any depth, starts JSX, as in `type Identity = <T>(value: T) => T` or
   // `let all: Array<<T>(value: T) => T>`. It ends only at its own depth. A line ends after a whole type at
   // its depth, and the next line decides whether the type goes on.
-  let typed: { depth: number; kind: 'alias' | 'annotation' | 'function' | 'arrow' } | undefined
+  // Type arguments after a value, as `identity<string>(x)`, are typed too, and keep what the `(`
+  // after them holds; when they turn out to be a comparison, as `a < b ? x : y`, they close.
+  let typed:
+    | { depth: number; kind: 'alias' | 'annotation' | 'function' | 'arrow' }
+    | { depth: number; kind: 'arguments'; callee: 'function' | 'arrow' | '(' }
+    | undefined
   let typeBreak = false
+  let argumentsBreak = false
+  let argumentsExtend = false
+  // What the next `(` holds, after the type arguments of a function's name, as `function f<T>(`.
+  let parenNext: 'function' | 'arrow' | '(' | undefined
   const token = (value: string): void => {
     beforeLast = last
     last = value
@@ -158,6 +189,7 @@ export const codeOf = (
     typeNext = false
     typeKeyword = false
     returnNext = undefined
+    parenNext = undefined
   }
   // An expression can start here: at the start, after a keyword that begins an expression, and
   // after punctuation that is not the end of a value. After a name, a number or `)` it cannot.
@@ -169,6 +201,26 @@ export const codeOf = (
     (!expressionStarts() && !TYPE_OPERATORS.has(last)) || last === '}' || (last === '>' && beforeLast !== '=')
   // The type being read is at the depth of brackets open now.
   const typedHere = (): boolean => typed?.depth === brackets.length
+  // What a `(` holds, by the tokens before it: an `if` or a loop's head, a function's or a method's
+  // parameters, maybe an arrow function's, or anything else.
+  const parenKind = (): 'control' | 'function' | 'arrow' | '(' => {
+    const name = WORD.test(last.at(-1) ?? '') && !REGEX_KEYWORDS.has(last)
+
+    if ((CONTROL.has(last) && beforeLast !== '.') || (last === 'await' && beforeLast === 'for')) return 'control'
+    if (last === 'function' || (name && METHOD_BEFORE.has(beforeLast))) return 'function'
+    if (name && brackets.at(-1) === 'members' && !initializer) return 'function'
+
+    return ARROW_BEFORE.has(last) ? 'arrow' : '('
+  }
+  // The `<` open now is that of type arguments after a value, at their own depth.
+  const argumentsHere = (): boolean =>
+    typed?.kind === 'arguments' && brackets.length === typed.depth + 1 && brackets.at(-1) === '<'
+  // Type arguments after a value that are a comparison after all: the `<` closes, and code goes on.
+  const comparison = (): void => {
+    brackets.pop()
+    typed = undefined
+    argumentsBreak = false
+  }
   // A `:` that gives a type: after the name a `let`, `const` or `var` declares, or after a
   // parameter's name, optional or not, right inside `(` or after a `,` there. A `:` of an object
   // literal or of a conditional is none.
@@ -197,24 +249,42 @@ export const codeOf = (
       typed = undefined
     }
 
+    // An operator no type has, at the depth of type arguments after a value: a comparison after all.
+    if (
+      argumentsHere() &&
+      (char === ';' ||
+        (char === '?' && !argumentsExtend) ||
+        '+-*/%^~!'.includes(char) ||
+        (char === '=' && next === '=') ||
+        ((char === '&' || char === '|') && next === char))
+    ) {
+      comparison()
+    }
+
     if (char === '<' && typed !== undefined) {
+      brackets.push('<')
+    } else if (char === '<' && !expressionStarts()) {
+      // A `<` after a value is never JSX: type arguments, as `identity<<T>(x: T) => T>`, or a comparison.
+      const callee = parenKind()
+
+      typed = { depth: brackets.length, kind: 'arguments', callee: callee === 'control' ? '(' : callee }
+      argumentsExtend = false
       brackets.push('<')
     } else if (char === '>' && last !== '=' && brackets.at(-1) === '<') {
       brackets.pop()
-    } else if (char === '(') {
-      const name = WORD.test(last.at(-1) ?? '') && !REGEX_KEYWORDS.has(last)
 
-      if ((CONTROL.has(last) && beforeLast !== '.') || (last === 'await' && beforeLast === 'for')) {
-        brackets.push('control')
-      } else if (
-        last === 'function' ||
-        (name && METHOD_BEFORE.has(beforeLast)) ||
-        (name && brackets.at(-1) === 'members' && !initializer)
-      ) {
-        brackets.push('function')
-      } else {
-        brackets.push(ARROW_BEFORE.has(last) ? 'arrow' : '(')
+      if (typed?.kind === 'arguments' && typedHere()) {
+        // The end of type arguments after a value: the `(` after them holds what it would without them.
+        const callee = typed.callee
+
+        typed = undefined
+        token(char)
+        parenNext = callee
+
+        return
       }
+    } else if (char === '(') {
+      brackets.push(parenNext ?? parenKind())
     } else if (char === '[') {
       brackets.push(char)
     } else if (char === '{') {
@@ -281,7 +351,7 @@ export const codeOf = (
       token(char)
       typeNext = annotation
 
-      if (returns !== undefined) typed = { depth: brackets.length, kind: returns }
+      if (returns !== undefined && typed === undefined) typed = { depth: brackets.length, kind: returns }
       else if (annotation && typed === undefined) typed = { depth: brackets.length, kind: 'annotation' }
 
       return
@@ -302,7 +372,8 @@ export const codeOf = (
   // A type parameter list in a .tsx file, not JSX, as TypeScript tells them apart: after `<` and a
   // name comes `,`, `=` for a default, or `extends`, or the name is a `const`, `in` or `out`
   // modifier followed by another name, as `<T,>`, `<T = unknown>`, `<T extends U>` or `<const T,>`.
-  // `<T>` alone is JSX. The look-ahead reads one or two names and the space after them only.
+  // `<T>` alone is JSX. The look-ahead reads one or two names and the whitespace and comments after
+  // them only.
   const typeParameters = (at: number): boolean => {
     const word = (from: number): number => {
       let end = from
@@ -311,18 +382,11 @@ export const codeOf = (
 
       return end
     }
-    const space = (from: number): number => {
-      let end = from
-
-      while (end < text.length && /\s/.test(text[end] ?? '')) end++
-
-      return end
-    }
     const nameEnd = word(at + 1)
 
     if (nameEnd === at + 1) return false
 
-    const after = space(nameEnd)
+    const after = pastTrivia(text, nameEnd)
     const name = text.slice(at + 1, nameEnd)
 
     if (MODIFIERS.has(name) && after > nameEnd && word(after) > after) return true
@@ -335,6 +399,19 @@ export const codeOf = (
       (text.startsWith('extends', after) && !WORD.test(text[extendsEnd] ?? ''))
     )
   }
+  // Type arguments or parameters start at `at`, not a `<<` shift: `<` and a name that `>` or `,`
+  // follows, past whitespace and comments, or type parameters, as in `identity<<T>(x: T) => T>`.
+  const typeListAt = (at: number): boolean => {
+    let nameEnd = at + 1
+
+    while (nameEnd < text.length && WORD.test(text[nameEnd] ?? '')) nameEnd++
+
+    if (nameEnd === at + 1) return false
+
+    const after = text[pastTrivia(text, nameEnd)]
+
+    return after === '>' || after === ',' || typeParameters(at)
+  }
   // Past an opening tag's name and its type arguments, as `<Select<Option>` or `<Map<K, Set<V>>>`:
   // the `>` of a type argument does not end the tag. `=>` inside them is an arrow, not an end.
   const pastTagName = (from: number): number => {
@@ -343,19 +420,7 @@ export const codeOf = (
     while (at < text.length && TAG_NAME.test(text[at] ?? '')) at++
 
     // Whitespace and comments may come between the name and its type arguments, as `<Select <Option>`.
-    for (;;) {
-      if (/\s/.test(text[at] ?? '')) {
-        at++
-      } else if (text[at] === '/' && text[at + 1] === '/') {
-        while (at < text.length && !LINE_END.test(text[at] ?? '')) at++
-      } else if (text[at] === '/' && text[at + 1] === '*') {
-        const end = text.indexOf('*/', at + 2)
-
-        at = end === -1 ? text.length : end + 2
-      } else {
-        break
-      }
-    }
+    at = pastTrivia(text, at)
 
     if (text[at] !== '<') return at
 
@@ -375,16 +440,11 @@ export const codeOf = (
         continue
       }
 
-      if (current === '/' && text[at + 1] === '/') {
-        while (at + 1 < text.length && !LINE_END.test(text[at + 1] ?? '')) at++
+      const trivia = pastTrivia(text, at)
 
-        continue
-      }
-
-      if (current === '/' && text[at + 1] === '*') {
-        const end = text.indexOf('*/', at + 2)
-
-        at = end === -1 ? text.length : end + 1
+      if (trivia > at) {
+        // Whitespace and comments, as `/* > */`, hold no bracket.
+        at = trivia - 1
 
         continue
       }
@@ -429,6 +489,13 @@ export const codeOf = (
 
       // A type goes on past its line only with an operator that continues it, as `| B` does.
       if (!TYPE_GOES_ON.test(char) && !(char === '=' && next === '>')) typed = undefined
+    }
+
+    if (argumentsBreak && mode === 'code' && !/\s/.test(char) && !(char === '/' && (next === '/' || next === '*'))) {
+      argumentsBreak = false
+
+      // Type arguments go on past a line only with `>`, `,`, `|`, `&` or `=>`; a comparison does not.
+      if (argumentsHere() && !/[>,|&]/.test(char) && !(char === '=' && next === '>')) comparison()
     }
 
     if (mode === 'template') {
@@ -602,6 +669,11 @@ export const codeOf = (
         if (word === 'from') aliasNamed = false
         else if (typeKeyword && !lineBreak && typed === undefined) aliasNamed = true
 
+        // `extends` in type arguments starts a conditional type, whose `?` is no comparison's; `in` and
+        // `instanceof` are operators no type has.
+        if (argumentsHere() && word === 'extends') argumentsExtend = true
+        else if (argumentsHere() && (word === 'in' || word === 'instanceof')) comparison()
+
         // An `interface` or a `class` waits for the `{` of its body at this depth.
         if ((word === 'interface' || word === 'class') && last !== '.') bodyHead = brackets.length
 
@@ -612,6 +684,10 @@ export const codeOf = (
         // `++` or `--`: after a value on the same line it is postfix and ends the value, as in
         // `count++ / 2`; before an operand, or on a new line, it is prefix, and an expression goes on.
         token(expressionStarts() || lineBreak ? char + char : 'postfix')
+        index += 2
+      } else if (char === '<' && (next === '=' || (next === '<' && !expressionStarts() && !typeListAt(index + 1)))) {
+        // `<=` or a `<<` shift: an operator, no type arguments.
+        token('<')
         index += 2
       } else if (char === '!' && next !== '=' && !expressionStarts() && !lineBreak) {
         // `!` after a value on the same line is TypeScript's non-null assertion, as in `value! / 2`,
@@ -625,6 +701,8 @@ export const codeOf = (
           // A line that ends after a whole type at its depth may end it, as `type Props = {}` does;
           // the next line decides. A line that ends after `=` or `|` goes on with it.
           if (typedHere() && typeWhole()) typeBreak = true
+          // A line that ends after a whole value in type arguments may show a comparison, as `a < b`.
+          if (argumentsHere() && typeWhole()) argumentsBreak = true
           // A line that ends after a whole value ends a class field's initializer.
           if (brackets.at(-1) === 'members' && typeWhole()) initializer = false
         } else if (!/\s/.test(char)) {

@@ -514,3 +514,72 @@ describe('nested types in a .tsx file', () => {
     }
   )
 })
+
+describe('comments in a look-ahead of a .tsx file', () => {
+  const jsx = (text: string): string => codeOf(text, { jsx: true })
+  const after = "export const load = () => import('@a/core')\n"
+
+  it.each([
+    'export const id = <T /* comment */,>(value: T) => value\n',
+    'export const id = <T // comment\n,>(value: T) => value\n',
+    'export const id = <T /* comment */ extends unknown>(value: T) => value\n',
+    'export const id = <T /* comment */ = unknown>(value: T) => value\n',
+    'export const id = <const /* comment */ T,>(value: T) => value\n',
+    'export const v = <Select /* comment */ <string> label="x" />\n',
+    'export const v = <Select<string /* > */> label="x" />\n',
+    'export const all = identity< /* comment */ <T>(x: T) => T>(x => x)\n'
+  ])('are skipped at each look-ahead: %j', head => {
+    const text = `${head}${after}`
+
+    expect(jsx(text)).toContain("import('@a/core')")
+  })
+
+  it('leave <T /* comment */>text</T> JSX', () => {
+    expect(jsx("const view = <T /* comment */>require('x')</T>\n")).not.toContain("require('x')")
+  })
+})
+
+describe('type arguments after a value in a .tsx file', () => {
+  const jsx = (text: string): string => codeOf(text, { jsx: true })
+  const after = "export const load = () => import('@a/core')\n"
+
+  it.each([
+    'export const all = identity<<T>(x: T) => T>(x => x)\n',
+    'export const one = identity<string>(x)\n',
+    'export const byName = new Map<string, <T>() => T>()\n',
+    'export const pair = f<<T>(x:T)=>T, number>(g)\n',
+    'export const deep = f<Array<<T>(x: T) => T>>(g)\n',
+    'export const pick = f<T extends string ? <U>() => U : never>(g)\n',
+    'export function make<T>(value: T): <U>(x: U) => U { return x => x }\n',
+    'export const n = a << 2, m = a <= b\n'
+  ])('have no JSX, and code after them stays: %j', head => {
+    const text = `${head}${after}`
+
+    expect(jsx(text)).toBe(text)
+  })
+
+  it.each([
+    "const view = a < b ? <X>require('x')</X> : null\n",
+    "if (a < b) { return <X>require('x')</X> }\n",
+    "const ok = a < b && <X>require('x')</X>\n",
+    "for (let i = 0; i < n; i++) { list.push(<X>require('x')</X>) }\n",
+    "const less = a < b\nconst view = <X>require('x')</X>\n",
+    "const less = a < b;\nconst view = <X>require('x')</X>\n",
+    "const ok = a < b || <X>require('x')</X>\n",
+    "const ok = a < b === <X>require('x')</X>\n",
+    "const less = a << b\nconst view = <X>require('x')</X>\n"
+  ])('read JSX after a comparison: %j', text => {
+    expect(jsx(text)).not.toContain("require('x')")
+  })
+
+  it.each(['a<', 'a<b', 'a<b\n', 'a<<', 'a<<b>', 'f<<T>(x:T)=>T>(', 'a</**/', 'a<b ?', '<T /**/'])(
+    'are read in linear time: %j',
+    unit => {
+      const text = unit.repeat(200_000)
+      const started = performance.now()
+
+      expect(codeOf(text, { jsx: true })).toHaveLength(text.length)
+      expect(performance.now() - started).toBeLessThan(2000)
+    }
+  )
+})

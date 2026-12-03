@@ -2783,7 +2783,12 @@ describe('types and type arguments in a .tsx file', () => {
       'declare function Select<T>(props: {}): null\nexport const v = <Select <string> />\n'
     ],
     ['a generic function type in type arguments', 'export let callbacks: Array<<T>(value: T) => T>;\n'],
-    ['nested type arguments', 'export let later: Promise<Array<<T>(x: T) => T>> | undefined\n']
+    ['nested type arguments', 'export let later: Promise<Array<<T>(x: T) => T>> | undefined\n'],
+    ['a comment in type parameters', 'export const id = <T /* comment */,>(value: T) => value\n'],
+    [
+      'type arguments on a call',
+      'const identity = <T,>(value: T) => value\nexport const all = identity<<T>(x: T) => T>(x => x)\n'
+    ]
   ])('leave an import after %s to the scan', (_, head) => {
     const root = pair({
       ...core,

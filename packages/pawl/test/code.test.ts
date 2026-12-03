@@ -145,3 +145,26 @@ describe('type parameters in a .tsx file', () => {
     expect(jsx("const view = <T>require('x')</T>\n")).not.toContain("require('x')")
   })
 })
+
+describe('JSX nested in an attribute and type arguments on a tag', () => {
+  const jsx = (text: string): string => codeOf(text, { jsx: true })
+  const after = "import { kept } from 'kept'"
+
+  it('reads the tag an attribute element sits in as it was', () => {
+    const code = jsx(`const view = <div icon={<span></span>}>hello</div>\n${after}\n`)
+
+    expect(code).toContain(after)
+    expect(code).not.toContain('hello')
+  })
+
+  it.each([
+    '<Select<Option> value="x" />',
+    "<Map<string, Set<T>>>{require('kept-call')}</Map>",
+    '<Run<(value: number) => void> label="arrow" />'
+  ])('skips type arguments after the tag name: %s', element => {
+    const code = jsx(`const view = ${element}\n${after}\n`)
+
+    expect(code).toContain(after)
+    if (element.includes('kept-call')) expect(code).toContain("require('kept-call')")
+  })
+})

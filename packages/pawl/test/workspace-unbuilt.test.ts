@@ -2129,3 +2129,29 @@ describe('JSX text in a .tsx file', () => {
     expect(both(root)).toEqual(same([]))
   })
 })
+
+describe('the typesVersions of a folder a relative import names', () => {
+  it('apply for the installed TypeScript version, not an assumed one', () => {
+    const ignored = makeIgnore(['**/lib/**'])
+    const root = pair({
+      'packages/core/package.json': { name: '@a/core', exports: TYPED_EXPORT },
+      // A CommonJS consumer, where TypeScript resolves a folder import.
+      'packages/app/package.json': { name: 'app', dependencies: { '@a/core': 'workspace:*' } },
+      'packages/app/src/a.ts': "export { x } from '../lib'\n",
+      'packages/app/lib/package.json': {
+        types: 'index.d.ts',
+        typesVersions: { '>=7': { '*': ['v7/*'] }, '*': { '*': ['v6/*'] } }
+      },
+      'packages/app/lib/v6/index.d.ts': "export { x } from '@a/core'\n",
+      'packages/app/lib/v7/index.d.ts': 'export declare const x: number\n'
+    })
+
+    // TypeScript 6.0.3 installed: both readings take the range for 6, which reaches the unbuilt package.
+    linkTypescript(root)
+
+    const scan = (typescript: null | undefined) =>
+      summary(unbuiltWorkspacePackages(root, PACKAGES, typescript, undefined, { ignored }))
+
+    expect({ fallback: scan(null), typescript: scan(undefined) }).toEqual(same([['@a/core', ['@a/core']]]))
+  })
+})

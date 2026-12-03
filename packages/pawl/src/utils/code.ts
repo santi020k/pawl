@@ -39,10 +39,13 @@ const blank = (text: string): string => text.replace(/[^\n]/g, ' ')
  */
 type Frame =
   | { kind: 'template'; depth: number; keep: boolean }
-  | { kind: 'jsx'; depth: number; back: 'tag' | 'children'; elements: number }
+  | { kind: 'jsx'; depth: number; back: 'tag' | 'children'; elements: number; closing: boolean }
 
 /** The modifiers a type parameter can have before its name: `<const T,>`, `<in out T,>`. */
 const MODIFIERS: ReadonlySet<string> = new Set(['const', 'in', 'out'])
+
+/** A character of a JSX element's name: a member name as `Foo.Bar` or a namespaced one as `svg:rect`. */
+const TAG_NAME = /[\w$.:-]/
 
 /** The start of a JSX element's name, or `>` for a fragment. */
 const JSX_START = /[A-Za-z_$>]/
@@ -125,6 +128,28 @@ export const codeOf = (
       (text.startsWith('extends', after) && !WORD.test(text[extendsEnd] ?? ''))
     )
   }
+  // Past an opening tag's name and its type arguments, as `<Select<Option>` or `<Map<K, Set<V>>>`:
+  // the `>` of a type argument does not end the tag. `=>` inside them is an arrow, not an end.
+  const pastTagName = (from: number): number => {
+    let at = from
+
+    while (at < text.length && TAG_NAME.test(text[at] ?? '')) at++
+
+    if (text[at] !== '<') return at
+
+    let depth = 0
+
+    for (; at < text.length; at++) {
+      const current = text[at]
+
+      if (current === '<') depth++
+      else if (current === '>' && text[at - 1] !== '=') depth--
+
+      if (depth === 0) return at + 1
+    }
+
+    return at
+  }
   const open: Frame[] = []
   // What the pass is reading: code, the literal text of a template, a JSX tag or JSX children.
   let mode: 'code' | 'template' | 'tag' | 'children' = 'code'
@@ -178,7 +203,7 @@ export const codeOf = (
         skip(index + 1, Math.min(end, text.length))
         index = end + 1
       } else if (char === '{') {
-        open.push({ kind: 'jsx', depth: 0, back: 'tag', elements })
+        open.push({ kind: 'jsx', depth: 0, back: 'tag', elements, closing })
         elements = 0
         mode = 'code'
         index++
@@ -205,7 +230,7 @@ export const codeOf = (
         skip(textStart, index)
 
         if (char === '{') {
-          open.push({ kind: 'jsx', depth: 0, back: 'children', elements })
+          open.push({ kind: 'jsx', depth: 0, back: 'children', elements, closing })
           elements = 0
           mode = 'code'
           index++
@@ -213,7 +238,7 @@ export const codeOf = (
         } else {
           closing = next === '/'
           mode = 'tag'
-          index += closing ? 2 : 1
+          index = closing ? index + 2 : pastTagName(index + 1)
         }
       } else {
         index++
@@ -253,8 +278,9 @@ export const codeOf = (
       index++
 
       if (frame?.kind === 'jsx') {
-        // The end of a JSX expression: back to the tag or the children it is in.
+        // The end of a JSX expression: back to the tag or the children it is in, as they were.
         elements = frame.elements
+        closing = frame.closing
         mode = frame.back
         textStart = index
       } else {
@@ -266,7 +292,7 @@ export const codeOf = (
     } else if (jsx && char === '<' && expressionStarts() && JSX_START.test(next ?? '') && !typeParameters(index)) {
       closing = false
       mode = 'tag'
-      index++
+      index = pastTagName(index + 1)
     } else if (char === '/' && expressionStarts()) {
       let end = index + 1
       let inClass = false

@@ -70,6 +70,7 @@
 
 ### Patch Changes
 
+- A `pawl sync` that stops part way can no longer leave a policy global in `biome.json` or `.oxlintrc.json` looking like the project's own. Pawl records the globals it owns before writing the config, and the check reports the config stale until the record matches the policy, even when only the root globals changed. Oxlint's record, like Biome's, is refused when `.pawl` is a link or leads outside the project.
 - `pawl migrate` keeps the `!` re-inclusions of the old config's ignores, in order, instead of dropping them. Before, `generated/**/*` then `!generated/keep.js` migrated as `generated` alone, so pawl skipped `keep.js`, which ESLint checked. A re-inclusion ESLint ignores, because an earlier pattern skips the whole folder, as `vendor/**` does for `!vendor/own.js`, is left out as before.
 
 ## 0.6.0

@@ -8,6 +8,7 @@ import { createRequire } from 'node:module'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { ESLINT_CONFIG_FILES, OXLINT_CONFIG_FILES, PAWL_CONFIG_FILES } from '../../project/config-files.ts'
 import { canonicalPath, enumValue, fileImports, importIsEsm, typeDirectiveNames } from '../../project/unbuilt.ts'
+import { codeOf } from '../../utils/code.ts'
 import { ancestors, toPosix } from '../../utils/fs.ts'
 import { isRecord } from '../../utils/json.ts'
 import { importVia } from './load.ts'
@@ -101,6 +102,45 @@ const resolvedFile = (resolution: unknown): Resolved[] =>
     ? [{ path: resolution.resolvedFileName, external: resolution.isExternalLibraryImport === true }]
     : []
 
+/** A TypeScript file, where TypeScript follows `import x = require()` but not a plain `require()` call. */
+const TS_FILE = /\.[cm]?tsx?$/
+
+/** An `import x = require('...')` declaration in a file's code, with its specifier. */
+const IMPORT_EQUALS = /\bimport\s+(?:type\s+)?[\w$]+\s*=\s*require\s*\(\s*(["'])([^"'\n]+)\1/g
+
+/**
+ * The imports of a file that TypeScript adds to a program, as `fileImports` finds them. In a
+ * TypeScript file a plain `require()` call is only a function call to TypeScript, so only as many
+ * `require` imports of a specifier count as the file's `import x = require()` declarations name it.
+ * In a JavaScript file every `require()` call counts.
+ */
+const programImports = (text: string, file: string): ReturnType<typeof fileImports> => {
+  const found = fileImports(text, file)
+
+  if (!TS_FILE.test(file) || !found.modules.some(({ usage }) => usage === 'require')) return found
+
+  const declared = new Map<string, number>()
+
+  for (const match of codeOf(text, { specifiersOnly: true, jsx: file.endsWith('x') }).matchAll(IMPORT_EQUALS)) {
+    const specifier = match[2] ?? ''
+
+    declared.set(specifier, (declared.get(specifier) ?? 0) + 1)
+  }
+
+  return {
+    ...found,
+    modules: found.modules.filter(({ specifier, usage }) => {
+      if (usage !== 'require') return true
+
+      const left = declared.get(specifier) ?? 0
+
+      declared.set(specifier, left - 1)
+
+      return left > 0
+    })
+  }
+}
+
 /** How many files pawl reads following imports from a tsconfig's root files. */
 const PROGRAM_FILE_LIMIT = 20_000
 
@@ -160,7 +200,7 @@ const importedFiles = (ts: TypeScriptApi, roots: readonly string[], options: unk
 
     if (text === undefined) continue
 
-    const { modules, references } = fileImports(text, file)
+    const { modules, references } = programImports(text, file)
     const next: Resolved[] = [
       ...modules.flatMap(({ specifier, usage, typeReference }): Resolved[] => {
         try {

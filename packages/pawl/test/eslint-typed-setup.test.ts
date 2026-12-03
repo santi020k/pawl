@@ -1281,6 +1281,57 @@ describe('root config files that no tsconfig includes', () => {
     })
   })
 
+  it('follow a require() call only where TypeScript does: import = in any file, a plain call in JavaScript', async () => {
+    const withIndex = (file: string, source: string): string => {
+      const root = rootConfigs(['src'], ['vite.config.ts', 'vitest.config.ts'])
+
+      write(root, {
+        'tsconfig.json': {
+          compilerOptions: { strict: true, noEmit: true, module: 'preserve', allowJs: true },
+          include: ['src']
+        },
+        'src/index.ts': 'export {}\n',
+        [file]: source
+      })
+
+      return root
+    }
+    const bothOutside = { outside: ['vite.config.ts', 'vitest.config.ts'], undecided: [] }
+
+    // In a TypeScript file a plain require() is a function call, which adds nothing to the program.
+    const plain = withIndex(
+      'src/index.ts',
+      "declare const require: (id: string) => unknown\nexport const value = require('../vite.config.js')\n"
+    )
+
+    expect(await outsideTsconfig(plain, [pluginRoot])).toEqual(bothOutside)
+    expect(
+      await outsideTsconfig(
+        withIndex('src/index.cts', "const config = require('../vite.config.js')\nexport = config\n"),
+        [pluginRoot]
+      )
+    ).toEqual(bothOutside)
+
+    // An import = declaration adds it, even beside a plain call of the same specifier.
+    expect(
+      await outsideTsconfig(
+        withIndex(
+          'src/index.ts',
+          "import config = require('../vite.config.js')\nrequire('../vite.config.js')\nexport const value = config\n"
+        ),
+        [pluginRoot]
+      )
+    ).toEqual(VITEST_OUTSIDE)
+
+    // In a JavaScript root file, with allowJs, a plain require() adds it.
+    expect(
+      await outsideTsconfig(
+        withIndex('src/main.js', "const config = require('../vite.config.js')\nmodule.exports = config\n"),
+        [pluginRoot]
+      )
+    ).toEqual(VITEST_OUTSIDE)
+  })
+
   it('follow imports in the mode TypeScript uses, as a # import under an import condition', async () => {
     const root = rootConfigs(['src'], ['vite.config.ts', 'vitest.config.ts'])
 

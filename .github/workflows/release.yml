@@ -81,6 +81,7 @@ jobs:
             Required checks (Node 22)
             Required checks (Node 24)
             Language tools (macOS)
+            Windows
             Pack plugins (floor)
         run: |
           passed_on_pull_request() {

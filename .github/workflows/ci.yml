@@ -132,13 +132,12 @@ jobs:
         run: pnpm --filter @santi020k/pawl exec vitest run test/languages.test.ts
 
   # Pawl writes Git hooks, matches file patterns, resolves packages through links and runs npx shims,
-  # which is where Windows differs. The suite has not run there before, so this job reports without
-  # failing the run; once it passes, drop continue-on-error and make it a required check.
+  # which is where Windows differs. Windows is a system pawl supports, and the suite passes there, so
+  # a failure here blocks the merge like any other required check.
   windows:
-    name: Windows (not required yet)
+    name: Windows
     runs-on: windows-latest
     timeout-minutes: 30
-    continue-on-error: true
 
     steps:
       - name: Keep line endings as committed

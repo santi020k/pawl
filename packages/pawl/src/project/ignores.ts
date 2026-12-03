@@ -370,14 +370,21 @@ export const ignoreMatcher = (
 /**
  * A test for a folder a walk can skip under `patterns`: one they ignore, or whose files a pattern
  * such as `out/**` ignores. A `!` pattern that can reach below the folder, such as `!out/**\/keep.ts`
- * for `out/a`, keeps it in the walk, so the file matcher decides each file there; one that matches
- * a name at any depth, such as `!.env.example`, brings back files, not folders, and does not.
+ * for `out/a`, keeps it in the walk, so the file matcher decides each file there. So does one that
+ * matches at any depth, such as `!**\/keep.ts` or `!.env.example`: `makeIgnore` brings such a file
+ * back inside any ignored folder, so no folder is skipped while one is there.
  */
 export const skippedFolders = (patterns: readonly string[]): ((dir: string) => boolean) => {
   const ignored = makeIgnore(patterns)
-  const reopened = patterns.flatMap(pattern =>
-    pattern.startsWith('!') && !pattern.startsWith('!**/') ? [pattern.slice(1).replace(/^\//, '')] : []
-  )
+  // Each `!` pattern as `makeIgnore` reads it: one without a slash matches at any depth, as if it
+  // started with `**/`, and so does one that does start with it.
+  const reopened = patterns.flatMap(pattern => {
+    if (!pattern.startsWith('!')) return []
+
+    const body = pattern.slice(1)
+
+    return [body.includes('/') ? body.replace(/^\.?\//, '') : `**/${body}`]
+  })
   // A pattern can reach below the folder when each of the folder's names matches its part there.
   const reaches = (pattern: string, dir: string): boolean => {
     const parts = pattern.split('/')

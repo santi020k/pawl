@@ -6,7 +6,8 @@ import { check } from '../src/check/check.ts'
 import { eslint as eslintEngine } from '../src/engines/eslint/engine.ts'
 import { isUntypedToolConfig } from '../src/engines/eslint/plan.ts'
 import { loadProject } from '../src/policy/project.ts'
-import { makeIgnore } from '../src/project/ignores.ts'
+import { listFiles, policyListing } from '../src/project/files.ts'
+import { ignoreMatcher, makeIgnore } from '../src/project/ignores.ts'
 import {
   IMPORT_SCAN_BYTES,
   IMPORT_SCAN_FILES,
@@ -1484,6 +1485,56 @@ describe('a consumer the .gitignore lists', () => {
 
     expect(await inspect({ gitignore: false })).toEqual(['workspace-unbuilt'])
     expect(await inspect({})).toEqual([])
+  })
+})
+
+describe('a consumer a policy re-include brings back into an ignored folder', () => {
+  // The policy ignores packages/app/out/**, which git ignores too, and brings back every keep.ts.
+  const root = (reinclude: string): string => {
+    const at = pair(
+      {
+        'package.json': { name: 'root', private: true, type: 'module' },
+        'pnpm-workspace.yaml': 'packages:\n  - packages/*\n',
+        'pawl.config.json': {
+          engine: 'eslint',
+          formatter: 'biome',
+          gitignore: false,
+          ignore: ['packages/app/out/**', reinclude]
+        },
+        '.gitignore': 'packages/app/out/\n',
+        'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT },
+        'packages/app/src/a.ts': 'export const y = 1\n',
+        'packages/app/out/keep.ts': "import { x } from '@a/core'\n\nexport const z = x\n"
+      },
+      LINKED
+    )
+    const result = spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: at, encoding: 'utf8' })
+
+    expect(result.status, result.stderr).toBe(0)
+
+    return at
+  }
+
+  it.each([
+    ['at any depth', '!**/keep.ts'],
+    ['by name', '!keep.ts'],
+    ['by path', '!packages/app/out/keep.ts']
+  ])('is listed and scanned, re-included %s, by either resolver', async (_, reinclude) => {
+    const at = root(reinclude)
+    const { policy, detection } = await loadProject(at)
+    const listing = policyListing(at, policy, detection.ignores)
+    const ignored = ignoreMatcher(at, policy, detection.ignores)
+    const scan = (typescript: null | undefined) =>
+      summary(unbuiltWorkspacePackages(at, PACKAGES, typescript, undefined, { ignored, listing }))
+
+    expect(ignored('packages/app/out/keep.ts')).toBe(false)
+    expect(listFiles(at, listing)).toContain('packages/app/out/keep.ts')
+
+    const fallback = scan(null)
+
+    linkTypescript(at)
+
+    expect({ fallback, typescript: scan(undefined) }).toEqual(same([['@a/core', ['@a/core']]]))
   })
 })
 

@@ -183,8 +183,11 @@ describe('the folders a policy ignores, in the walk of what git ignores', () => 
     expect(skip('out')).toBe(false)
     expect(skip('out/keep')).toBe(false)
     expect(skip('out/other')).toBe(true)
-    // A "!" that matches a name at any depth brings back files, not folders.
-    expect(skippedFolders(['out', '!x.js'])('out')).toBe(true)
+    // A "!" that matches a name at any depth brings back such a file in any folder, as the file
+    // matcher does, so no folder is skipped; one anchored elsewhere still lets this one go.
+    expect(skippedFolders(['out', '!x.js'])('out')).toBe(false)
+    expect(skippedFolders(['out', '!**/x.js'])('out/other')).toBe(false)
+    expect(skippedFolders(['out', '!src/x.js'])('out')).toBe(true)
     expect(listFiles(root, { gitignored: true, skip }).sort()).toEqual(['.gitignore', 'out/keep/x.js', 'src/a.js'])
     expect(listFiles(root, { gitignored: true, skip: skippedFolders(['out']) }).sort()).toEqual([
       '.gitignore',

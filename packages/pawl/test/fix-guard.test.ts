@@ -138,6 +138,30 @@ describe('guardFix', { timeout: 60_000 }, () => {
     expect(readFileSync(join(root, 'src/ok.js'), 'utf8')).toBe('export const a = 1\n')
   })
 
+  it("puts back a file larger than Biome's default limit, in a project that raises files.maxSize", async () => {
+    // About 1,048,600 bytes: past the 1 MiB Biome skips by default, within the 2 MiB this project allows.
+    const large = `${'// padding padding padding padding padding padding padding padding padding\n'.repeat(13_982)}export const a = 1\n`
+    const root = await initialized({ 'src/large.js': large })
+    const config = JSON.parse(readFileSync(join(root, 'biome.json'), 'utf8')) as Record<string, unknown>
+    const files = typeof config.files === 'object' && config.files !== null ? config.files : {}
+
+    write(root, { 'biome.json': { ...config, files: { ...files, maxSize: 2_097_152 } } })
+
+    expect(large.length).toBeGreaterThan(1024 * 1024)
+
+    const snapshot = snapshotFiles(root, ['src/large.js'])
+    const entry = snapshot.get('src/large.js')
+
+    expect(entry && 'bytes' in entry).toBe(true)
+
+    write(root, { 'src/large.js': `${large}export const b = \n` })
+
+    const guard = await guardFix(root, snapshot)
+
+    expect(guard.rolledBack).toEqual(['src/large.js'])
+    expect(readFileSync(join(root, 'src/large.js'), 'utf8')).toBe(large)
+  })
+
   it('keeps the bytes of a file in another encoding as they are', () => {
     const root = project({})
     // "caf\xe9" in Latin-1: not valid UTF-8, so a round trip through a string would change it.

@@ -5,9 +5,6 @@ import { EngineError } from '../engine.ts'
 import { BIOME_EXTENSIONS } from './files.ts'
 import { runBiome } from './run.ts'
 
-/** Biome skips a file larger than this by default, so no fix of its can break one. */
-const MAX_SIZE = 1024 * 1024
-
 /** How many bytes of files the guard keeps before a fix, at most, so a large monorepo stays in memory. */
 export const SNAPSHOT_BUDGET = 64 * 1024 * 1024
 
@@ -32,7 +29,8 @@ export type FixSnapshot = ReadonlyMap<string, SnapshotEntry>
 /**
  * Note the files a fix may change, so a file the fix leaves unparsable can be put back. Pass only
  * the files the engines are given. Their bytes are kept up to `budget`; past it, only their size
- * and time.
+ * and time. No file is left out for its size: a project can raise Biome's `files.maxSize`, so the
+ * budget alone decides.
  */
 export const snapshotFiles = (
   root: string,
@@ -48,8 +46,6 @@ export const snapshotFiles = (
     try {
       const path = join(root, file)
       const stat = statSync(path)
-
-      if (stat.size > MAX_SIZE) continue
 
       if (kept + stat.size <= budget) {
         const bytes = readFileSync(path)

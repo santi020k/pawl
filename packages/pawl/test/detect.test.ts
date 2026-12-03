@@ -352,6 +352,17 @@ suite('detect', () => {
     expect(detect(root).nodeTests).toEqual(['src/runner.test.tsx'])
   })
 
+  it.each([
+    ['LF', '\n'],
+    ['CRLF', '\r\n'],
+    ['CR', '\r'],
+    ['U+2028', '\u2028'],
+    ['U+2029', '\u2029']
+  ])('finds an import of node:test after a line comment that ends at %s', (_, end) => {
+    expect(importsNodeTest(`// the runner${end}import { test } from 'node:test'${end}`)).toBe(true)
+    expect(importsNodeTest(`// import { test } from 'node:test'${end}export const x = 1${end}`)).toBe(false)
+  })
+
   it('reads imports of node:test line by line, in linear time', () => {
     expect(importsNodeTest('import test from "node:test"')).toBe(true)
     expect(importsNodeTest("export { test } from 'node:test'")).toBe(true)

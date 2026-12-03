@@ -60,6 +60,39 @@ describe('the module strings of a file', () => {
   })
 })
 
+describe('line comments', () => {
+  it.each([
+    ['LF', '\n'],
+    ['CRLF', '\r\n'],
+    ['CR', '\r'],
+    ['U+2028', '\u2028'],
+    ['U+2029', '\u2029']
+  ])('end at a %s line terminator, which stays, with the code after it', (_, end) => {
+    const text = `// the runner${end}import { test } from 'node:test'${end}`
+    const code = codeOf(text, { specifiersOnly: true })
+
+    expect(code).toHaveLength(text.length)
+    expect(code).not.toContain('the runner')
+    expect(code).toContain(`${end}import { test } from 'node:test'`)
+  })
+
+  it('end at the first terminator, so a postfix after one is read as prefix', () => {
+    const text = "count // c\u2028++/a'b/.lastIndex; import('@a/core')\n"
+    const code = codeOf(text)
+
+    expect(code).not.toContain("a'b")
+    expect(code).toContain("import('@a/core')")
+  })
+
+  it.each(['//\r', '//\u2028', '// x'])('are read in linear time: %j', unit => {
+    const text = unit.repeat(200_000)
+    const started = performance.now()
+
+    expect(codeOf(text)).toHaveLength(text.length)
+    expect(performance.now() - started).toBeLessThan(2000)
+  })
+})
+
 describe('regular expressions and division', () => {
   it.each([
     ["function f() { return /require('core')/ }\n", "require('core')"],

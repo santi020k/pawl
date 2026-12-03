@@ -251,8 +251,10 @@ export const codeOf = (
         index++
       }
     } else if (char === '/' && next === '/') {
-      const end = text.indexOf('\n', index)
-      const to = end === -1 ? text.length : end
+      // A line comment ends at the first line terminator, which stays for the pass to read.
+      let to = index + 2
+
+      while (to < text.length && !LINE_END.test(text[to] ?? '')) to++
 
       skip(index, to)
       index = to

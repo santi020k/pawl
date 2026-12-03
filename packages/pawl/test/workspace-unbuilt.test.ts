@@ -2307,6 +2307,39 @@ describe('a # import in folders with package.json files of their own', () => {
   })
 })
 
+describe('a tsconfig types entry', () => {
+  // The root tsconfig loads @a/core through types; packages/app, which it governs, imports nothing,
+  // and finds the unbuilt workspace @a/core linked in its own node_modules.
+  const files = (rootCopy: Files): Files => ({
+    'tsconfig.json': { compilerOptions: { strict: true, module: 'nodenext', types: ['@a/core'] } },
+    'packages/core/package.json': { name: '@a/core', version: '2.0.0', type: 'module', exports: TYPED_EXPORT },
+    'packages/app/src/a.ts': 'export const y = 1\n',
+    ...rootCopy
+  })
+  const published = {
+    'node_modules/@a/core/package.json': { name: '@a/core', version: '1.0.0', type: 'module', exports: TYPED_EXPORT },
+    'node_modules/@a/core/dist/index.d.ts': 'export declare const x: number\n'
+  }
+
+  it('is resolved from the tsconfig folder: the built copy installed there, not the one beside the file', () => {
+    expect(both(pair(files(published)))).toEqual(same([]))
+    expect(reachedBoth(pair(files(published)), ['packages/app/src/a.ts'])).toEqual({ fallback: [], typescript: [] })
+  })
+
+  it('needs the build when what the tsconfig folder finds is the workspace package', () => {
+    const root = pair(files({}), { ...LINKED, 'node_modules/@a/core': 'packages/core' })
+
+    expect(both(root)).toEqual(same([['@a/core', ['@a/core']]]))
+  })
+
+  it('leaves a reference directive to the folder of its own file', () => {
+    // Nothing is installed at the root, so only the directive's folder finds @a/core.
+    const root = pair(files({ 'packages/app/src/a.ts': '/// <reference types="@a/core" />\nexport const y = 1\n' }))
+
+    expect(both(root)).toEqual(same([['@a/core', ['@a/core']]]))
+  })
+})
+
 describe('a package a tsconfig loads through types', () => {
   it('is imported by every file under that tsconfig, in both scans', () => {
     const root = pair({

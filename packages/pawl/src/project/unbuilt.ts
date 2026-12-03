@@ -1342,6 +1342,12 @@ const WORKSPACE_LIMITS: ScanLimits = { files: WORKSPACE_SCAN_FILES, bytes: WORKS
  */
 const SPECIFIER = /\b(from|import|require)\s*(\(\s*)?(["'`])([^"'`\n]+)["'`]/g
 
+/**
+ * The file TypeScript resolves a tsconfig's `types` entries from, in the tsconfig's folder: its
+ * `inferredTypesContainingFile`, which need not exist.
+ */
+const INFERRED_TYPES_FILE = '__inferred type names__.ts'
+
 /** A triple-slash reference directive, with its attributes. Linear: one class to the line's end. */
 const REFERENCE = /^\/\/\/[ \t]*<reference\b([^\n>]*)/
 
@@ -1830,12 +1836,17 @@ const traverse = (
 
     typed.add(config)
 
+    // TypeScript resolves a tsconfig `types` entry from the tsconfig's folder, as if a file there named
+    // it, not from the file it is loaded into; a reference directive or an import from its own file.
+    const inferred = toPosix(relative(ctx.root, join(dirname(config), INFERRED_TYPES_FILE)))
+
     for (const written of [...importsIn(read.text, read.code), ...loaded]) {
+      const from = written.usage === 'automatic' ? inferred : file
       // A `#` import the package.json maps to a package, as `"#core": "@a/core"`, imports that package.
       const mapped = written.specifier.startsWith('#') ? importsPackage(ctx, file, written) : undefined
       // A type reference names the package TypeScript selects for it, as `@types/custom` for `custom`.
       const selected =
-        written.typeReference === true ? typeReferencePackage(ctx, file, written.specifier, written.usage) : undefined
+        written.typeReference === true ? typeReferencePackage(ctx, from, written.specifier, written.usage) : undefined
 
       if (written.typeReference === true && selected === undefined) continue
 
@@ -1869,16 +1880,16 @@ const traverse = (
         // TypeScript reads paths first: an alias with the package's name is the file it maps to,
         // read in place of the package, which then needs no build, and followed like any other.
         // A type reference never goes through paths.
-        const local = reference === undefined ? pathsFile(ctx, file, specifier) : undefined
+        const local = reference === undefined ? pathsFile(ctx, from, specifier) : undefined
 
         if (local !== undefined) followed.push(repoFile(canonicalRoot, local))
-        else if (consumes(ctx, file, workspace, specifier)) {
-          visit(file, found, name, workspace)
+        else if (consumes(ctx, from, workspace, specifier)) {
+          visit(from, found, name, workspace)
 
           // An import that resolves to a file in the repo, a source file or a built declaration,
           // reads that file, and what it re-exports: it is followed like a relative import, ignored
           // or not, as is the declaration of an installed copy that can lead on (see `traversable`).
-          const target = resolution(ctx, file, specifier, usage, reference).file
+          const target = resolution(ctx, from, specifier, usage, reference).file
 
           if (target !== undefined) followed.push(traversable(ctx, canonicalRoot, target))
         }

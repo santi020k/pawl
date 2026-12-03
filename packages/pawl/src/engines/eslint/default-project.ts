@@ -358,8 +358,21 @@ export interface RootConfigs {
 const NONE: RootConfigs = { outside: [], undecided: [] }
 
 /**
+ * The config tsserver, and so typescript-eslint's project service, takes for a file at the root:
+ * the root's tsconfig.json, else its jsconfig.json. TypeScript reads a jsconfig.json with its own
+ * defaults, `allowJs` among them, from the file's name.
+ */
+const rootProject = (root: string): string => {
+  const tsconfig = join(root, 'tsconfig.json')
+  const jsconfig = join(root, 'jsconfig.json')
+
+  return !existsSync(tsconfig) && existsSync(jsconfig) ? jsconfig : tsconfig
+}
+
+/**
  * The root config files that no TypeScript project includes. The project service looks for each
- * file's nearest tsconfig.json: at the root, that is the root's own, and the projects it references.
+ * file's nearest config as tsserver does: at the root, its tsconfig.json, or its jsconfig.json when
+ * there is none (see `rootProject`), and the projects that one references.
  * None when the project's TypeScript cannot answer, so no file is handed to the default project that
  * a tsconfig also includes, which typescript-eslint refuses. TypeScript is looked up from the root,
  * then from each of `others`.
@@ -376,7 +389,7 @@ const outsideWith = (root: string, typescript: unknown): RootConfigs => {
 
   if (candidates.length === 0 || !isTypeScriptApi(typescript)) return NONE
 
-  const walk = projectFiles(typescript, join(root, 'tsconfig.json'), root)
+  const walk = projectFiles(typescript, rootProject(root), root)
 
   if (!walk) return NONE
 

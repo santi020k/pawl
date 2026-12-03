@@ -75,11 +75,14 @@ jobs:
         if: steps.plan.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          # The jobs of ci.yml, by the names GitHub reports them under.
+          # The jobs of ci.yml a release pull request must pass, by the names GitHub reports them
+          # under. Keep it the same as the required checks of main's branch protection.
           REQUIRED_CHECKS: |-
             Required checks (Node 22)
             Required checks (Node 24)
             Language tools (macOS)
+            Windows
+            Pack plugins (floor)
         run: |
           passed_on_pull_request() {
             local found number head name conclusions

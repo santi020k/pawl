@@ -28,6 +28,7 @@ jobs:
         node: [22, 24]
 
     steps:
+      # The whole history and every tag: the contract guard compares with the last release's tag.
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,6 +50,15 @@ jobs:
         env:
           HEAD_REF: ${{ github.head_ref }}
         run: node scripts/release.ts check "$HEAD_REF"
+
+      # A release adds and fixes; only a major one from 1.0 on may break what the last one promised:
+      # the standard's levels and names, the API, the config and baseline keys, the report version,
+      # the Node.js floor and the CLI. The release is the one this pull request goes into, or is.
+      - name: Keep what the last release promised
+        if: matrix.node == 22 && github.event_name == 'pull_request'
+        env:
+          RELEASE_BRANCH: ${{ startsWith(github.head_ref, 'release/') && github.head_ref || github.base_ref }}
+        run: node scripts/release.ts contract --release "$RELEASE_BRANCH"
 
       - name: Keep versions for release branches
         if: >-
@@ -122,13 +132,12 @@ jobs:
         run: pnpm --filter @santi020k/pawl exec vitest run test/languages.test.ts
 
   # Pawl writes Git hooks, matches file patterns, resolves packages through links and runs npx shims,
-  # which is where Windows differs. The suite has not run there before, so this job reports without
-  # failing the run; once it passes, drop continue-on-error and make it a required check.
+  # which is where Windows differs. Windows is a system pawl supports, and the suite passes there, so
+  # a failure here blocks the merge like any other required check.
   windows:
-    name: Windows (not required yet)
+    name: Windows
     runs-on: windows-latest
     timeout-minutes: 30
-    continue-on-error: true
 
     steps:
       - name: Keep line endings as committed
@@ -147,3 +156,29 @@ jobs:
 
       - name: Run pawl on its own code
         run: node packages/pawl/dist/cli.js check
+
+  # Each pack keeps working with the oldest plugin version its range allows, so a release is checked
+  # against those floors before it merges. This installs from the registry, so it runs on release
+  # pull requests only; engine-canary.yml tries the newest versions once a week.
+  pack-plugins:
+    name: Pack plugins (floor)
+    if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'release/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up pnpm workspace
+        uses: santi020k/quality/actions/setup-pnpm@b456ccc07a80cac227cc314be16c8309557ea8e6 # v2.1.0
+        with:
+          node-version: 22
+
+      - name: Build
+        run: pnpm --filter @santi020k/pawl run build
+
+      # Every pack on at once, in a new project, with each plugin at the floor of its range. A plugin
+      # that lacks a rule or a preset, or crashes, fails the job.
+      - name: Run every pack against its plugin at its floor
+        run: node scripts/check-pack-plugins.ts floor

@@ -7,8 +7,8 @@
 //   node scripts/check-pack-plugins.ts latest   each plugin at its newest version
 //
 // Needs the built package: run "pnpm --filter @santi020k/pawl run build" first. It installs with
-// npm from the registry, so it is for the weekly canary and for a person checking a range, not for
-// `pnpm ok`.
+// npm from the registry, so it is for the weekly canary, for CI on a release pull request (`floor`
+// only) and for a person checking a range, not for `pnpm ok`.
 import { spawnSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

@@ -648,6 +648,11 @@ interface Context {
 interface Answer {
   ok: boolean
   file?: string
+  /**
+   * The import was read from a copy of the package an install put in node_modules, not the
+   * workspace's own folder: a build of the workspace package does not change what it finds.
+   */
+  installedCopy?: boolean
 }
 
 /** The workspace packages by name, with their folders and manifests. */
@@ -1131,6 +1136,24 @@ const resolves = (ctx: Context, file: string, specifier: string, usage: Usage, r
   resolution(ctx, file, specifier, usage, reference).ok
 
 /**
+ * True when an import of a workspace package fails in a way a build of that package can fix: it
+ * resolves to nothing (see `resolves`) in the workspace's own folder, as a link to it leads to, and
+ * the build would give it a file (see `buildFixes`). An import a separately installed copy fails,
+ * such as a subpath that published version does not export, is that copy's, which no build changes.
+ */
+const buildWouldFix = (
+  ctx: Context,
+  file: string,
+  { specifier, usage, reference }: Import,
+  name: string,
+  workspace: Workspace
+): boolean =>
+  !resolves(ctx, file, specifier, usage, reference) &&
+  // Kept per import with the answer, so this reads it again from there.
+  resolution(ctx, file, specifier, usage, reference).installedCopy !== true &&
+  buildFixes(ctx, workspace, name, specifier)
+
+/**
  * Whether an import of a workspace package finds what TypeScript reads its types from (see
  * `resolves`), and the file it finds, absolute, when there is one.
  */
@@ -1166,10 +1189,13 @@ const resolution = (ctx: Context, file: string, specifier: string, usage: Usage,
     copy === undefined && ctx.resolution(config).sourceRedirect ? projectsIn(ctx, config, workspace.dir) : []
   // A type reference is resolved without `paths`: only the selected package's own type entry counts.
   const rules = reference === undefined ? ctx.resolution(config) : { ...ctx.resolution(config), paths: {} }
+  // TypeScript reads paths first, so a copy only decides an import that paths does not map.
+  const fromCopy = copy !== undefined && pathTargets(rules.paths, specifier).length === 0
+  const failed: Answer = fromCopy ? { ok: false, installedCopy: true } : { ok: false }
   const byRules = (): Answer => {
     const found = resolvesByRules(ctx, read, name, specifier, rules, kind, esm, projects)
 
-    return found === undefined ? { ok: false } : { ok: true, file: found }
+    return found === undefined ? failed : { ok: true, file: found }
   }
   let answer: Answer
 
@@ -1196,7 +1222,7 @@ const resolution = (ctx: Context, file: string, specifier: string, usage: Usage,
 
     if (accepted && resolved !== undefined) answer = { ok: true, file: resolved }
     else if (projects.length > 0 || !reachable) answer = byRules()
-    else answer = { ok: false }
+    else answer = failed
   }
 
   ctx.answers.set(key, answer)
@@ -1865,13 +1891,14 @@ const fullScan = (
 
   const failing = new Map<string, Set<string>>()
 
-  for (const { file, specifier, usage, reference, program } of imports) {
+  for (const imported of imports) {
+    const { file, specifier, program } = imported
     const name = packageOf(specifier)
     const workspace = ctx.byName.get(name)
 
     ctx.program = program
 
-    if (workspace && !resolves(ctx, file, specifier, usage, reference) && buildFixes(ctx, workspace, name, specifier))
+    if (workspace && buildWouldFix(ctx, file, imported, name, workspace))
       failing.set(name, (failing.get(name) ?? new Set()).add(specifier))
   }
 
@@ -2159,8 +2186,10 @@ const reach = (
   const found = new Map<string, Set<string>>()
   // One import of a workspace package: reached when it fails. One that resolves leads the
   // traversal to the file it resolves to, which reads that file's own imports.
-  const visit = (file: string, { specifier, usage, reference }: Import, name: string, workspace: Workspace): void => {
-    if (!resolves(ctx, file, specifier, usage, reference) && buildFixes(ctx, workspace, name, specifier))
+  const visit = (file: string, imported: Import, name: string, workspace: Workspace): void => {
+    const { specifier } = imported
+
+    if (buildWouldFix(ctx, file, imported, name, workspace))
       found.set(name, (found.get(name) ?? new Set()).add(specifier))
   }
   // The engine lints none of the files it ignores, but reads the types of those its files import.

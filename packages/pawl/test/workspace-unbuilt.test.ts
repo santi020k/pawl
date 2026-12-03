@@ -581,6 +581,44 @@ describe('the answer for an import', () => {
   })
 })
 
+describe('installed packages that depend on each other in a cycle', () => {
+  // a depends on b, then c; b depends on a; c depends on @a/core. a's own declaration imports
+  // nothing, b's re-exports a/sub, which re-exports c, which re-exports the unbuilt @a/core.
+  const installed = (name: string, dependencies: Record<string, string>, files: Files): Files => ({
+    [`node_modules/${name}/package.json`]: { name, version: '1.0.0', types: './index.d.ts', dependencies },
+    ...Object.fromEntries(Object.entries(files).map(([file, text]) => [`node_modules/${name}/${file}`, text]))
+  })
+  const root = (): string =>
+    pair(
+      {
+        'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT },
+        'packages/app/package.json': { name: 'app', type: 'module', dependencies: { a: '*', b: '*' } },
+        'packages/app/src/a.ts': "import 'a'\nexport * from 'b'\n",
+        ...installed('a', { b: '*', c: '*' }, { 'index.d.ts': 'export {}\n', 'sub.d.ts': "export * from 'c'\n" }),
+        ...installed('b', { a: '*' }, { 'index.d.ts': "export * from 'a/sub'\n" }),
+        ...installed('c', { '@a/core': '*' }, { 'index.d.ts': "export * from '@a/core'\n" })
+      },
+      { 'node_modules/@a/core': 'packages/core' }
+    )
+
+  it('reach the workspace package from any of them, whichever the scan asks about first', () => {
+    const at = root()
+    const scan = (typescript: null | undefined) => {
+      const whole = unbuiltWorkspacePackages(at, PACKAGES, typescript)
+      const narrowed = importedBy(at, ['packages/app/src/a.ts'], whole, PACKAGES, undefined, typescript)
+
+      return { whole: summary(whole), narrowed: narrowed.map(entry => entry.name) }
+    }
+    const fallback = scan(null)
+
+    linkTypescript(at)
+
+    const expected = { whole: [['@a/core', ['@a/core']]], narrowed: ['@a/core'] }
+
+    expect({ fallback, typescript: scan(undefined) }).toEqual({ fallback: expected, typescript: expected })
+  })
+})
+
 describe('an installed package whose declarations re-export a workspace package', () => {
   const wrapper = {
     name: 'wrapper',

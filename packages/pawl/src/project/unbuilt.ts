@@ -808,26 +808,49 @@ const context = (root: string, packages: readonly string[], ts: TypeScriptResolv
     }
   })
 
-  // Per installed package folder; a package met again on its own chain of dependencies counts as
-  // reaching none through that edge.
+  // Per installed package folder, once its search is complete. A package met again on its own
+  // chain of dependencies is still in progress: it counts as reaching none for now, and an answer
+  // that leaned on that is not kept, unless the search it is part of ends with none at all.
   const reaching = new Map<string, boolean>()
-  const dependencyReaches = (folder: string): boolean => {
+  const inProgress = new Set<string>()
+  const search = (folder: string, visited: string[]): { reaches: boolean; provisional: boolean } => {
     const known = reaching.get(folder)
 
-    if (known !== undefined) return known
+    if (known !== undefined) return { reaches: known, provisional: false }
+    if (inProgress.has(folder)) return { reaches: false, provisional: true }
 
-    reaching.set(folder, false)
+    inProgress.add(folder)
+    visited.push(folder)
 
     const names = runtimeDependencyNames(readJson<unknown>(join(folder, 'package.json')))
-    const reaches =
-      names.some(name => byName.has(name)) ||
-      names.some(name => {
-        const installed = nodeModulesFolder(folder, name)
+    let reaches = names.some(name => byName.has(name))
+    let provisional = false
 
-        return installed !== undefined && dependencyReaches(canonicalPath(installed))
-      })
+    for (const name of names) {
+      if (reaches) break
 
-    reaching.set(folder, reaches)
+      const installed = nodeModulesFolder(folder, name)
+
+      if (installed === undefined) continue
+
+      const next = search(canonicalPath(installed), visited)
+
+      reaches = next.reaches
+      provisional ||= next.provisional
+    }
+
+    inProgress.delete(folder)
+
+    if (reaches || !provisional) reaching.set(folder, reaches)
+
+    return { reaches, provisional }
+  }
+  const dependencyReaches = (folder: string): boolean => {
+    const visited: string[] = []
+    const { reaches } = search(folder, visited)
+
+    // A complete search that found none: no package it passed through reaches one either.
+    if (!reaches) for (const passed of visited) reaching.set(passed, false)
 
     return reaches
   }

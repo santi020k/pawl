@@ -1168,6 +1168,44 @@ describe('root config files that no tsconfig includes', () => {
       outside: ['vite.config.ts', 'vitest.config.ts'],
       undecided: []
     })
+
+    // With allowJs and maxNodeModuleJsDepth 1, TypeScript takes in the package's JavaScript, one level deep.
+    const allowJs = (maxNodeModuleJsDepth: number, files: Record<string, string | object>): string =>
+      wrapped({
+        'tsconfig.json': {
+          compilerOptions: { strict: true, noEmit: true, module: 'preserve', allowJs: true, maxNodeModuleJsDepth },
+          include: ['src']
+        },
+        ...files
+      })
+    const direct = { 'node_modules/wrapper/index.js': "export * from '../../vite.config.js'\n" }
+
+    expect(await outsideTsconfig(allowJs(1, direct), [pluginRoot])).toEqual(VITEST_OUTSIDE)
+    expect(await outsideTsconfig(allowJs(0, direct), [pluginRoot])).toEqual({
+      outside: ['vite.config.ts', 'vitest.config.ts'],
+      undecided: []
+    })
+
+    // A package the first one imports is two levels deep, past the limit, so its JavaScript is not taken in.
+    const nested = allowJs(1, {
+      'node_modules/wrapper/index.js': "export * from 'inner'\n",
+      'node_modules/inner/package.json': { name: 'inner', version: '1.0.0', main: 'index.js' },
+      'node_modules/inner/index.js': "export * from '../../vite.config.js'\n"
+    })
+
+    expect(await outsideTsconfig(nested, [pluginRoot])).toEqual({
+      outside: ['vite.config.ts', 'vitest.config.ts'],
+      undecided: []
+    })
+
+    write(nested, {
+      'tsconfig.json': {
+        compilerOptions: { strict: true, noEmit: true, module: 'preserve', allowJs: true, maxNodeModuleJsDepth: 2 },
+        include: ['src']
+      }
+    })
+
+    expect(await outsideTsconfig(nested, [pluginRoot])).toEqual(VITEST_OUTSIDE)
   })
 
   it('follow imports in the mode TypeScript uses, as a # import under an import condition', async () => {

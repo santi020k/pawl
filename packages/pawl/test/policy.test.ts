@@ -298,6 +298,21 @@ describe('the newer policy options', () => {
     expect(policy.maxWarnings).toBe(2)
   })
 
+  it('keep a repeated ignore pattern at its latest position, so a later layer can exclude a re-inclusion again', () => {
+    const policy = mergeLayers([
+      { source: 'company', input: { ignore: ['generated/**', '!generated/keep.js'] } },
+      { source: 'repo', input: { ignore: ['generated/**'] } }
+    ])
+
+    expect(policy.ignore).toEqual(['!generated/keep.js', 'generated/**'])
+    expect(
+      mergeLayers([
+        { source: 'company', input: { ignore: ['vendor'] } },
+        { source: 'repo', input: { ignore: ['generated/**', '!generated/keep.js', 'vendor'] } }
+      ]).ignore
+    ).toEqual(['generated/**', '!generated/keep.js', 'vendor'])
+  })
+
   it('let a later layer set the ignores, the runtime and detection, and add up the exclusions', () => {
     const policy = mergeLayers([
       { source: 'company', input: { gitignore: false, runtime: 'node', detect: { exclude: ['tailwind'] } } },

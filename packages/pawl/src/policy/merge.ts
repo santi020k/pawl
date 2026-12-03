@@ -110,7 +110,12 @@ export const mergeLayers = (layers: readonly Layer[]): Policy => {
     }
 
     for (const pattern of (input.ignore ?? []).flatMap(expandBraces).map(literalBrackets)) {
-      if (!policy.ignore.includes(pattern)) policy.ignore.push(pattern)
+      // Ignores are ordered when `!` re-includes a path, so a repeated pattern moves to its latest position.
+      const earlier = policy.ignore.indexOf(pattern)
+
+      if (earlier !== -1) policy.ignore.splice(earlier, 1)
+
+      policy.ignore.push(pattern)
     }
 
     for (const override of input.overrides ?? []) policy.overrides.push(mergeOverride(policy, override, source))

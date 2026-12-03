@@ -176,6 +176,7 @@ export default definePolicy({
 })
 ```
 
+- A `files` pattern that starts with `!` takes files back out of the entry, in order: `files: ['apps/web/**/*.js', '!apps/web/legacy/**']`.
 - Biome gets an entry in its `overrides`, Oxlint one in its `overrides`, and ESLint a config entry after the base and the packs.
 - In TypeScript files, a core rule's typescript-eslint twin follows it, as at the top level.
 - An entry with `options` or `biomeOptions` but no level for a rule gives the options to the rule at the level it has. A `biome:group/name` rule with no level anywhere runs at Biome's own default severity, for those files only.
@@ -194,6 +195,8 @@ Rules that later layers may tighten but never loosen. Pawl's own checks can be l
 Extra glob patterns to skip, on top of the defaults and the `.gitignore`. They apply at once, even before `pawl sync` has run. A pattern without a slash matches at any depth, as in `.gitignore`: `vendor` skips every folder named `vendor`, and `src/vendor` only that one.
 
 A pattern takes `**`, `*`, `?` and braces, as in `**/*.{gen,auto}.ts`, which pawl lists out for every engine. `[` and `]` are the characters themselves, here and in the `files` of an override, so the route folders of Next.js, SvelteKit and Astro are named as they are on disk: `src/app/[slug]`. To match one of several characters, list the patterns: `**/*.min.js` and `**/*.min.cs`, not `**/*.min.[jc]s`. `pawl doctor` names a pattern whose brackets match no file but would as a character class. Pawl escapes them for each engine. Prettier has no setting for them, so pawl gives them to it as negative patterns on its command line, and `pawl fix` does not rewrite a file pawl skips. A file that a `!` pattern takes back goes to Prettier by name, in a run of its own, so it is still checked.
+
+The patterns apply in order, so a `!` pattern takes back a file that an earlier pattern skipped. When layers repeat a pattern, it keeps its latest place in the list.
 
 ### gitignore
 

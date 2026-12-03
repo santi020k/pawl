@@ -23,6 +23,7 @@ import { canonicalPath, declaredTypes, importedBy, repoFile, unbuiltWorkspacePac
 import { doctor } from '../src/report/doctor.ts'
 import { planOxlintConfig } from '../src/setup/engine-configs.ts'
 import { applyPlan } from '../src/setup/plan.ts'
+import { isRecord } from '../src/utils/json.ts'
 import { pluginRoot } from './fixtures/eslint/plugins.ts'
 import { link, linkTypescript, project, write } from './helpers.ts'
 
@@ -1363,6 +1364,40 @@ describe('root config files that no tsconfig includes', () => {
         [pluginRoot]
       )
     ).toEqual(VITEST_OUTSIDE)
+  })
+
+  it('are judged against a root jsconfig.json when there is no tsconfig.json, as tsserver picks', async () => {
+    const withConfigs = (files: Record<string, object>): string =>
+      project({
+        'package.json': { name: 'root-configs', type: 'module' },
+        'src/index.ts': FLOATING,
+        'vite.config.ts': FLOATING,
+        ...files
+      })
+    const projectService = async (root: string): Promise<unknown> => {
+      const plan = await planFor(root, { '@typescript-eslint/no-floating-promises': 'error' })
+      const block = plan.config.find(entry => entry.name === 'pawl/typescript')?.languageOptions
+
+      return isRecord(block) && isRecord(block.parserOptions) ? block.parserOptions.projectService : undefined
+    }
+    const included = withConfigs({ 'jsconfig.json': { include: ['src', 'vite.config.ts'] } })
+
+    expect(await outsideTsconfig(included, [pluginRoot])).toEqual({ outside: [], undecided: [] })
+    expect(await projectService(included)).toBe(true)
+
+    const left = withConfigs({ 'jsconfig.json': { include: ['src'] } })
+
+    expect(await outsideTsconfig(left, [pluginRoot])).toEqual({ outside: ['vite.config.ts'], undecided: [] })
+    expect(await projectService(left)).toEqual({ allowDefaultProject: ['vite.config.ts'] })
+
+    // With both, tsserver takes the tsconfig.json, which leaves it out here.
+    const both = withConfigs({
+      'tsconfig.json': { include: ['src'] },
+      'jsconfig.json': { include: ['src', 'vite.config.ts'] }
+    })
+
+    expect(await outsideTsconfig(both, [pluginRoot])).toEqual({ outside: ['vite.config.ts'], undecided: [] })
+    expect(await projectService(both)).toEqual({ allowDefaultProject: ['vite.config.ts'] })
   })
 
   it('follow imports in the mode TypeScript uses, as a # import under an import condition', async () => {

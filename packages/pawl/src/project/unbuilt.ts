@@ -5,7 +5,7 @@
  */
 import { type Dirent, existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { builtinModules, createRequire } from 'node:module'
-import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path'
 import type { SetupIssue } from '../types.ts'
 import { codeOf } from '../utils/code.ts'
 import { ancestors, toPosix } from '../utils/fs.ts'
@@ -639,6 +639,11 @@ interface Context {
   installed: (dir: string, name: string) => boolean
   /** The folder of the package Node finds from a folder in the repo, absolute, when it finds one. */
   installedFolder: (dir: string, name: string) => string | undefined
+  /**
+   * True when the installed package in a folder, absolute and canonical, can lead TypeScript to a
+   * workspace package: it depends on one at runtime, or on an installed package that can, in turn.
+   */
+  dependencyReaches: (folder: string) => boolean
   /** The file in the repo a relative import in a file leads to, as TypeScript resolves it in its mode. */
   relative: (file: string, specifier: string, usage: Usage) => string | undefined
   answers: Map<string, Answer>
@@ -648,6 +653,11 @@ interface Context {
 interface Answer {
   ok: boolean
   file?: string
+  /**
+   * The import was read from a copy of the package an install put in node_modules, not the
+   * workspace's own folder: a build of the workspace package does not change what it finds.
+   */
+  installedCopy?: boolean
 }
 
 /** The workspace packages by name, with their folders and manifests. */
@@ -768,6 +778,7 @@ const context = (root: string, packages: readonly string[], ts: TypeScriptResolv
     return parent === dir ? undefined : packageType(parent)
   })
   const resolution = memo(config => configResolution(config, configs, version))
+  const byName = workspaceManifests(root, packages)
   // With TypeScript, the file list it parses for each tsconfig decides which one owns a TypeScript
   // file that exists. It lists JavaScript only under `allowJs`, so pawl's own reading places the rest.
   const fileNames = new Map<string, Set<string> | undefined>()
@@ -797,13 +808,36 @@ const context = (root: string, packages: readonly string[], ts: TypeScriptResolv
     }
   })
 
+  // Per installed package folder; a package met again on its own chain of dependencies counts as
+  // reaching none through that edge.
+  const reaching = new Map<string, boolean>()
+  const dependencyReaches = (folder: string): boolean => {
+    const known = reaching.get(folder)
+
+    if (known !== undefined) return known
+
+    reaching.set(folder, false)
+
+    const names = runtimeDependencyNames(readJson<unknown>(join(folder, 'package.json')))
+    const reaches =
+      names.some(name => byName.has(name)) ||
+      names.some(name => {
+        const installed = nodeModulesFolder(folder, name)
+
+        return installed !== undefined && dependencyReaches(canonicalPath(installed))
+      })
+
+    reaching.set(folder, reaches)
+
+    return reaches
+  }
   const ctx: Context = {
     root,
     packages,
     ts,
     version,
     major,
-    byName: workspaceManifests(root, packages),
+    byName,
     configs,
     files: () => {
       files ??= listFiles(root)
@@ -833,6 +867,7 @@ const context = (root: string, packages: readonly string[], ts: TypeScriptResolv
         if (current === '' || current === '.') return undefined
       }
     },
+    dependencyReaches: folder => dependencyReaches(folder),
     relative: (file, specifier, usage) => {
       const path = join(root, file)
       const config = ctx.config(path)
@@ -850,7 +885,7 @@ const context = (root: string, packages: readonly string[], ts: TypeScriptResolv
         ts === null
           ? relativeByRules(path, specifier, resolution(config), esm && options.kind === 'node16')
           : resolveModule(ts, options.options, path, specifier, esm)
-      const found = resolved === undefined ? undefined : repoFile(canonicalRoot, resolved)
+      const found = resolved === undefined ? undefined : traversable(ctx, canonicalRoot, resolved)
 
       relatives.set(key, { file: found })
 
@@ -1131,6 +1166,24 @@ const resolves = (ctx: Context, file: string, specifier: string, usage: Usage, r
   resolution(ctx, file, specifier, usage, reference).ok
 
 /**
+ * True when an import of a workspace package fails in a way a build of that package can fix: it
+ * resolves to nothing (see `resolves`) in the workspace's own folder, as a link to it leads to, and
+ * the build would give it a file (see `buildFixes`). An import a separately installed copy fails,
+ * such as a subpath that published version does not export, is that copy's, which no build changes.
+ */
+const buildWouldFix = (
+  ctx: Context,
+  file: string,
+  { specifier, usage, reference }: Import,
+  name: string,
+  workspace: Workspace
+): boolean =>
+  !resolves(ctx, file, specifier, usage, reference) &&
+  // Kept per import with the answer, so this reads it again from there.
+  resolution(ctx, file, specifier, usage, reference).installedCopy !== true &&
+  buildFixes(ctx, workspace, name, specifier)
+
+/**
  * Whether an import of a workspace package finds what TypeScript reads its types from (see
  * `resolves`), and the file it finds, absolute, when there is one.
  */
@@ -1166,10 +1219,13 @@ const resolution = (ctx: Context, file: string, specifier: string, usage: Usage,
     copy === undefined && ctx.resolution(config).sourceRedirect ? projectsIn(ctx, config, workspace.dir) : []
   // A type reference is resolved without `paths`: only the selected package's own type entry counts.
   const rules = reference === undefined ? ctx.resolution(config) : { ...ctx.resolution(config), paths: {} }
+  // TypeScript reads paths first, so a copy only decides an import that paths does not map.
+  const fromCopy = copy !== undefined && pathTargets(rules.paths, specifier).length === 0
+  const failed: Answer = fromCopy ? { ok: false, installedCopy: true } : { ok: false }
   const byRules = (): Answer => {
     const found = resolvesByRules(ctx, read, name, specifier, rules, kind, esm, projects)
 
-    return found === undefined ? { ok: false } : { ok: true, file: found }
+    return found === undefined ? failed : { ok: true, file: found }
   }
   let answer: Answer
 
@@ -1196,7 +1252,7 @@ const resolution = (ctx: Context, file: string, specifier: string, usage: Usage,
 
     if (accepted && resolved !== undefined) answer = { ok: true, file: resolved }
     else if (projects.length > 0 || !reachable) answer = byRules()
-    else answer = { ok: false }
+    else answer = failed
   }
 
   ctx.answers.set(key, answer)
@@ -1403,16 +1459,24 @@ const packageOf = (specifier: string): string => {
   return specifier.startsWith('@') ? parts.slice(0, 2).join('/') : (parts[0] ?? specifier)
 }
 
-/** Every dependency a package.json names, of every kind. */
-const dependencyNames = (manifest: unknown): string[] => {
+/** The names a package.json lists under some of its dependency fields. */
+const namesIn = (manifest: unknown, fields: readonly string[]): string[] => {
   if (!isRecord(manifest)) return []
 
-  return ['dependencies', 'peerDependencies', 'optionalDependencies', 'devDependencies'].flatMap(field => {
+  return fields.flatMap(field => {
     const entries = manifest[field]
 
     return isRecord(entries) ? Object.keys(entries) : []
   })
 }
+
+const RUNTIME_FIELDS = ['dependencies', 'peerDependencies', 'optionalDependencies']
+
+/** The dependencies a published package's declarations can import: not `devDependencies`. */
+const runtimeDependencyNames = (manifest: unknown): string[] => namesIn(manifest, RUNTIME_FIELDS)
+
+/** Every dependency a package.json names, of every kind. */
+const dependencyNames = (manifest: unknown): string[] => namesIn(manifest, [...RUNTIME_FIELDS, 'devDependencies'])
 
 /**
  * True when a file imports a workspace package as a consumer of it: the package the file is in,
@@ -1790,10 +1854,10 @@ const traverse = (
 
           // An import that resolves to a file in the repo, a source file or a built declaration,
           // reads that file, and what it re-exports: it is followed like a relative import, ignored
-          // or not. Outside the repo or in node_modules, `repoFile` leaves it out.
+          // or not, as is the declaration of an installed copy that can lead on (see `traversable`).
           const target = resolution(ctx, file, specifier, usage, reference).file
 
-          if (target !== undefined) followed.push(repoFile(canonicalRoot, target))
+          if (target !== undefined) followed.push(traversable(ctx, canonicalRoot, target))
         }
 
         continue
@@ -1865,13 +1929,14 @@ const fullScan = (
 
   const failing = new Map<string, Set<string>>()
 
-  for (const { file, specifier, usage, reference, program } of imports) {
+  for (const imported of imports) {
+    const { file, specifier, program } = imported
     const name = packageOf(specifier)
     const workspace = ctx.byName.get(name)
 
     ctx.program = program
 
-    if (workspace && !resolves(ctx, file, specifier, usage, reference) && buildFixes(ctx, workspace, name, specifier))
+    if (workspace && buildWouldFix(ctx, file, imported, name, workspace))
       failing.set(name, (failing.get(name) ?? new Set()).add(specifier))
   }
 
@@ -1950,6 +2015,90 @@ export const repoFile = (canonicalRoot: string, path: string): string | undefine
     return undefined
 
   return file.split('/').includes('node_modules') ? undefined : file
+}
+
+/** The folder of a package Node finds from a folder, absolute: in a node_modules folder from there up. */
+const nodeModulesFolder = (dir: string, name: string): string | undefined => {
+  for (let current = dir; ; current = dirname(current)) {
+    const folder = join(current, 'node_modules', name)
+
+    if (existsSync(join(folder, 'package.json'))) return folder
+    if (dirname(current) === current) return undefined
+  }
+}
+
+/**
+ * The folder of the installed package a file is in: the nearest folder above it with a package.json
+ * that names a package, without leaving the node_modules folder it is in. Undefined when none.
+ */
+const installedPackageOf = (file: string): string | undefined => {
+  for (let dir = dirname(file); dirname(dir) !== dir && basename(dir) !== 'node_modules'; dir = dirname(dir)) {
+    const manifest = readJson<unknown>(join(dir, 'package.json'))
+
+    if (isRecord(manifest) && typeof manifest.name === 'string') return dir
+  }
+
+  return undefined
+}
+
+/**
+ * A file a traversal reads, as a path from the root: a file in the repo (see `repoFile`), or the
+ * declaration file of an installed package, in node_modules or outside the root, when that package
+ * can lead to a workspace package (see `Context.dependencyReaches`). TypeScript reads what such a
+ * declaration imports, so an unbuilt workspace package it re-exports reaches the file that imports
+ * it. Other installed files are left out: no workspace package is behind them.
+ */
+const traversable = (ctx: Context, canonicalRoot: string, path: string): string | undefined => {
+  const local = repoFile(canonicalRoot, path)
+
+  if (local !== undefined || !DECLARATION.test(path)) return local
+
+  const real = canonicalPath(path)
+  const folder = installedPackageOf(real)
+
+  return folder !== undefined && ctx.dependencyReaches(folder) ? toPosix(relative(canonicalRoot, real)) : undefined
+}
+
+/** True for a path a traversal reads from an installed package, not from the repo's own files. */
+const isInstalledFile = (file: string): boolean => file.startsWith('../') || file.split('/').includes('node_modules')
+
+/**
+ * The declaration file of an installed package that is no workspace package, as pawl's own reading
+ * of TypeScript's rules finds it from a file (see `resolvesByRules`), and else that of its `@types`
+ * package, as a path from the root (see `traversable`). Only for a package that can lead to a
+ * workspace package; undefined for any other, and when there is none.
+ */
+const installedDeclaration = (
+  ctx: Context,
+  file: string,
+  specifier: string,
+  usage: Usage,
+  canonicalRoot: string
+): string | undefined => {
+  const path = join(ctx.root, file)
+  const config = ctx.config(path)
+  const parsed = ctx.parsed(config)
+  const esm = isEsm(ctx, parsed, path, usage)
+  const name = packageOf(specifier)
+
+  for (const candidate of [name, typesPackageName(name)]) {
+    const folder = nodeModulesFolder(dirname(path), candidate)
+
+    if (folder === undefined || !ctx.dependencyReaches(canonicalPath(folder))) continue
+
+    const manifest = readJson<unknown>(join(folder, 'package.json'))
+
+    if (!isRecord(manifest)) continue
+
+    const installed = { dir: toPosix(relative(ctx.root, folder)), manifest }
+    const named = `${candidate}${specifier.slice(name.length)}`
+    const found = resolvesByRules(ctx, installed, candidate, named, ctx.resolution(config), parsed.kind, esm, [])
+    const declaration = found === undefined ? undefined : traversable(ctx, canonicalRoot, found)
+
+    if (declaration !== undefined) return declaration
+  }
+
+  return undefined
 }
 
 /** A specifier with a scheme, such as `astro:content`, `virtual:pwa` or `bun:test`: a module a tool provides. */
@@ -2104,7 +2253,7 @@ const aliasFollower = (
       if (known) return known.file
 
       const resolved = resolveModule(ts, parsed.options, path, specifier, esm)
-      const found = resolved === undefined ? undefined : repoFile(canonicalRoot, resolved)
+      const found = resolved === undefined ? undefined : traversable(ctx, canonicalRoot, resolved)
 
       answers.set(key, { file: found })
 
@@ -2129,13 +2278,18 @@ const aliasFollower = (
       if (found !== undefined) return found
     }
 
-    if (rootNames.has(name) || dependencyNames(ctx.manifest(packageDirOf(ctx.packages, file))).includes(name)) return
-
     if (specifier.startsWith('#')) return subpathImport(ctx, file, specifier, usage, canonicalRoot)
+
+    // An installed package: its declarations are read when they can lead to a workspace package.
+    if (!SCHEME.test(specifier) && PACKAGE_NAME.test(name) && nodeModulesFolder(dirname(path), name) !== undefined)
+      return installedDeclaration(ctx, file, specifier, usage, canonicalRoot)
+
+    if (rootNames.has(name) || dependencyNames(ctx.manifest(packageDirOf(ctx.packages, file))).includes(name)) return
 
     if (SCHEME.test(specifier) || !PACKAGE_NAME.test(name) || ctx.installed(toPosix(dirname(file)), name)) return
 
-    return false
+    // An installed package's own import pawl cannot place, as a peer it leaves to the app, is its own.
+    return isInstalledFile(file) ? undefined : false
   }
 }
 
@@ -2159,8 +2313,10 @@ const reach = (
   const found = new Map<string, Set<string>>()
   // One import of a workspace package: reached when it fails. One that resolves leads the
   // traversal to the file it resolves to, which reads that file's own imports.
-  const visit = (file: string, { specifier, usage, reference }: Import, name: string, workspace: Workspace): void => {
-    if (!resolves(ctx, file, specifier, usage, reference) && buildFixes(ctx, workspace, name, specifier))
+  const visit = (file: string, imported: Import, name: string, workspace: Workspace): void => {
+    const { specifier } = imported
+
+    if (buildWouldFix(ctx, file, imported, name, workspace))
       found.set(name, (found.get(name) ?? new Set()).add(specifier))
   }
   // The engine lints none of the files it ignores, but reads the types of those its files import.

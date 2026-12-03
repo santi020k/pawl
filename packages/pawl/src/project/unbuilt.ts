@@ -2303,8 +2303,13 @@ const aliasFollower = (
 
     if (specifier.startsWith('#')) return subpathImport(ctx, file, specifier, usage, canonicalRoot)
 
-    // An installed package: its declarations are read when they can lead to a workspace package.
-    if (!SCHEME.test(specifier) && PACKAGE_NAME.test(name) && nodeModulesFolder(dirname(path), name) !== undefined)
+    // An installed package, or only its `@types` package: its declarations are read when they can
+    // lead to a workspace package.
+    if (
+      !SCHEME.test(specifier) &&
+      PACKAGE_NAME.test(name) &&
+      [name, typesPackageName(name)].some(installed => nodeModulesFolder(dirname(path), installed) !== undefined)
+    )
       return installedDeclaration(ctx, file, specifier, usage, canonicalRoot)
 
     if (rootNames.has(name) || dependencyNames(ctx.manifest(packageDirOf(ctx.packages, file))).includes(name)) return
@@ -2381,7 +2386,11 @@ interface EngineAnswers {
 /** One check's view of a workspace: what it read, the files it checks, and the answers so far. */
 interface Session {
   root: string
-  ctx: Context
+  /**
+   * What the session reads, made on the first question an engine asks: loading the project's
+   * TypeScript runs its code, which only a type-aware engine that inspects the project needs.
+   */
+  ctx: () => Context
   scope?: readonly string[]
   answers: Partial<Record<TypedEngine, EngineAnswers>>
 }
@@ -2394,9 +2403,14 @@ const sessionFor = (root: string, workspace: { readonly packages: readonly strin
 
   if (known && known.root === root) return known
 
+  let ctx: Context | undefined
   const session: Session = {
     root,
-    ctx: context(root, workspace.packages, projectTypeScript(root, workspace.packages) ?? null),
+    ctx: () => {
+      ctx ??= context(root, workspace.packages, projectTypeScript(root, workspace.packages) ?? null)
+
+      return ctx
+    },
     answers: {}
   }
 
@@ -2409,7 +2423,8 @@ const sessionFor = (root: string, workspace: { readonly packages: readonly strin
  * Narrow what `workspaceUnbuilt` reports for a detected workspace to the packages the files a
  * check looks at reach, such as the files of `--changed` or of the Git hook. The type-aware rules
  * read no other package's types, so the others need no build there. Call it before the engines
- * inspect the project.
+ * inspect the project. It only records the files: nothing is read, and the project's TypeScript
+ * is not loaded, until a type-aware engine asks `workspaceUnbuilt`.
  */
 export const narrowWorkspaceTypes = (
   root: string,
@@ -2446,7 +2461,7 @@ export const workspaceUnbuilt = (
   session.answers[engine] = answers
 
   const whole = (): UnbuiltPackage[] => {
-    answers.full ??= fullScan(session.ctx, WORKSPACE_LIMITS, engine, skipped)
+    answers.full ??= fullScan(session.ctx(), WORKSPACE_LIMITS, engine, skipped)
 
     return answers.full
   }
@@ -2454,12 +2469,12 @@ export const workspaceUnbuilt = (
   if (session.scope === undefined) return whole()
 
   if (answers.scoped === undefined) {
-    const reached = reach(session.ctx, session.scope, DEFAULT_LIMITS, engine, skipped)
+    const reached = reach(session.ctx(), session.scope, DEFAULT_LIMITS, engine, skipped)
 
     answers.scoped =
       reached === undefined
         ? whole()
-        : [...reached.keys()].sort().flatMap(name => unbuiltEntry(session.ctx, name, reached.get(name) ?? []))
+        : [...reached.keys()].sort().flatMap(name => unbuiltEntry(session.ctx(), name, reached.get(name) ?? []))
   }
 
   return answers.scoped

@@ -1015,6 +1015,24 @@ describe('a check of part of a workspace', () => {
     expect(result.commands.some(command => command.startsWith('oxlint'))).toBe(false)
   }, 60_000)
 
+  it('loads no TypeScript to narrow the scope, only once a type-aware engine asks', () => {
+    // A stand-in for the project's TypeScript that counts how often the process loads it.
+    const key = `pawlTypescriptLoads${Date.now()}`
+    const root = pair({
+      'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT },
+      'node_modules/typescript/package.json': { name: 'typescript', version: '6.0.3', main: './index.js' },
+      'node_modules/typescript/index.js': `globalThis.${key} = (globalThis.${key} ?? 0) + 1\nmodule.exports = {}\n`
+    })
+    const detected = { packages: PACKAGES }
+    const loads = (): unknown => Reflect.get(globalThis, key)
+
+    narrowWorkspaceTypes(root, detected, ['packages/app/src/a.ts'])
+
+    expect(loads()).toBeUndefined()
+    expect(summary(workspaceUnbuilt(root, detected, 'ESLint'))).toEqual([['@a/core', ['@a/core']]])
+    expect(loads()).toBe(1)
+  })
+
   it('reads the workspace once, for every engine and the scope', async () => {
     const root = workspace('eslint')
     const { detection } = await loadProject(root)
@@ -2567,6 +2585,19 @@ describe('an installed type package that re-exports a workspace package', () => 
       files({
         'tsconfig.json': { compilerOptions: { strict: true, module: 'nodenext', ...types } },
         'packages/app/src/a.ts': source
+      }),
+      { 'node_modules/@a/core': 'packages/core' }
+    )
+    const expected = { whole: [['@a/core', ['@a/core']]], narrowed: ['@a/core'] }
+
+    expect(run(root)).toEqual({ fallback: expected, typescript: expected })
+  })
+
+  it('is read for an ordinary import of a package installed only as its types', () => {
+    const root = pair(
+      files({
+        'tsconfig.json': { compilerOptions: { strict: true, module: 'nodenext', types: [] } },
+        'packages/app/src/a.ts': "export { x } from 'wrapper'\n"
       }),
       { 'node_modules/@a/core': 'packages/core' }
     )

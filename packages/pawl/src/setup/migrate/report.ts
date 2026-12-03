@@ -54,13 +54,22 @@ export const reportFile = (plan: Omit<MigratePlan, 'actions'>, backup: string | 
           '',
           ...(() => {
             const reporting = plan.effective.adopted.filter(item => item.old === 'off').map(item => item.rule)
+            const lowered = plan.effective.adopted.filter(item => rank(item.standard) < rank(item.old))
 
-            return reporting.length > 0
-              ? [
-                  `${plural(reporting.length, 'rule')} the old config had off will now report findings, which go into the baseline: ${reporting.map(rule => `\`${rule}\``).join(', ')}.`,
-                  ''
-                ]
-              : []
+            return [
+              ...(reporting.length > 0
+                ? [
+                    `${plural(reporting.length, 'rule')} the old config had off will now report findings, which go into the baseline: ${reporting.map(rule => `\`${rule}\``).join(', ')}.`,
+                    ''
+                  ]
+                : []),
+              ...(lowered.length > 0
+                ? [
+                    `${plural(lowered.length, 'rule')} the old config ran at a stricter level now ${lowered.length === 1 ? 'takes' : 'take'} pawl's lower one: ${lowered.map(item => `\`${item.rule}\` (${item.old} to ${item.standard})`).join(', ')}. Set ${lowered.length === 1 ? 'it' : 'them'} under \`rules\`, or migrate without \`--adopt-standard\`, to keep the old level.`,
+                    ''
+                  ]
+                : [])
+            ]
           })(),
           '| Rule | Old config | Standard |',
           '| --- | --- | --- |',

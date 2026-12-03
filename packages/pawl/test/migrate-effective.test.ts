@@ -508,6 +508,52 @@ describe('migrating a config too scoped to replay', { timeout: 120_000 }, () => 
     expect(migration.leftOut.join('\n')).toContain('/**/*.weird')
   })
 
+  it("keeps a level stricter than pawl's by default, and lowers it only with adoptStandard, saying so", async () => {
+    const filler = Array.from({ length: 24 }, () => "{ files: ['**/*.js'], rules: { 'no-debugger': 'error' } }")
+    const root = project({
+      'package.json': { name: 'effective-stricter', private: true, type: 'module' },
+      'eslint.config.js': `export default [
+  { files: ['**/*.js'], rules: { 'no-nested-ternary': 'error', 'no-alert': 'warn' } },
+  ${filler.join(',\n  ')}
+]\n`,
+      'src/index.js': 'export const value = 1\n',
+      'scripts/build.js': 'export const build = 1\n'
+    })
+
+    link(root, { eslint: true })
+
+    const plain = await planMigrate({ root })
+    const kept = await pawlEngine(root, plain.policy)
+
+    // Pawl runs no-nested-ternary at warn; the old config's error stays.
+    expect(plain.policy.rules?.['no-nested-ternary']).toBe('error')
+    expect(plain.effective?.adopted).toEqual([])
+
+    for (const file of ['src/index.js', 'scripts/build.js', 'lib/future.js'])
+      expect(await level(kept, file, 'no-nested-ternary'), file).toBe('error')
+
+    const adopting = await planMigrate({ root, adoptStandard: true })
+    const lowered = await pawlEngine(root, adopting.policy)
+
+    expect(adopting.effective?.adopted).toEqual(
+      expect.arrayContaining([
+        { rule: 'no-nested-ternary', old: 'error', standard: 'warn' },
+        { rule: 'no-alert', old: 'warn', standard: 'error' }
+      ])
+    )
+    expect(await level(lowered, 'src/index.js', 'no-nested-ternary')).toBe('warn')
+    expect(await level(lowered, 'src/index.js', 'no-alert')).toBe('error')
+
+    applyPlan(adopting)
+
+    const report = readFileSync(join(root, MIGRATION_REPORT), 'utf8')
+
+    expect(report).toContain(
+      "1 rule the old config ran at a stricter level now takes pawl's lower one: `no-nested-ternary` (error to warn)."
+    )
+    expect(report).not.toContain('`no-alert` (warn to error)')
+  })
+
   it('refuses adoptStandard together with a policy to extend', async () => {
     await expect(planMigrate({ root: fixture(), extends: './company.js', adoptStandard: true })).rejects.toThrow(
       /--adopt-standard/

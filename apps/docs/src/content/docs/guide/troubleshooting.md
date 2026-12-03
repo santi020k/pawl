@@ -159,6 +159,8 @@ An engine's safe fix broke the file, so `pawl fix` put back the text it had befo
 
 Pawl keeps a byte-for-byte copy of at most 64 MiB of files before a fix. In a larger repo, a file past that which a fix breaks is not put back: its `pawl/fix-rolled-back` error says so. Review what the fix changed with `git diff -- "<file>"` and correct it by hand, or run `pawl fix` on fewer files at once. Restoring the file from git, as with `git restore`, also discards your own uncommitted changes to it, and does not work for a file git does not track.
 
+Putting a file back is best-effort. Before each write, pawl checks that the file still holds what pawl last saw or wrote. If an editor or another tool changed it meanwhile, pawl leaves it as it is and says so in a `pawl/fix-rolled-back` error. The check and the write are two steps, so a change in between can still be lost. Pawl puts back the whole file, so the fixes of other engines to it in the same run go back too: run `pawl fix` again after correcting the file. If `pawl fix` is stopped while it guards a fix, some files can keep the fix and others the text from before it. The next run starts from what is on disk, so review the files with `git diff` first.
+
 ### Biome cannot parse an Astro file
 
 ```txt

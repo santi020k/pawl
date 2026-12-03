@@ -15,7 +15,7 @@ import { plural } from '../../utils/text.ts'
 import { PACKAGE_NAME, PEER_RANGES } from '../../version.ts'
 import type { SetupAction } from '../plan.ts'
 import { ESLINT_CONFIG, policyFile } from '../templates.ts'
-import { compareEffective, pickGroupSamples, readsFile, SAMPLE_TRIES } from './effective.ts'
+import { compareEffective, pickGroupSamples, readsFile, SAMPLE_TRIES, standInSamples } from './effective.ts'
 import {
   type EffectiveSummary,
   MIGRATION_REPORT,
@@ -589,10 +589,14 @@ export const planMigrate = async ({
     delete policy.rules
 
     const reader = new eslint.Reader({ cwd: root })
-    const groups = await pickGroupSamples(root, projectFolders(root, detection, files), readsFile(reader))
+    const folders = projectFolders(root, detection, files)
+    const groups = await pickGroupSamples(root, folders, readsFile(reader))
+    // A scope no sampled file is in, such as one for files that do not exist yet, is compared on a
+    // made-up file, so what it sets is kept for the files it will have.
+    const standIns = await standInSamples(files, folders, groups.samples, readsFile(reader))
     const result = await compareEffective({
       adoptStandard,
-      samples: groups.samples,
+      samples: [...groups.samples, ...standIns.samples],
       old: reader,
       engineFor,
       core: eslint.core
@@ -635,6 +639,19 @@ export const planMigrate = async ({
       elsewhere: result.cannotRun,
       adopted: result.adopted
     }
+
+    if (standIns.samples.length > 0)
+      notes.push(
+        `${plural(standIns.samples.length, 'scope')} of the old config had no sampled file, so a made-up file stood for each (${standIns.samples
+          .slice(0, UNSAMPLED_LISTED)
+          .map(sample => sample.file)
+          .join(', ')}${standIns.samples.length > UNSAMPLED_LISTED ? ' and more' : ''}).`
+      )
+
+    if (standIns.unmatched.length > 0)
+      leftOut.push(
+        `${plural(standIns.unmatched.length, 'file pattern')} of the old config matched no sampled file, and no file could stand for ${standIns.unmatched.length === 1 ? 'it' : 'them'} (${standIns.unmatched.slice(0, UNSAMPLED_LISTED).join(', ')}${standIns.unmatched.length > UNSAMPLED_LISTED ? ` and ${standIns.unmatched.length - UNSAMPLED_LISTED} more` : ''}). Add what ${standIns.unmatched.length === 1 ? 'it sets' : 'they set'} under "overrides" by hand.`
+      )
 
     if (groups.unsampled.length > 0)
       leftOut.push(

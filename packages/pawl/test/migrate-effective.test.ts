@@ -459,6 +459,55 @@ describe('migrating a config too scoped to replay', { timeout: 120_000 }, () => 
       expect(await level(after, file, 'no-shadow'), file).toBe('error')
   })
 
+  it('keeps a scope for files that do not exist yet, compared on a made-up file', async () => {
+    const filler = Array.from({ length: 24 }, () => "{ files: ['**/*.js'], rules: { 'no-debugger': 'error' } }")
+    const root = project({
+      'package.json': { name: 'effective-future', private: true, type: 'module' },
+      'eslint.config.js': `export default [
+  { files: ['**/*.js'], rules: { 'no-alert': 'error' } },
+  { files: ['future/**/*.js'], rules: { 'no-alert': 'off' } },
+  ${filler.join(',\n  ')}
+]\n`,
+      'src/index.js': 'export const value = 1\n'
+    })
+
+    link(root, { eslint: true })
+
+    const before = new ESLint({ cwd: root })
+    const migration = await planMigrate({ root })
+    const after = await pawlEngine(root, migration.policy)
+
+    expect(migration.effective?.entries).toBeGreaterThan(24)
+    expect(migration.samples).toContain('future/x.js')
+    expect(migration.notes.join('\n')).toContain('a made-up file stood for each (future/x.js)')
+
+    for (const file of ['src/index.js', 'future/a.js', 'future/deep/b.js'])
+      expect(await level(after, file, 'no-alert'), file).toBe(await level(before, file, 'no-alert'))
+  })
+
+  it('makes up no file for a scope the old config ignores, and lists one no file can stand for', async () => {
+    const filler = Array.from({ length: 24 }, () => "{ files: ['**/*.js'], rules: { 'no-debugger': 'error' } }")
+    const root = project({
+      'package.json': { name: 'effective-no-stand-in', private: true, type: 'module' },
+      'eslint.config.js': `export default [
+  { ignores: ['vendor/**'] },
+  { files: ['vendor/**/*.js'], rules: { 'no-alert': 'off' } },
+  { files: ['**/*.weird'], rules: { 'no-alert': 'off' } },
+  ${filler.join(',\n  ')}
+]\n`,
+      'src/index.js': 'export const value = 1\n'
+    })
+
+    link(root, { eslint: true })
+
+    const migration = await planMigrate({ root })
+
+    expect(migration.samples).not.toContain('vendor/x.js')
+    expect(migration.notes.join('\n')).not.toContain('made-up file')
+    expect(migration.leftOut.join('\n')).toContain('1 file pattern of the old config matched no sampled file')
+    expect(migration.leftOut.join('\n')).toContain('/**/*.weird')
+  })
+
   it('refuses adoptStandard together with a policy to extend', async () => {
     await expect(planMigrate({ root: fixture(), extends: './company.js', adoptStandard: true })).rejects.toThrow(
       /--adopt-standard/

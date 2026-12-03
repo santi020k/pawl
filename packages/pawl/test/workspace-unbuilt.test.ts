@@ -2639,7 +2639,12 @@ describe('types and type arguments in a .tsx file', () => {
   it.each([
     ['a generic function type', 'export type Identity = <T>(value: T) => T\n'],
     ['a quoted > in type arguments', "declare function Select<T>(props: {}): null\nexport const v = <Select<'>'> />\n"],
-    ['a generic function return type', 'export function factory(): <T>(value: T) => T { return x => x }\n']
+    ['a generic function return type', 'export function factory(): <T>(value: T) => T { return x => x }\n'],
+    ['a generic member type in an interface', 'export interface Factory { create: <T>(value: T) => T }\n'],
+    [
+      'type arguments after a space',
+      'declare function Select<T>(props: {}): null\nexport const v = <Select <string> />\n'
+    ]
   ])('leave an import after %s to the scan', (_, head) => {
     const root = pair({
       ...core,

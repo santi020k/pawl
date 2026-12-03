@@ -130,8 +130,13 @@ export const codeOf = (
   // The brackets open in code. A `(` is marked `control` when it holds an `if`, `while`, `for` or
   // `with` head, so that a statement, not a value, starts after its `)`; `function` when it holds
   // the parameters of a function or a method, and `arrow` when it may hold an arrow function's, so
-  // that a `:` after its `)` starts a return type.
-  const brackets: ('control' | 'function' | 'arrow' | '(' | '[' | '{')[] = []
+  // that a `:` after its `)` starts a return type. A `{` is marked `members` when it holds the
+  // members of an interface, a class or an object type, whose `:` gives a member its type.
+  const brackets: ('control' | 'function' | 'arrow' | 'members' | '(' | '[' | '{')[] = []
+  // The depth of brackets at which an `interface` or a `class` waits for the `{` of its body.
+  let bodyHead: number | undefined
+  // A member of the innermost `members` brace has an initializer, as `x = ready ? a : b` in a class.
+  let initializer = false
   // A type starts at the next token, after the `:` of an annotation. A `type` keyword starts a
   // statement, then names an alias that waits for its `=`. The `)` of parameters was the last
   // token, so a `:` starts a return type.
@@ -171,6 +176,12 @@ export const codeOf = (
     if (name && DECLARATIONS.has(beforeLast)) return true
     const inside = brackets.at(-1)
 
+    // A member's name, optional or an index signature, in an interface, a class or an object type;
+    // not a conditional in a class field's initializer.
+    if (inside === 'members') {
+      return !initializer && (name || last === ']' || (last === '?' && WORD.test(beforeLast.at(-1) ?? '')))
+    }
+
     if (inside !== '(' && inside !== 'function' && inside !== 'arrow') return false
 
     return (name && (beforeLast === '(' || beforeLast === ',')) || (last === '?' && WORD.test(beforeLast.at(-1) ?? ''))
@@ -183,7 +194,11 @@ export const codeOf = (
 
       if ((CONTROL.has(last) && beforeLast !== '.') || (last === 'await' && beforeLast === 'for')) {
         brackets.push('control')
-      } else if (last === 'function' || (name && METHOD_BEFORE.has(beforeLast))) {
+      } else if (
+        last === 'function' ||
+        (name && METHOD_BEFORE.has(beforeLast)) ||
+        (name && brackets.at(-1) === 'members' && !initializer)
+      ) {
         brackets.push('function')
       } else {
         brackets.push(ARROW_BEFORE.has(last) ? 'arrow' : '(')
@@ -194,11 +209,19 @@ export const codeOf = (
       // The body of a function after its return type, as `(): T {`; a `{` after `:` or `|` is an object type.
       if (typed?.kind !== 'alias' && typedHere() && typeWhole()) typed = undefined
 
-      brackets.push(char)
+      // The body of an interface or a class, or an object type after an annotation's `:`.
+      const members = bodyHead === brackets.length || typeNext
+
+      if (bodyHead === brackets.length) bodyHead = undefined
+
+      brackets.push(members ? 'members' : char)
+
+      if (members) initializer = false
     } else if (char === ')' || char === ']' || char === '}') {
       const opened = brackets.pop()
 
       if (typed !== undefined && brackets.length < typed.depth) typed = undefined
+      if (char === '}' && bodyHead !== undefined && brackets.length < bodyHead) bodyHead = undefined
       if (opened === 'control') {
         // A statement starts after the head of an `if` or a loop, as after a `;`.
         token(';')
@@ -212,17 +235,31 @@ export const codeOf = (
 
         return
       }
-    } else if (char === ';') {
+    } else if (char === ';' || char === ',') {
+      // The next member of an interface, a class or an object type.
+      if (brackets.at(-1) === 'members') initializer = false
+      if (char === ',') {
+        token(char)
+
+        return
+      }
+
       aliasNamed = false
+      bodyHead = undefined
 
       if (typedHere()) typed = undefined
     } else if (char === '=' && aliasNamed) {
       aliasNamed = false
       typed = { depth: brackets.length, kind: 'alias' }
+    } else if (char === '=' && brackets.at(-1) === 'members') {
+      initializer = true
     } else if (char === '>' && last === '=' && typed?.kind === 'arrow' && typedHere()) {
       // The `=>` of an arrow function ends its return type.
       typed = undefined
     } else if (char === ':') {
+      // A `:` in a class head is none, as `{ class: 1 }` shows.
+      bodyHead = undefined
+
       const annotation = annotates()
       const returns = returnNext
 
@@ -288,6 +325,21 @@ export const codeOf = (
     let at = from
 
     while (at < text.length && TAG_NAME.test(text[at] ?? '')) at++
+
+    // Whitespace and comments may come between the name and its type arguments, as `<Select <Option>`.
+    for (;;) {
+      if (/\s/.test(text[at] ?? '')) {
+        at++
+      } else if (text[at] === '/' && text[at + 1] === '/') {
+        while (at < text.length && !LINE_END.test(text[at] ?? '')) at++
+      } else if (text[at] === '/' && text[at + 1] === '*') {
+        const end = text.indexOf('*/', at + 2)
+
+        at = end === -1 ? text.length : end + 2
+      } else {
+        break
+      }
+    }
 
     if (text[at] !== '<') return at
 
@@ -534,6 +586,9 @@ export const codeOf = (
         if (word === 'from') aliasNamed = false
         else if (typeKeyword && !lineBreak && typed === undefined) aliasNamed = true
 
+        // An `interface` or a `class` waits for the `{` of its body at this depth.
+        if ((word === 'interface' || word === 'class') && last !== '.') bodyHead = brackets.length
+
         token(word)
         typeKeyword = word === 'type' && statement
         index = end
@@ -554,6 +609,8 @@ export const codeOf = (
           // A line that ends after a whole type at its depth may end it, as `type Props = {}` does;
           // the next line decides. A line that ends after `=` or `|` goes on with it.
           if (typedHere() && typeWhole()) typeBreak = true
+          // A line that ends after a whole value ends a class field's initializer.
+          if (brackets.at(-1) === 'members' && typeWhole()) initializer = false
         } else if (!/\s/.test(char)) {
           punctuation(char)
         }

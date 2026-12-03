@@ -413,3 +413,63 @@ describe('the end of a type alias in a .tsx file', () => {
     }
   )
 })
+
+describe('members of an interface, a class or an object type in a .tsx file', () => {
+  const jsx = (text: string): string => codeOf(text, { jsx: true })
+  const after = "export const load = () => import('@a/core')\n"
+
+  it.each([
+    'export interface Factory { create: <T>(value: T) => T }\n',
+    'interface Factory<T = unknown> extends Base, Other<T> {\n  name: string\n  create?: <T>(value: T) => T\n  [key: string]: <T>(value: T) => T\n  make(): <T>(value: T) => T\n}\n',
+    'class Factory {\n  label = "factory"\n  create: <T>(value: T) => T = x => x\n}\n',
+    'export default class extends Base implements Maker, Other {\n  static create?: <T>(value: T) => T\n}\n',
+    'let factory: { create: <T>(value: T) => T; name: string }\n',
+    'function use(factory: { create: <T>(value: T) => T }) {}\n'
+  ])('have types, not JSX, and code after them stays: %j', head => {
+    const text = `${head}${after}`
+
+    expect(jsx(text)).toBe(text)
+  })
+
+  it.each([
+    "const options = { view: <T>require('x')</T> }\n",
+    "const options = { class: 'a', nested: { view: <T>require('x')</T> } }\n",
+    "class View {\n  view = ready ? null : <T>require('x')</T>\n}\n",
+    "class View {\n  render() { return ready ? a : <T>require('x')</T> }\n}\n",
+    "interface Props { label: string }\nconst view = <T>require('x')</T>\n"
+  ])('leave JSX in an object literal, a class field or a method alone: %j', text => {
+    expect(jsx(text)).not.toContain("require('x')")
+  })
+})
+
+describe('type arguments after a tag name and trivia', () => {
+  const jsx = (text: string): string => codeOf(text, { jsx: true })
+  const after = "import { kept } from 'kept'"
+
+  it.each([
+    '<Select <Option> value="x" />',
+    '<Select\n  <Option>\n  value="x" />',
+    '<Select /* the option */ <Option> value="x" />',
+    '<Select // the option\n  <Option> value="x" />'
+  ])('are skipped: %j', element => {
+    expect(jsx(`const view = ${element}\n${after}\n`)).toContain(after)
+  })
+
+  it('leave a tag without them, past a comment, as it was', () => {
+    const code = jsx(`const view = <Select /* c */ value="x">hello</Select>\n${after}\n`)
+
+    expect(code).toContain(after)
+    expect(code).not.toContain('hello')
+  })
+
+  it.each(['<A ', '<A /**/', '<A //\n', 'interface A{a:', 'class A{a=b?c:', 'let a:{b:<'])(
+    'are read in linear time: %j',
+    unit => {
+      const text = unit.repeat(200_000)
+      const started = performance.now()
+
+      expect(codeOf(text, { jsx: true })).toHaveLength(text.length)
+      expect(performance.now() - started).toBeLessThan(2000)
+    }
+  )
+})

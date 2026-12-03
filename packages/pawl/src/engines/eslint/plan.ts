@@ -22,6 +22,7 @@ import {
 import type { Policy, Runtime } from '../../types.ts'
 import { isRecord } from '../../utils/json.ts'
 import { toList } from '../../utils/list.ts'
+import { installedVersion } from '../../utils/semver.ts'
 import { oxlintCovers, tsgolintInstalled } from '../oxlint/config.ts'
 import { outsideTsconfig, splitDefaultProject } from './default-project.ts'
 import {
@@ -270,8 +271,11 @@ const splitRule = (name: string): string | undefined => {
 const entryFor = (packs: readonly string[], pack: Pack): string | undefined =>
   packs.find(entry => entry === pack.name || entry.startsWith(`${pack.name}/`))
 
+/** What decides whether a pack is wanted. */
+type Activation = Pick<EslintPlanOptions, 'policy' | 'biomeActive' | 'oxlintActive' | 'typescript' | 'dependencies'>
+
 /** A pack is wanted when the policy names it, the project depends on what it is for, or ESLint is the linter. */
-const wants = (pack: Pack, options: EslintPlanOptions): 'named' | 'auto' | 'suggested' | undefined => {
+const wants = (pack: Pack, options: Activation): 'named' | 'auto' | 'suggested' | undefined => {
   if (entryFor(options.policy.packs, pack)) return 'named'
 
   const eslintLints = !options.biomeActive && options.oxlintActive !== true
@@ -1473,16 +1477,31 @@ export interface EslintOptions extends EslintIntegrationOptions {
  * True when the ESLint plan for a project turns on type information, as `eslintPlan` does: a pack
  * that reads types is on, as the typescript pack is when the policy names it or ESLint is the
  * linter of a TypeScript project, or the policy gives ESLint a typescript-eslint rule that reads
- * types, such as `@typescript-eslint/no-floating-promises`, which no fast linter covers. Without
- * loading a plugin, so an engine can ask while it inspects the project.
+ * types, such as `@typescript-eslint/no-floating-promises`, which no fast linter covers. A pack is
+ * on as the plan decides (see `wants`), so a dependency that suggests a type-aware pack, with its
+ * plugin installed, counts too. Without loading a plugin, so an engine can ask while it inspects.
  */
 export const planNeedsTypes = ({ root, policy, detection, tools }: Project): boolean => {
-  const named = policy.packs.some(entry => PACKS.find(pack => pack.name === entry.split('/')[0])?.typeAware === true)
-
-  if (named || (tools.linter === 'eslint' && detection.typescript)) return true
-
   const biomeActive = tools.linter === 'biome'
   const oxlintActive = tools.linter === 'oxlint'
+  const activation: Activation = {
+    policy,
+    biomeActive,
+    oxlintActive,
+    typescript: detection.typescript,
+    dependencies: detection.dependencies
+  }
+  // A type-aware pack switches on as `loadPacks` decides: named or for the linter, or suggested by a
+  // dependency, as Stencil's is by @stencil/core, when its plugin is installed.
+  const packReadsTypes = PACKS.some(pack => {
+    if (pack.typeAware !== true) return false
+
+    const reason = wants(pack, activation)
+
+    return reason === 'suggested' ? installedVersion(root, pack.plugin) !== undefined : reason !== undefined
+  })
+
+  if (packReadsTypes) return true
   const oxlintTypeAware = oxlintActive && tsgolintInstalled(root)
 
   return [

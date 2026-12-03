@@ -13,7 +13,7 @@ import {
 } from '../src/engines/eslint/default-project.ts'
 import { eslint as eslintEngine } from '../src/engines/eslint/engine.ts'
 import { crashingRuleWarnings } from '../src/engines/eslint/known-issues.ts'
-import { eslintPlan } from '../src/engines/eslint/plan.ts'
+import { eslintPlan, planNeedsTypes } from '../src/engines/eslint/plan.ts'
 import { oxlint as oxlintEngine } from '../src/engines/oxlint/engine.ts'
 import { mergeLayers } from '../src/index.ts'
 import { loadPolicy } from '../src/policy/load.ts'
@@ -284,6 +284,39 @@ describe('workspace packages whose types are not built', () => {
     linkTypescript(root)
 
     expect(eslintEngine.inspect(await loadProject(root))).toEqual({ runnable: true, issues: [] })
+  })
+
+  it('stop ESLint when a dependency switches on a type-aware pack, as @stencil/core does Stencil', async () => {
+    const stencil = (plugin: boolean): string => {
+      const root = workspace({
+        'package.json': {
+          name: 'repo',
+          private: true,
+          type: 'module',
+          dependencies: { ...ROOT_DEPENDENCIES, '@stencil/core': '^4.0.0' }
+        },
+        // Biome lints, and ESLint runs next to it for the packs, as the flat config asks.
+        'pawl.config.json': {},
+        ...(plugin
+          ? { 'node_modules/@stencil/eslint-plugin/package.json': { name: '@stencil/eslint-plugin', version: '1.0.0' } }
+          : {})
+      })
+
+      link(root, { eslint: true })
+      linkTypescript(root)
+
+      return root
+    }
+    const installed = await loadProject(stencil(true))
+
+    expect(planNeedsTypes(installed)).toBe(true)
+    expect(eslintEngine.inspect(installed).issues.map(issue => issue.code)).toEqual(['workspace-unbuilt'])
+
+    // Without its plugin the pack is only suggested, so ESLint reads no types and nothing stops it.
+    const missing = await loadProject(stencil(false))
+
+    expect(planNeedsTypes(missing)).toBe(false)
+    expect(eslintEngine.inspect(missing)).toEqual({ runnable: true, issues: [] })
   })
 
   it('do not stop ESLint without typescript-eslint, whose absence is its own problem', async () => {

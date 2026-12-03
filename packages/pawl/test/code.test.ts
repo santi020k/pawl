@@ -684,3 +684,61 @@ describe('keywords before JSX in a .tsx file', () => {
     expect(performance.now() - started).toBeLessThan(2000)
   })
 })
+
+describe('identifiers beyond ASCII', () => {
+  const jsx = (text: string): string => codeOf(text, { jsx: true })
+
+  it.each([
+    "const café = 4; const half = café / 2; import('@a/core')\n",
+    "const 名前 = 4; const half = 名前 / 2 / n; import('@a/core')\n",
+    "const 𝑥 = 4; const half = 𝑥 / 2 / n; import('@a/core')\n",
+    "const a\\u0062 = 4; const half = a\\u0062 / 2 / n; import('@a/core')\n",
+    "const \\u{1D465}a = 4; const half = \\u{1D465}a / 2 / n; import('@a/core')\n",
+    "const a\\u200Cb = 4; const half = a\\u200Cb / 2 / n; import('@a/core')\n",
+    "let count = 4; const half = ñu++ / 2; import('@a/core')\n",
+    "const half = ü! / 2; import('@a/core')\n"
+  ])('end a value, so a / after them divides: %j', text => {
+    expect(codeOf(text)).toBe(text)
+    expect(codeOf(text, { specifiersOnly: true })).toContain("import('@a/core')")
+  })
+
+  it('include ZWNJ and ZWJ inside a name', () => {
+    const text = "const a\u200Cb = 4; const half = a\u200Cb / 2 / n; import('@a/core')\n"
+
+    expect(codeOf(text)).toBe(text)
+  })
+
+  it.each([
+    "const view = <Äb>require('x')</Äb>\n",
+    "const view = <Ü.Öl>require('x')</Ü.Öl>\n",
+    "const view = <名前 label='x'>require('x')</名前>\n",
+    "const view = <𝑋>require('x')</𝑋>\n"
+  ])('start a JSX element name: %j', text => {
+    const code = jsx(text)
+
+    expect(code).not.toContain("require('x')")
+    expect(code).toHaveLength(text.length)
+  })
+
+  it.each([
+    "export const id = <Ü,>(v: Ü) => v\nexport const load = () => import('@a/core')\n",
+    "export const id = <名前 extends unknown>(v: 名前) => v\nexport const load = () => import('@a/core')\n",
+    "export const id = <const Ü,>(v: Ü) => v\nexport const load = () => import('@a/core')\n",
+    "export const all = identity<<Ü>(x: Ü) => Ü>(x => x)\nexport const load = () => import('@a/core')\n",
+    "export const v = <Wä<Ö> label='x' />\nexport const load = () => import('@a/core')\n"
+  ])('name type parameters and type arguments: %j', text => {
+    expect(jsx(text)).toContain("export const load = () => import('@a/core')")
+  })
+
+  it('end a keyword only where the name ends, as extendsÜ is a name', () => {
+    expect(jsx("const view = <T extendsÜ>require('x')</T>\n")).not.toContain("require('x')")
+  })
+
+  it.each(['é', 'é/', '𝑥/', '\\u0061/', '\\u{1D465}/', '<Ü', '<Ü,>', 'a\\u'])('are read in linear time: %j', unit => {
+    const text = unit.repeat(200_000)
+    const started = performance.now()
+
+    expect(codeOf(text, { jsx: true })).toHaveLength(text.length)
+    expect(performance.now() - started).toBeLessThan(2000)
+  })
+})

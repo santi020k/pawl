@@ -2856,6 +2856,7 @@ describe('types and type arguments in a .tsx file', () => {
     ['nested type arguments', 'export let later: Promise<Array<<T>(x: T) => T>> | undefined\n'],
     ['a comment in type parameters', 'export const id = <T /* comment */,>(value: T) => value\n'],
     ['a comment right after the < of type parameters', 'export const id = < /* c */ T,>(v: T) => v\n'],
+    ['a division by a name beyond ASCII', 'const café = 4\nexport const half = café / 2; '],
     [
       'type arguments on a call',
       'const identity = <T,>(value: T) => value\nexport const all = identity<<T>(x: T) => T>(x => x)\n'

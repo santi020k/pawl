@@ -54,8 +54,46 @@ const pastTrivia = (text: string, from: number): number => {
   }
 }
 
-/** A character of an identifier or keyword. */
-const WORD = /[\w$]/
+/**
+ * A character of an identifier, a keyword or a number, by JavaScript's rules: `ID_Continue`, `$`,
+ * ZWNJ and ZWJ, or a `\u` escape, as in `café` or `\u0061`. Sticky, so it reads at one offset only.
+ */
+const IDENTIFIER_PART = /[\p{ID_Continue}$\u200C\u200D]|\\u(?:[\da-fA-F]{4}|\{[\da-fA-F]{1,6}\})/uy
+
+/** The first character of a JSX element's name: `ID_Start`, `$` or `_`. Sticky, as above. */
+const IDENTIFIER_START = /[\p{ID_Start}$_]/uy
+
+/** How long a match of a sticky pattern is at `at`, in code units: 0 when there is none. */
+const lengthAt = (pattern: RegExp, text: string, at: number): number => {
+  pattern.lastIndex = at
+
+  return pattern.exec(text)?.[0].length ?? 0
+}
+
+/** How long the identifier character at `at` is: 2 for an astral one, 6 or more for an escape. */
+const wordAt = (text: string, at: number): number => lengthAt(IDENTIFIER_PART, text, at)
+
+/** Past the identifier, keyword or number that starts at `from`. */
+const pastWord = (text: string, from: number): number => {
+  let end = from
+  let step = wordAt(text, end)
+
+  while (step > 0) {
+    end += step
+    step = wordAt(text, end)
+  }
+
+  return end
+}
+
+/** A token ends with an identifier character, as a name, a keyword or a number does. */
+const endsWord = (token: string): boolean => {
+  const low = token.charCodeAt(token.length - 1)
+  // The last character of an astral identifier, as `𝑥`, is two code units.
+  const from = low >= 0xdc00 && low <= 0xdfff ? token.length - 2 : token.length - 1
+
+  return from >= 0 && wordAt(token, from) > 0
+}
 /** A run of text with every character but line ends turned into a space, so offsets and lines stay. */
 const blank = (text: string): string => text.replace(/[^\n]/g, ' ')
 
@@ -118,11 +156,11 @@ const TYPE_GOES_ON = /[|&?:]/
 /** The modifiers a type parameter can have before its name: `<const T,>`, `<in out T,>`. */
 const MODIFIERS: ReadonlySet<string> = new Set(['const', 'in', 'out'])
 
-/** A character of a JSX element's name: a member name as `Foo.Bar` or a namespaced one as `svg:rect`. */
-const TAG_NAME = /[\w$.:-]/
+/** The punctuation of a JSX element's name: a member name as `Foo.Bar` or a namespaced one as `svg:rect`. */
+const TAG_PUNCTUATION = /[.:-]/
 
 /** The start of a JSX element's name, or `>` for a fragment. */
-const JSX_START = /[A-Za-z_$>]/
+const jsxStartAt = (text: string, at: number): boolean => text[at] === '>' || lengthAt(IDENTIFIER_START, text, at) > 0
 
 /**
  * The code of a file with what cannot import anything blanked out: comments, the text of regular
@@ -197,9 +235,7 @@ export const codeOf = (
   // after punctuation that is not the end of a value. After a name, a number or `)` it cannot.
   // A keyword after `.` is a property, as `obj.default < b`, and ends a value as any name does.
   const expressionStarts = (): boolean =>
-    last === '' ||
-    (REGEX_KEYWORDS.has(last) && beforeLast !== '.') ||
-    (!VALUE_END.has(last) && !WORD.test(last.at(-1) ?? ''))
+    last === '' || (REGEX_KEYWORDS.has(last) && beforeLast !== '.') || (!VALUE_END.has(last) && !endsWord(last))
   // A type is whole after the last token: a name, a literal, or a closing bracket, as `}` of an
   // object type or `>` of type arguments; not after an operator, as `|`, `=>` or `keyof`.
   const typeWhole = (): boolean =>
@@ -209,7 +245,7 @@ export const codeOf = (
   // What a `(` holds, by the tokens before it: an `if` or a loop's head, a function's or a method's
   // parameters, maybe an arrow function's, or anything else.
   const parenKind = (): 'control' | 'function' | 'arrow' | '(' => {
-    const name = WORD.test(last.at(-1) ?? '') && !REGEX_KEYWORDS.has(last)
+    const name = endsWord(last) && !REGEX_KEYWORDS.has(last)
 
     if ((CONTROL.has(last) && beforeLast !== '.') || (last === 'await' && beforeLast === 'for')) return 'control'
     if (last === 'function' || (name && METHOD_BEFORE.has(beforeLast))) return 'function'
@@ -230,7 +266,7 @@ export const codeOf = (
   // parameter's name, optional or not, right inside `(` or after a `,` there. A `:` of an object
   // literal or of a conditional is none.
   const annotates = (): boolean => {
-    const name = WORD.test(last.at(-1) ?? '') && !REGEX_KEYWORDS.has(last)
+    const name = endsWord(last) && !REGEX_KEYWORDS.has(last)
 
     if (name && DECLARATIONS.has(beforeLast)) return true
     const inside = brackets.at(-1)
@@ -238,12 +274,12 @@ export const codeOf = (
     // A member's name, optional or an index signature, in an interface, a class or an object type;
     // not a conditional in a class field's initializer.
     if (inside === 'members') {
-      return !initializer && (name || last === ']' || (last === '?' && WORD.test(beforeLast.at(-1) ?? '')))
+      return !initializer && (name || last === ']' || (last === '?' && endsWord(beforeLast)))
     }
 
     if (inside !== '(' && inside !== 'function' && inside !== 'arrow') return false
 
-    return (name && (beforeLast === '(' || beforeLast === ',')) || (last === '?' && WORD.test(beforeLast.at(-1) ?? ''))
+    return (name && (beforeLast === '(' || beforeLast === ',')) || (last === '?' && endsWord(beforeLast))
   }
   // One punctuation character of code, kept track of: the brackets it opens and closes, and the
   // start and end of a type it marks.
@@ -380,13 +416,7 @@ export const codeOf = (
   // `<T>` alone is JSX. The look-ahead reads one or two names and the whitespace and comments after
   // them only.
   const typeParameters = (at: number): boolean => {
-    const word = (from: number): number => {
-      let end = from
-
-      while (end < text.length && WORD.test(text[end] ?? '')) end++
-
-      return end
-    }
+    const word = (from: number): number => pastWord(text, from)
     // Whitespace and comments may come after the `<` too, as in `< /* c */ T,>`.
     const nameStart = pastTrivia(text, at + 1)
     const nameEnd = word(nameStart)
@@ -403,16 +433,14 @@ export const codeOf = (
     return (
       text[after] === ',' ||
       (text[after] === '=' && text[after + 1] !== '>') ||
-      (text.startsWith('extends', after) && !WORD.test(text[extendsEnd] ?? ''))
+      (text.startsWith('extends', after) && wordAt(text, extendsEnd) === 0)
     )
   }
   // Type arguments or parameters start at `at`, not a `<<` shift: `<` and a name that `>` or `,`
   // follows, past whitespace and comments, or type parameters, as in `identity<<T>(x: T) => T>`.
   const typeListAt = (at: number): boolean => {
     const nameStart = pastTrivia(text, at + 1)
-    let nameEnd = nameStart
-
-    while (nameEnd < text.length && WORD.test(text[nameEnd] ?? '')) nameEnd++
+    const nameEnd = pastWord(text, nameStart)
 
     if (nameEnd === nameStart) return false
 
@@ -425,7 +453,13 @@ export const codeOf = (
   const pastTagName = (from: number): number => {
     let at = from
 
-    while (at < text.length && TAG_NAME.test(text[at] ?? '')) at++
+    const tagStep = (): number => (TAG_PUNCTUATION.test(text[at] ?? '') ? 1 : wordAt(text, at))
+    let step = tagStep()
+
+    while (step > 0) {
+      at += step
+      step = tagStep()
+    }
 
     // Whitespace and comments may come between the name and its type arguments, as `<Select <Option>`.
     at = pastTrivia(text, at)
@@ -630,7 +664,7 @@ export const codeOf = (
       expressionStarts() &&
       !typeNext &&
       typed === undefined &&
-      JSX_START.test(text[pastTrivia(text, index + 1)] ?? '') &&
+      jsxStartAt(text, pastTrivia(text, index + 1)) &&
       !typeParameters(index)
     ) {
       // Whitespace and comments may come after the `<`, as in `< /* c */ div>`; they are no code.
@@ -666,11 +700,9 @@ export const codeOf = (
       if (top && char === '{') top.depth++
       else if (top && char === '}') top.depth--
 
-      if (WORD.test(char)) {
+      if (wordAt(text, index) > 0) {
         // A whole word at once, so each character is still read once.
-        let end = index + 1
-
-        while (end < text.length && WORD.test(text[end] ?? '')) end++
+        const end = pastWord(text, index)
 
         const word = text.slice(index, end)
 

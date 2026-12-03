@@ -152,8 +152,8 @@ describe('migration from workspace projects', { timeout: 60_000 }, () => {
     const { after, migration } = await migrate(root)
     const leftOut = migration.leftOut.join('\n')
 
-    expect(leftOut).toContain('"web/legacy" skips apps/web/legacy/**')
-    expect(leftOut).toContain('(no-debugger) were left out')
+    // The skipped folder is an exclusion of the override, so nothing about it is left out.
+    expect(leftOut).not.toContain('"web/legacy" skips')
     expect(leftOut).toContain('set languageOptions ("web/legacy")')
     expect(leftOut).toContain('set settings ("web/legacy")')
     expect(leftOut).toContain('semi')
@@ -162,11 +162,14 @@ describe('migration from workspace projects', { timeout: 60_000 }, () => {
     expect(migration.notes.some(note => note.includes('partial') && note.includes(MIGRATION_REPORT))).toBe(true)
     expect(describeMigration(migration).join('\n')).toContain('parts left out')
 
-    // What the entry tightened covers the files it skipped too. What it loosened is left out,
-    // so no file is looser than before.
+    // The entry's levels reach its files and not the ones it skipped, as before.
+    expect(migration.policy.overrides?.map(override => override.files)).toContainEqual([
+      '/apps/web/**/*.js',
+      '!/apps/web/legacy/**'
+    ])
     expect(await resolvedRule(after, 'apps/web/index.js', 'no-alert')).toEqual([2])
-    expect(await resolvedRule(after, 'apps/web/legacy/old.js', 'no-alert')).toEqual([2])
-    expect(await resolvedRule(after, 'apps/web/index.js', 'no-debugger')).toEqual([2])
+    expect(await resolvedRule(after, 'apps/web/legacy/old.js', 'no-alert')).toEqual([0])
+    expect(await resolvedRule(after, 'apps/web/index.js', 'no-debugger')).toEqual([0])
     expect(await resolvedRule(after, 'apps/web/legacy/old.js', 'no-debugger')).toEqual([2])
     expect(await resolvedRule(after, 'src/index.js', 'no-alert')).toEqual([0])
 

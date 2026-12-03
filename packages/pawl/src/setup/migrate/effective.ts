@@ -9,7 +9,7 @@
 import { matchesGlob } from 'node:path'
 import { getRule } from '../../catalog/rules.ts'
 import { listFiles } from '../../project/files.ts'
-import { expandBraces, toEngineGlob, WALK_SKIP } from '../../project/ignores.ts'
+import { expandBraces, makeIgnore, toEngineGlob, WALK_SKIP } from '../../project/ignores.ts'
 import type { Level, OverrideInput, PolicyInput } from '../../types.ts'
 import { sameJson } from '../../utils/json.ts'
 import {
@@ -65,6 +65,11 @@ export interface Sample {
    * `tools/scripts`, whose files often have exceptions of their own.
    */
   special?: string
+  /**
+   * The file patterns of the old config's scopes this file is in and others of its folder and kind
+   * are not, such as `/src/generated/**\/*.js`. An exact fix for it names these, not its whole folder.
+   */
+  scope?: string[]
 }
 
 /** Folders whose files a config often treats apart from the rest of their project. */
@@ -117,13 +122,16 @@ export interface GroupSamples {
 
 /**
  * One file of each kind in each folder: every project folder, and the rest of the repo, with the
- * special folders inside each sampled apart. Files git does not see, folders nothing is checked in,
- * and files the old config ignores are not sampled.
+ * special folders inside each sampled apart. Within each, the files in a scope of the old config
+ * that some of their neighbours are not in, such as `src/generated/**\/*.js`, are sampled apart
+ * from those neighbours too. Files git does not see, folders nothing is checked in, and files the
+ * old config ignores are not sampled.
  */
 export const pickGroupSamples = async (
   root: string,
   dirs: readonly string[],
-  reads: (file: string) => Promise<boolean>
+  reads: (file: string) => Promise<boolean>,
+  scopes: readonly string[] = []
 ): Promise<GroupSamples> => {
   const deepest = deepestFirst(dirs)
   // Source files speak for a folder best; scripts and fixtures often have exceptions of their own.
@@ -152,15 +160,45 @@ export const pickGroupSamples = async (
     placed.flatMap(({ special, top }) => (special?.includes('/') && top !== undefined ? [top] : []))
   )
 
-  for (const { file, kind, dir, special, top } of placed) {
+  const matchers = [...new Set(scopes)]
+    .filter(pattern => !pattern.startsWith('!'))
+    .map(pattern => ({ pattern, matches: makeIgnore(expandBraces(pattern)) }))
+  /** The group of a file before scopes: its folder and kind, and its special folder. */
+  const groupOf = ({ kind, dir, special, top }: Located): string => {
     const neighbour = special === undefined && top !== undefined && nested.has(top)
+
+    return `${dir}\0${kind}\0${special ?? ''}${neighbour ? `\0${top}` : ''}`
+  }
+  const scopesOf = new Map(placed.map(found => [found.file, matchers.filter(({ matches }) => matches(found.file))]))
+  /** For each group, the scopes every one of its files is in, which tell none of them apart. */
+  const shared = new Map<string, Set<string>>()
+
+  for (const found of placed) {
+    const own = new Set((scopesOf.get(found.file) ?? []).map(({ pattern }) => pattern))
+    const group = groupOf(found)
+    const common = shared.get(group)
+
+    shared.set(group, common ? new Set([...common].filter(pattern => own.has(pattern))) : own)
+  }
+
+  for (const found of placed) {
+    const { file, kind, dir, special, top } = found
+    const group = groupOf(found)
+    const neighbour = special === undefined && top !== undefined && nested.has(top)
+    const scope = (scopesOf.get(file) ?? [])
+      .map(({ pattern }) => pattern)
+      .filter(pattern => !shared.get(group)?.has(pattern))
     // A special folder is sampled on its own, or its files would share the folder's sample and
-    // the exceptions a config makes for them would never be compared.
-    const key = `${dir}\0${kind}\0${special ?? ''}${neighbour ? `\0${top}` : ''}`
+    // the exceptions a config makes for them would never be compared. So is a scope only some
+    // files of a group are in, or one of them would speak for the others.
+    const key = `${group}\0${scope.join('\0')}`
 
     if (neighbour) neighbours.add(key)
 
-    const sample: Sample = { file, dir, kind, ...(special ? { special } : {}) }
+    // A scope of the old config the old config ignores needs no note when given up on.
+    if (scope.length > 0) neighbours.add(key)
+
+    const sample: Sample = { file, dir, kind, ...(special ? { special } : {}), ...(scope.length > 0 ? { scope } : {}) }
     const tried = tries.get(key) ?? { count: 0, group: sample }
 
     if (seen.has(key) || tried.count >= SAMPLE_TRIES) continue
@@ -174,9 +212,13 @@ export const pickGroupSamples = async (
     samples.push(sample)
   }
 
-  const unsampled = [...tries]
-    .filter(([key, { count }]) => count >= SAMPLE_TRIES && !seen.has(key) && !neighbours.has(key))
-    .map(([, { group }]) => sampleGlobs(group).join(', '))
+  const unsampled = [
+    ...new Set(
+      [...tries]
+        .filter(([key, { count }]) => count >= SAMPLE_TRIES && !seen.has(key) && !neighbours.has(key))
+        .map(([, { group }]) => sampleGlobs(group).join(', '))
+    )
+  ]
 
   return { samples, unsampled }
 }
@@ -250,7 +292,8 @@ export const standInSamples = async (
         file: found.file,
         dir: found.dir,
         kind: found.kind,
-        ...(found.special ? { special: found.special } : {})
+        ...(found.special ? { special: found.special } : {}),
+        scope: [glob]
       })
     }
   }
@@ -355,6 +398,20 @@ const sampleGlobs = (sample: Sample): string[] =>
  * sits there, so the fix does not reach into any project.
  */
 const exactGlobs = (sample: Sample): string[] => {
+  if (sample.scope !== undefined && sample.scope.length > 0) {
+    // A scope for every folder, such as `**/generated/**`, is named from the sample's own folder.
+    const top = sample.file.includes('/') ? sample.file.slice(0, sample.file.indexOf('/')) : ''
+    const base = sample.dir === '' ? top : sample.dir
+
+    return sample.scope.map(pattern => {
+      const body = pattern.replace(/^\//, '')
+
+      if (!body.startsWith('**/')) return pattern
+
+      return base === '' ? `/${body.slice(3)}` : `${base}/${body}`
+    })
+  }
+
   if (sample.dir !== '' || sample.special !== undefined) return sampleGlobs(sample)
 
   const slash = sample.file.indexOf('/')
@@ -362,6 +419,9 @@ const exactGlobs = (sample: Sample): string[] => {
 
   return slash === -1 ? globs.map(glob => `/${glob}`) : globs.map(glob => `${sample.file.slice(0, slash)}/**/${glob}`)
 }
+
+/** A fix for a scope comes after the fixes of its tier for whole folders, which it is narrower than. */
+const scoped = (sample: Sample): number => (sample.scope !== undefined && sample.scope.length > 0 ? 0.5 : 0)
 
 /** How broad an override is, so broad ones come first and narrower ones win where they overlap. */
 interface Placed {
@@ -657,7 +717,7 @@ export const compareEffective = async ({
       for (const index of defined.filter(wrong)) {
         const sample = samples[index]
 
-        if (sample) place(exactGlobs(sample), 3, sample.kind, name, target[index] as Value)
+        if (sample) place(exactGlobs(sample), 3 + scoped(sample), sample.kind, name, target[index] as Value)
       }
     }
   }
@@ -816,7 +876,7 @@ export const compareEffective = async ({
       for (const { index, value } of items) {
         const sample = samples[index]
 
-        if (sample) fix(exactGlobs(sample), 5 + round * 2, value, [index])
+        if (sample) fix(exactGlobs(sample), 5 + round * 2 + scoped(sample), value, [index])
       }
     }
 

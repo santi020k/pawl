@@ -204,6 +204,8 @@ export interface Contract {
   reportVersion: number | undefined
   /** The `engines.node` range of each package, by its name. */
   node: ReadonlyMap<string, string>
+  /** The subpaths each package exports, such as `./biome/react`, by its name. */
+  exports: ReadonlyMap<string, readonly string[]>
   cli: Cli | undefined
 }
 
@@ -523,6 +525,23 @@ export const cliChanges = (base: Cli, head: Cli): string[] => {
   return problems
 }
 
+/**
+ * No subpath a package exports goes away, such as a Biome preset or `./schema.json`. `./internal`
+ * is not covered: any release may change it.
+ */
+export const exportsChanges = (
+  base: ReadonlyMap<string, readonly string[]>,
+  head: ReadonlyMap<string, readonly string[]>
+): string[] =>
+  [...base].flatMap(([name, subpaths]) => {
+    const kept = head.get(name)
+    return kept === undefined
+      ? []
+      : subpaths
+          .filter(subpath => subpath !== './internal' && !kept.includes(subpath))
+          .map(subpath => `${name} no longer exports "${subpath === '.' ? name : `${name}/${subpath.slice(2)}`}".`)
+  })
+
 /** Everything the head breaks of what the base promised, and what a person should look at. */
 export const contractChanges = (base: Contract, head: Contract): Changes => {
   const { problems, notes } = standardChanges(base.standard, head.standard)
@@ -544,7 +563,11 @@ export const contractChanges = (base: Contract, head: Contract): Changes => {
     if (before !== undefined && after === undefined) problems.push(`packages/pawl/${file} is gone.`)
     else if (before !== undefined) problems.push(...schemaChanges(file, before, after))
   }
-  problems.push(...reportVersionChanges(base.reportVersion, head.reportVersion), ...nodeChanges(base.node, head.node))
+  problems.push(
+    ...exportsChanges(base.exports, head.exports),
+    ...reportVersionChanges(base.reportVersion, head.reportVersion),
+    ...nodeChanges(base.node, head.node)
+  )
   if (base.cli === undefined)
     notes.push('The base has no commands and flags to read as data, so the CLI was not compared.')
   else if (head.cli === undefined)
@@ -828,13 +851,20 @@ const readContract = async (dir: string, pawl: Pawl, current: Pawl): Promise<Con
   const version = manifestField(readFileSync(join(pawlDir, 'package.json'), 'utf8'), 'version')
   if (typeof version !== 'string') throw new Error(`${pawlDir}/package.json has no version.`)
   const node = new Map<string, string>()
+  const exported = new Map<string, readonly string[]>()
   for (const entry of ['pawl', 'pawl-policy']) {
     const file = join(dir, 'packages', entry, 'package.json')
     const manifest = existsSync(file) ? readFileSync(file, 'utf8') : '{}'
     const name = manifestField(manifest, 'name')
     const engines = manifestField(manifest, 'engines')
     const range = isRecord(engines) ? engines.node : undefined
-    if (typeof name === 'string' && typeof range === 'string') node.set(name, range)
+    const subpaths = manifestField(manifest, 'exports')
+    if (typeof name !== 'string') continue
+    if (typeof range === 'string') node.set(name, range)
+    // An object of subpaths names each one; a string or an object of conditions is the one entry.
+    const keys = isRecord(subpaths) ? Object.keys(subpaths).filter(key => key.startsWith('.')) : []
+    if (keys.length > 0) exported.set(name, keys)
+    else if (subpaths !== undefined) exported.set(name, ['.'])
   }
   const policyFile = join(dir, 'packages/pawl-policy/index.js')
   const apiFile = join(pawlDir, 'api.md')
@@ -847,6 +877,7 @@ const readContract = async (dir: string, pawl: Pawl, current: Pawl): Promise<Con
     baseline: readJsonFile(join(pawlDir, 'pawl.baseline.schema.json')),
     reportVersion: pawl.reportVersion,
     node,
+    exports: exported,
     cli: pawl.cli
   }
 }

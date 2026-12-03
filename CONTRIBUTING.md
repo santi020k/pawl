@@ -81,7 +81,7 @@ It compares the working tree with the newest `v<major>.<minor>.<patch>` tag at o
 
 - The standard gets stricter: a rule turns on or rises from `off` to `warn` to `error`, in the default standard or under `strict: true`; a new rule, including one of pawl's own scans, does not start off in both; or a rule name, an alias or a pack that a policy can name is gone. Each version's own code works out its levels, so nursery rules, technology tags and guards count as the check sees them. A new guard is only a note: a minor release may add what a library retired, and its notes must name it.
 - `@santi020k/pawl-policy` turns a rule on, raises a level, raises one for the files of an override, or locks a rule. Both versions of the policy are read by the working tree's pawl, so only the policy's own changes count.
-- An export of `@santi020k/pawl` in `packages/pawl/api.md` is gone, or is now exported as a type only. A declaration that changed is a note to check by hand.
+- An export of `@santi020k/pawl` in `packages/pawl/api.md` is gone or is now exported as a type only, or a subpath a package exports is gone, such as a Biome preset (`./internal` aside). A declaration that changed is a note to check by hand.
 - A key or an allowed value of `pawl.config.schema.json` or `pawl.baseline.schema.json` is gone, or a key became required.
 - `CHECK_REPORT_VERSION` changed, the `engines.node` floor of a package rose, or a command, a flag, a one-letter flag or a `--format` value is gone.
 

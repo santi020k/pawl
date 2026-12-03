@@ -13,6 +13,7 @@ import {
   contentProblems,
   contractBase,
   contractChanges,
+  exportsChanges,
   firstPublishProblem,
   type NpmState,
   nodeChanges,
@@ -720,6 +721,30 @@ describe('cliChanges', () => {
   })
 })
 
+const baseSubpaths: ReadonlyMap<string, readonly string[]> = new Map([
+  ['@santi020k/pawl', ['.', './internal', './biome', './biome/react', './schema.json']],
+  ['@santi020k/pawl-policy', ['.']]
+])
+
+describe('exportsChanges', () => {
+  it('accepts the same subpaths, a new one, a package the head does not have, and ./internal gone', () => {
+    assert.deepEqual(exportsChanges(baseSubpaths, baseSubpaths), [])
+    const head = new Map([['@santi020k/pawl', ['.', './biome', './biome/react', './biome/vue', './schema.json']]])
+    assert.deepEqual(exportsChanges(baseSubpaths, head), [])
+  })
+
+  it('refuses a subpath that is gone, such as a Biome preset or the package itself', () => {
+    const head = new Map([
+      ['@santi020k/pawl', ['.', './internal', './biome', './schema.json']],
+      ['@santi020k/pawl-policy', ['./package.json']]
+    ])
+    assert.deepEqual(exportsChanges(baseSubpaths, head), [
+      '@santi020k/pawl no longer exports "@santi020k/pawl/biome/react".',
+      '@santi020k/pawl-policy no longer exports "@santi020k/pawl-policy".'
+    ])
+  })
+})
+
 const contractOf = (overrides: Partial<Contract> = {}): Contract => ({
   version: '0.7.0',
   standard: baseStandard,
@@ -729,6 +754,7 @@ const contractOf = (overrides: Partial<Contract> = {}): Contract => ({
   baseline: undefined,
   reportVersion: 1,
   node: new Map([['@santi020k/pawl', '>=22.18.0']]),
+  exports: baseSubpaths,
   cli: cli(),
   ...overrides
 })
@@ -739,6 +765,10 @@ describe('contractChanges', () => {
       version: '0.8.0',
       standard: standard(changedRules({ 'no-new': ruleState() })),
       baseline: { type: 'object', properties: { version: { enum: [1] } } },
+      exports: new Map([
+        ...baseSubpaths,
+        ['@santi020k/pawl', ['.', './internal', './biome', './biome/react', './schema.json', './baseline.schema.json']]
+      ]),
       cli: cli({ commands: ['init', 'check', 'baseline', 'upgrade'] })
     })
     assert.deepEqual(contractChanges(contractOf(), head), { problems: [], notes: [] })
@@ -752,6 +782,7 @@ describe('contractChanges', () => {
       config: withProperty('style', { type: 'object' }),
       reportVersion: 2,
       node: new Map([['@santi020k/pawl', '>=24.0.0']]),
+      exports: new Map([['@santi020k/pawl', ['.']]]),
       cli: cli({ commands: ['init', 'check'] })
     })
     const { problems } = contractChanges(contractOf(), head)
@@ -760,6 +791,7 @@ describe('contractChanges', () => {
       /locks "eqeqeq"/,
       /The export "Policy" of @santi020k\/pawl is gone/,
       /the key "style.indent" is gone/,
+      /no longer exports "@santi020k\/pawl\/biome"/,
       /reportVersion 1 to 2/,
       /floor from 22\.18\.0 to 24\.0\.0/,
       /"pawl baseline" is gone/

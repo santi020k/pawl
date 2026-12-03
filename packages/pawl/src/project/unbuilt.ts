@@ -637,8 +637,10 @@ interface Context {
   parsed: (config: string) => Parsed
   references: (config: string) => ReferencedProject[]
   installed: (dir: string, name: string) => boolean
-  /** The file in the repo a relative import in a file leads to, as TypeScript resolves it. */
-  relative: (file: string, specifier: string) => string | undefined
+  /** The folder of the package Node finds from a folder in the repo, absolute, when it finds one. */
+  installedFolder: (dir: string, name: string) => string | undefined
+  /** The file in the repo a relative import in a file leads to, as TypeScript resolves it in its mode. */
+  relative: (file: string, specifier: string, usage: Usage) => string | undefined
   answers: Map<string, Answer>
 }
 
@@ -728,6 +730,27 @@ const parsedOptions = (ts: TypeScriptResolver, file: string): unknown => {
   }
 }
 
+/**
+ * The files a tsconfig includes, as TypeScript lists them for its program: its `files`, and what
+ * its `include` patterns match less its `exclude` patterns, or, without them, its `outDir` and
+ * `declarationDir`. Each path in its canonical form. Undefined when TypeScript cannot parse it.
+ */
+const parsedFileNames = (ts: TypeScriptResolver, file: string): Set<string> | undefined => {
+  if (!existsSync(file) || !isRecord(ts.sys)) return undefined
+
+  try {
+    const parsed = ts.getParsedCommandLineOfConfigFile(file, undefined, {
+      ...ts.sys,
+      onUnRecoverableConfigFileDiagnostic: () => undefined
+    })
+    const names = isRecord(parsed) && Array.isArray(parsed.fileNames) ? parsed.fileNames : undefined
+
+    return names?.every(name => typeof name === 'string') ? new Set(names.map(name => canonicalPath(name))) : undefined
+  } catch {
+    return undefined
+  }
+}
+
 const context = (root: string, packages: readonly string[], ts: TypeScriptResolver | null): Context => {
   const version = typescriptVersion(root, packages, ts)
   const major = Number.parseInt(version, 10) || Number.parseInt(ASSUMED_TYPESCRIPT, 10)
@@ -745,7 +768,16 @@ const context = (root: string, packages: readonly string[], ts: TypeScriptResolv
     return parent === dir ? undefined : packageType(parent)
   })
   const resolution = memo(config => configResolution(config, configs, version))
-  const owner = memo(file => ownerConfig(root, file, configs))
+  // With TypeScript, the file list it parses for each tsconfig decides which one owns a TypeScript
+  // file that exists. It lists JavaScript only under `allowJs`, so pawl's own reading places the rest.
+  const fileNames = new Map<string, Set<string> | undefined>()
+  const owns = (config: string, file: string): boolean | undefined => {
+    if (ts === null || !SOURCE.test(file) || !existsSync(file)) return undefined
+    if (!fileNames.has(config)) fileNames.set(config, parsedFileNames(ts, config))
+
+    return fileNames.get(config)?.has(canonicalPath(file))
+  }
+  const owner = memo(file => ownerConfig(root, file, configs, owns))
   const relatives = new Map<string, { file: string | undefined }>()
   const canonicalRoot = canonicalPath(root)
   const parsed = memo((config): Parsed => {
@@ -793,30 +825,32 @@ const context = (root: string, packages: readonly string[], ts: TypeScriptResolv
         if (current === '' || current === '.') return false
       }
     },
-    relative: (file, specifier) => {
-      const config = ctx.config(join(root, file))
-      const key = `${config}\0${toPosix(dirname(file))}\0${specifier}`
+    installedFolder: (dir, name) => {
+      for (let current = dir; ; current = dirname(current)) {
+        const folder = join(root, current, 'node_modules', name)
+
+        if (existsSync(join(folder, 'package.json'))) return folder
+        if (current === '' || current === '.') return undefined
+      }
+    },
+    relative: (file, specifier, usage) => {
+      const path = join(root, file)
+      const config = ctx.config(path)
+      const options = parsed(config)
+      const esm = isEsm(ctx, options, path, usage)
+      const key = `${config}\0${toPosix(dirname(file))}\0${esm}\0${specifier}`
       const known = relatives.get(key)
 
       if (known) return known.file
 
-      const path = join(root, file)
-      let found: string | undefined
-
-      // TypeScript resolves the import itself when pawl can call it, rootDirs and all.
-      if (ts !== null) {
-        const options = parsed(config).options
-        const resolved =
-          resolveModule(ts, options, path, specifier, true) ?? resolveModule(ts, options, path, specifier, false)
-
-        found = resolved === undefined ? undefined : repoFile(canonicalRoot, resolved)
-      }
-
-      if (found === undefined) {
-        const next = relativeByRules(path, specifier, resolution(config))
-
-        found = next === undefined ? undefined : repoFile(canonicalRoot, next)
-      }
+      // TypeScript resolves the import itself when pawl can call it, rootDirs and all, in the import's
+      // own mode: an ESM import it cannot follow under Node resolution, as `./helper` without its
+      // extension, leads nowhere, and is not tried again as CommonJS.
+      const resolved =
+        ts === null
+          ? relativeByRules(path, specifier, resolution(config), esm && options.kind === 'node16')
+          : resolveModule(ts, options.options, path, specifier, esm)
+      const found = resolved === undefined ? undefined : repoFile(canonicalRoot, resolved)
 
       relatives.set(key, { file: found })
 
@@ -1067,6 +1101,22 @@ const resolveModule = (
 }
 
 /**
+ * The copy of a workspace package Node finds from a file's folder when it is another folder than
+ * the workspace's own, as a published version an install put in node_modules, with its folder
+ * relative to the root and its package.json. Undefined when Node finds the workspace's own folder,
+ * as a pnpm or npm workspace link leads to, or nothing.
+ */
+const installedCopy = (ctx: Context, file: string, name: string, workspace: Workspace): Workspace | undefined => {
+  const folder = ctx.installedFolder(toPosix(dirname(file)), name)
+
+  if (folder === undefined || canonicalPath(folder) === canonicalPath(join(ctx.root, workspace.dir))) return undefined
+
+  const manifest = readJson<unknown>(join(folder, 'package.json'))
+
+  return isRecord(manifest) ? { dir: toPosix(relative(ctx.root, folder)), manifest } : undefined
+}
+
+/**
  * True when one import of a workspace package finds what TypeScript reads its types from, as the
  * importing file sees it: under the tsconfig that owns the file (see `ownerConfig`), in the mode
  * TypeScript uses for the import (see `isEsm`). An import of what is not a type entry point, such
@@ -1107,12 +1157,17 @@ const resolution = (ctx: Context, file: string, specifier: string, usage: Usage,
 
   if (known !== undefined) return known
 
+  // The copy Node finds from the importing folder, when it is not the workspace's own folder, as a
+  // published version an install put in node_modules: TypeScript reads that one, built or not.
+  const copy = installedCopy(ctx, file, name, workspace)
+  const read = copy ?? workspace
   // Unless the tsconfig turns the redirect off, a referenced project's source stands for its declarations.
-  const projects = ctx.resolution(config).sourceRedirect ? projectsIn(ctx, config, workspace.dir) : []
+  const projects =
+    copy === undefined && ctx.resolution(config).sourceRedirect ? projectsIn(ctx, config, workspace.dir) : []
   // A type reference is resolved without `paths`: only the selected package's own type entry counts.
   const rules = reference === undefined ? ctx.resolution(config) : { ...ctx.resolution(config), paths: {} }
   const byRules = (): Answer => {
-    const found = resolvesByRules(ctx, workspace, name, specifier, rules, kind, esm, projects)
+    const found = resolvesByRules(ctx, read, name, specifier, rules, kind, esm, projects)
 
     return found === undefined ? { ok: false } : { ok: true, file: found }
   }
@@ -1131,7 +1186,7 @@ const resolution = (ctx: Context, file: string, specifier: string, usage: Usage,
       // A source or declaration file, `.d.css.ts` too, which SOURCE matches as well.
       (SOURCE.test(resolved) ||
         (JAVASCRIPT.test(resolved)
-          ? !declaresTypes(workspace.manifest, subpath, ctx.resolution(config).packageExports)
+          ? !declaresTypes(read.manifest, subpath, ctx.resolution(config).packageExports)
           : true))
 
     // TypeScript finding nothing because it cannot find the package at all, as before an install
@@ -1348,22 +1403,15 @@ const packageOf = (specifier: string): string => {
   return specifier.startsWith('@') ? parts.slice(0, 2).join('/') : (parts[0] ?? specifier)
 }
 
-/** The dependencies a package.json names that its built declarations can use: not `devDependencies`. */
-const runtimeDependencies = (manifest: unknown): string[] => {
+/** Every dependency a package.json names, of every kind. */
+const dependencyNames = (manifest: unknown): string[] => {
   if (!isRecord(manifest)) return []
 
-  return ['dependencies', 'peerDependencies', 'optionalDependencies'].flatMap(field => {
+  return ['dependencies', 'peerDependencies', 'optionalDependencies', 'devDependencies'].flatMap(field => {
     const entries = manifest[field]
 
     return isRecord(entries) ? Object.keys(entries) : []
   })
-}
-
-/** Every dependency a package.json names, of every kind. */
-const dependencyNames = (manifest: unknown): string[] => {
-  const entries = isRecord(manifest) ? manifest.devDependencies : undefined
-
-  return [...runtimeDependencies(manifest), ...(isRecord(entries) ? Object.keys(entries) : [])]
 }
 
 /**
@@ -1439,9 +1487,18 @@ const readCode = (ctx: Context, file: string): { text: string; code: string } | 
  * The file pawl's own reading of TypeScript's rules finds for a relative import: the file next to
  * the importing one, in TypeScript's order (see `candidatesOf`), else, under `rootDirs`, the same
  * path below each other root, in their order, from the root that holds the importing file's
- * location, the longest when several do. Absolute. Undefined when there is none.
+ * location, the longest when several do. Absolute. Undefined when there is none, as for an ESM
+ * import under Node resolution of a path without a script extension, which TypeScript does not complete.
  */
-const relativeByRules = (path: string, specifier: string, resolution: Resolution): string | undefined => {
+const relativeByRules = (
+  path: string,
+  specifier: string,
+  resolution: Resolution,
+  esmUnderNode: boolean
+): string | undefined => {
+  // Node's ESM resolution completes no path: it needs the extension, and reads no folder's index.
+  if (esmUnderNode && WRITTEN.exec(specifier) === null) return undefined
+
   const { rootDirs } = resolution
   const candidate = resolve(dirname(path), specifier)
   const found = fileAt(candidate, resolution)
@@ -1711,7 +1768,7 @@ const traverse = (
       // A relative import leads to the file TypeScript resolves it to, followed like any other.
       // Only module specifiers count: a quoted path in a string is no import.
       if (specifier.startsWith('.') || specifier.startsWith('/')) {
-        const next = ctx.relative(file, specifier)
+        const next = ctx.relative(file, specifier, usage)
 
         if (next !== undefined && CODE.test(next)) followed.push(next)
 
@@ -2082,19 +2139,15 @@ const aliasFollower = (
   }
 }
 
-/** The script files of a workspace package, relative to the root. */
-const packageFiles = (ctx: Context, dir: string): string[] =>
-  scriptFiles(ctx).filter(file => packageDirOf(ctx.packages, file) === dir)
-
 /**
  * The workspace packages `files` reach, with the specifiers of each that fail, or undefined when
  * pawl cannot tell, past `limits` or at a bare specifier in `files`' imports it cannot place. A
  * file reaches a package by an import of it that resolves to nothing, when it consumes the package
  * (see `consumes`) and a build would fix that (see `buildFixes`), and through relative imports,
  * aliases and `#` imports, followed from file to file (see `traverse`). An import of a workspace
- * package that resolves reaches what that package's own built declarations would: the imports, by
- * the same traversal from its sources, of the packages it depends on at runtime, not in
- * `devDependencies`, read the same way, package after package.
+ * package that resolves reaches what the file it resolves to does: its built declaration, or the
+ * source of a referenced project that stands for it, and what that file imports in turn. The
+ * package's other files, which that entry does not import, are not read.
  */
 const reach = (
   ctx: Context,
@@ -2104,43 +2157,16 @@ const reach = (
   ignored: (file: string) => boolean
 ): Map<string, Set<string>> | undefined => {
   const found = new Map<string, Set<string>>()
-  // Workspace packages imported, and resolved: their own imports are read next.
-  const through: string[] = []
-  const passed = new Set<string>()
-  const budget: Budget = { reads: 0, bytes: 0 }
-  // One import of a workspace package: reached when it fails, else read through.
+  // One import of a workspace package: reached when it fails. One that resolves leads the
+  // traversal to the file it resolves to, which reads that file's own imports.
   const visit = (file: string, { specifier, usage, reference }: Import, name: string, workspace: Workspace): void => {
-    if (!resolves(ctx, file, specifier, usage, reference)) {
-      if (buildFixes(ctx, workspace, name, specifier)) found.set(name, (found.get(name) ?? new Set()).add(specifier))
-    } else if (!passed.has(name)) {
-      passed.add(name)
-      through.push(name)
-    }
+    if (!resolves(ctx, file, specifier, usage, reference) && buildFixes(ctx, workspace, name, specifier))
+      found.set(name, (found.get(name) ?? new Set()).add(specifier))
   }
   // The engine lints none of the files it ignores, but reads the types of those its files import.
   const roots = files.filter(file => TYPED_FILES[engine].test(file) && !ignored(file))
 
-  if (traverse(ctx, roots, limits, budget, true, visit) !== 'done') return undefined
-
-  // What the built declarations of each imported workspace package can reach in turn.
-  for (const name of through) {
-    const workspace = ctx.byName.get(name)
-    const dependencies = new Set(runtimeDependencies(workspace?.manifest).filter(other => other !== name))
-
-    if (!workspace || ![...dependencies].some(other => ctx.byName.has(other))) continue
-
-    // From the package's own sources, the same traversal as the whole-repo scan's, so the two agree:
-    // relative imports, aliases and # imports, into ignored files too. A bare specifier there that
-    // pawl cannot place is passed over, as the whole-repo scan does.
-    const roots = packageFiles(ctx, workspace.dir).filter(path => TYPED_FILES[engine].test(path) && !ignored(path))
-    const result = traverse(ctx, roots, limits, budget, false, (file, imported, other, dependency) => {
-      if (dependencies.has(other)) visit(file, imported, other, dependency)
-    })
-
-    if (result !== 'done') return undefined
-  }
-
-  return found
+  return traverse(ctx, roots, limits, { reads: 0, bytes: 0 }, true, visit) === 'done' ? found : undefined
 }
 
 /**

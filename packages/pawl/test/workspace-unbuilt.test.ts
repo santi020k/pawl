@@ -394,6 +394,46 @@ describe('the tsconfig that owns a file', () => {
 
     expect(summary(unbuiltWorkspacePackages(root, PACKAGES, null))).toEqual([['@a/core', ['@a/core']]])
   })
+
+  // The app project matches lib/task.ts with its wildcard, but TypeScript leaves its outDir out of
+  // it; the tools project lists the file in `files`, inside its own outDir, and maps @a/core to source.
+  const solution = (app: object): Files => ({
+    'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT },
+    'packages/app/src/a.ts': 'export const y = 1\n',
+    'packages/app/lib/task.ts': "import { x } from '@a/core'\n\nexport const z = x\n",
+    'packages/app/tsconfig.json': {
+      files: [],
+      references: [{ path: './tsconfig.app.json' }, { path: './tsconfig.tools.json' }]
+    },
+    'packages/app/tsconfig.app.json': app,
+    'packages/app/tsconfig.tools.json': {
+      compilerOptions: { module: 'nodenext', outDir: 'lib', paths: { '@a/core': ['../core/src/index.ts'] } },
+      files: ['lib/task.ts']
+    }
+  })
+
+  it("leaves a referenced project's outDir out of its wildcard, but not a file another lists", () => {
+    const root = pair(solution({ compilerOptions: { module: 'nodenext', outDir: 'lib' }, include: ['**/*'] }))
+
+    expect(both(root)).toEqual(same([]))
+  })
+
+  it('leaves out declarationDir too, from an extended tsconfig', () => {
+    const root = pair({
+      ...solution({ extends: './tsconfig.base.json', include: ['**/*'] }),
+      'packages/app/tsconfig.base.json': { compilerOptions: { module: 'nodenext', declarationDir: 'lib' } }
+    })
+
+    expect(both(root)).toEqual(same([]))
+  })
+
+  it('keeps the outDir in the wildcard once exclude is set', () => {
+    const root = pair(
+      solution({ compilerOptions: { module: 'nodenext', outDir: 'lib' }, include: ['**/*'], exclude: [] })
+    )
+
+    expect(both(root)).toEqual(same([['@a/core', ['@a/core']]]))
+  })
 })
 
 describe('a package in a project the consumer references', () => {
@@ -457,9 +497,41 @@ describe('the answer for an import', () => {
       { 'packages/app/node_modules/@a/core': 'vendor/core', 'packages/other/node_modules/@a/core': 'packages/core' }
     )
 
-    linkTypescript(root)
+    expect(both(root, [...PACKAGES, 'packages/other'])).toEqual(same([['@a/core', ['@a/core']]]))
+  })
 
-    expect(summary(unbuiltWorkspacePackages(root, [...PACKAGES, 'packages/other']))).toEqual([['@a/core', ['@a/core']]])
+  // packages/app depends on a published @a/core@^1.0.0, whose complete copy is in its node_modules;
+  // the workspace's own @a/core is 2.0.0, and not built.
+  const published = (copy: Files, links: Record<string, string> = {}): string =>
+    pair(
+      {
+        'packages/core/package.json': { name: '@a/core', version: '2.0.0', type: 'module', exports: TYPED_EXPORT },
+        'packages/app/package.json': { name: 'app', type: 'module', dependencies: { '@a/core': '^1.0.0' } },
+        'packages/app/node_modules/@a/core/package.json': {
+          name: '@a/core',
+          version: '1.0.0',
+          type: 'module',
+          exports: TYPED_EXPORT
+        },
+        ...copy
+      },
+      links
+    )
+  const publishedBuild = { 'packages/app/node_modules/@a/core/dist/index.d.ts': 'export declare const x: number\n' }
+
+  it('reads the published version an install put in the importing package, not the workspace one', () => {
+    expect(both(published(publishedBuild))).toEqual(same([]))
+    expect(reachedBoth(published(publishedBuild), ['packages/app/src/a.ts'])).toEqual({ fallback: [], typescript: [] })
+  })
+
+  it('still names the workspace package when that copy has no types either', () => {
+    expect(both(published({}))).toEqual(same([['@a/core', ['@a/core']]]))
+  })
+
+  it('reads the workspace package for an importer the install links to it', () => {
+    const root = published({ ...publishedBuild, ...other }, { 'packages/other/node_modules/@a/core': 'packages/core' })
+
+    expect(both(root, [...PACKAGES, 'packages/other'])).toEqual(same([['@a/core', ['@a/core']]]))
   })
 
   it('is no build for a built package that an install has not linked yet, which TypeScript reports', () => {
@@ -1101,7 +1173,6 @@ describe('the file TypeScript picks', () => {
 
   it.each([
     ['./helper.js', 'helper.ts', 'helper.js'],
-    ['./helper', 'helper.ts', 'helper.js'],
     ['./helper.mjs', 'helper.mts', 'helper.mjs']
   ])('for %s is %s, not %s beside it', (specifier, source, emitted) => {
     const root = pair({
@@ -1112,6 +1183,46 @@ describe('the file TypeScript picks', () => {
     })
 
     expect(reachedBoth(root, ['packages/app/src/entry.ts'])).toEqual({ fallback: ['@a/core'], typescript: ['@a/core'] })
+  })
+})
+
+describe('a relative import without its extension', () => {
+  const unbuiltCore = { 'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT } }
+  // packages/app is ESM under Node resolution: TypeScript completes no path an import there names.
+  const reached = (entry: string, source: string, files: Files = {}) => {
+    const root = pair({
+      ...unbuiltCore,
+      [`packages/app/src/${entry}`]: source,
+      'packages/app/src/helper.ts': "export { x } from '@a/core'\n",
+      'packages/app/src/helper.js': 'export const x = 1\n',
+      'packages/app/src/lib/index.ts': "export { x } from '@a/core'\n",
+      ...files
+    })
+
+    return reachedBoth(root, [`packages/app/src/${entry}`])
+  }
+  const none = { fallback: [], typescript: [] }
+  const core = { fallback: ['@a/core'], typescript: ['@a/core'] }
+
+  it.each([
+    ["export { x } from './helper'\n"],
+    ["export const load = () => import('./helper')\n"],
+    ["export { x } from './lib'\n"]
+  ])('leads nowhere from an ESM file under Node resolution: %s', source => {
+    expect(reached('entry.ts', source)).toEqual(none)
+  })
+
+  it('leads to the TypeScript file from a CommonJS file, not the JavaScript beside it', () => {
+    expect(reached('entry.cts', "import helper = require('./helper')\n\nexport const y = helper\n")).toEqual(core)
+  })
+
+  it('is completed under bundler resolution, a file and a folder alike', () => {
+    const bundler = {
+      'packages/app/tsconfig.json': { compilerOptions: { module: 'esnext', moduleResolution: 'bundler' } }
+    }
+
+    expect(reached('entry.ts', "export { x } from './helper'\n", bundler)).toEqual(core)
+    expect(reached('entry.ts', "export { x } from './lib'\n", bundler)).toEqual(core)
   })
 })
 
@@ -1150,7 +1261,7 @@ describe('equal prefixes of patterns', () => {
 describe('a narrowed check and the whole-repo scan', () => {
   const PACKAGES_HERE = ['packages/core', 'packages/util', 'packages/app']
   const ignored = makeIgnore(['**/fixtures/**'])
-  // packages/app/src/entry.ts imports the built @a/core, whose sources reach the unbuilt @a/util.
+  // packages/app/src/entry.ts imports the built @a/core, whose declaration reaches the unbuilt @a/util.
   const base = (core: Files): Files => ({
     'packages/util/package.json': { name: '@a/util', type: 'module', exports: TYPED_EXPORT },
     'packages/core/package.json': {
@@ -1159,24 +1270,33 @@ describe('a narrowed check and the whole-repo scan', () => {
       exports: TYPED_EXPORT,
       dependencies: { '@a/util': 'workspace:*' }
     },
-    'packages/core/dist/index.d.ts': 'export declare const x: number\n',
     'packages/core/node_modules/@a/util/package.json': { name: '@a/util', type: 'module', exports: TYPED_EXPORT },
     'packages/app/src/entry.ts': "import { x } from '@a/core'\n\nexport const y = x\n",
     ...core
   })
+  // As a build writes them: the declaration imports what the source does.
   const FIXTURES: Record<string, Files> = {
-    'an ignored helper the source re-exports': base({
-      'packages/core/src/index.ts': "export * from '../fixtures/helper.ts'\n",
+    'an ignored helper the declaration re-exports': base({
+      'packages/core/src/index.ts': "export * from '../fixtures/helper.js'\n",
+      'packages/core/dist/index.d.ts': "export * from '../fixtures/helper.js'\n",
       'packages/core/fixtures/helper.ts': "export * from '@a/util'\n"
     }),
-    'an ignored helper through a tsconfig alias': base({
-      'packages/core/tsconfig.json': {
-        compilerOptions: { strict: true, module: 'nodenext', paths: { '#lib/*': ['./fixtures/*'] } }
+    'an ignored helper through a # import': base({
+      'packages/core/package.json': {
+        name: '@a/core',
+        type: 'module',
+        exports: TYPED_EXPORT,
+        imports: { '#lib/*': './fixtures/*' },
+        dependencies: { '@a/util': 'workspace:*' }
       },
       'packages/core/src/index.ts': "export * from '#lib/helper.js'\n",
+      'packages/core/dist/index.d.ts': "export * from '#lib/helper.js'\n",
       'packages/core/fixtures/helper.ts': "export * from '@a/util'\n"
     }),
-    'a direct import in the source': base({ 'packages/core/src/index.ts': "export * from '@a/util'\n" })
+    'a direct import in the declaration': base({
+      'packages/core/src/index.ts': "export * from '@a/util'\n",
+      'packages/core/dist/index.d.ts': "export * from '@a/util'\n"
+    })
   }
 
   it.each(Object.keys(FIXTURES))('agree on what an import reaches: %s', name => {
@@ -1200,6 +1320,85 @@ describe('a narrowed check and the whole-repo scan', () => {
       // Everything the whole-repo scan reports that the file reaches, it reports too.
       expect(result.narrowed).toEqual(result.whole.filter(entry => entry === '@a/util'))
     }
+  })
+})
+
+describe('a narrowed check through a built package', () => {
+  const PACKAGES_HERE = ['packages/core', 'packages/app', 'packages/kit', 'packages/extra']
+  // packages/app/src/entry.ts imports @a/kit, which depends on the unbuilt @a/core and @a/extra.
+  const kit = (files: Files, links: Record<string, string> = {}): string =>
+    pair(
+      {
+        'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT },
+        'packages/extra/package.json': { name: '@a/extra', type: 'module', exports: TYPED_EXPORT },
+        'packages/kit/package.json': {
+          name: '@a/kit',
+          type: 'module',
+          exports: TYPED_EXPORT,
+          dependencies: { '@a/core': 'workspace:*', '@a/extra': 'workspace:*' }
+        },
+        'packages/kit/src/index.ts': 'export const kit = 1\n',
+        'packages/kit/src/experimental.ts': "export { x as experimental } from '@a/extra'\n",
+        'packages/app/package.json': { name: 'app', type: 'module', dependencies: { '@a/kit': 'workspace:*' } },
+        'packages/app/src/a.ts': 'export const y = 1\n',
+        'packages/app/src/entry.ts': "import { kit } from '@a/kit'\n\nexport const k = kit\n",
+        ...files
+      },
+      {
+        'packages/app/node_modules/@a/kit': 'packages/kit',
+        'packages/kit/node_modules/@a/core': 'packages/core',
+        'packages/kit/node_modules/@a/extra': 'packages/extra',
+        ...links
+      }
+    )
+  const run = (root: string) => {
+    const scan = (typescript: null | undefined) => {
+      const whole = unbuiltWorkspacePackages(root, PACKAGES_HERE, typescript)
+      const narrowed = importedBy(root, ['packages/app/src/entry.ts'], whole, PACKAGES_HERE, undefined, typescript)
+
+      return { whole: whole.map(entry => entry.name), narrowed: narrowed.map(entry => entry.name) }
+    }
+    const fallback = scan(null)
+
+    linkTypescript(root)
+
+    return { fallback, typescript: scan(undefined) }
+  }
+  const expected = (whole: string[], narrowed: string[]) => ({
+    fallback: { whole, narrowed },
+    typescript: { whole, narrowed }
+  })
+
+  it('reads its declaration, not a source beside it the declaration does not import', () => {
+    const root = kit({ 'packages/kit/dist/index.d.ts': 'export declare const kit: number\n' })
+
+    expect(run(root)).toEqual(expected(['@a/extra'], []))
+  })
+
+  it('reaches what its declaration imports', () => {
+    const root = kit({
+      'packages/kit/src/index.ts': "export { x as kit } from '@a/core'\n",
+      'packages/kit/dist/index.d.ts': "export { x as kit } from '@a/core'\n"
+    })
+
+    expect(run(root)).toEqual(expected(['@a/core', '@a/extra'], ['@a/core']))
+  })
+
+  it('reads the source a project reference redirects it to, and only what that source imports', () => {
+    const root = kit({
+      'packages/kit/src/index.ts': "export { x as kit } from '@a/core'\n",
+      'packages/kit/tsconfig.json': {
+        compilerOptions: { composite: true, outDir: 'dist', rootDir: 'src', module: 'nodenext' },
+        include: ['src']
+      },
+      'packages/app/tsconfig.json': {
+        compilerOptions: { module: 'nodenext' },
+        references: [{ path: '../kit' }],
+        include: ['src']
+      }
+    })
+
+    expect(run(root)).toEqual(expected(['@a/core', '@a/extra'], ['@a/core']))
   })
 })
 

@@ -392,20 +392,35 @@ const patternMatches = (dir: string, pattern: string, file: string): boolean => 
   return pathMatches(full, path.split('/'))
 }
 
+/** True when a file is in a folder, at any depth. */
+const within = (folder: string, file: string): boolean => {
+  const below = toPosix(relative(folder, file))
+
+  return below !== '' && below !== '..' && !below.startsWith('../') && !isAbsolute(below)
+}
+
 /**
  * True when a tsconfig includes a file: its `files`, else its `include` patterns, or every file
  * below it when it names neither, less its `exclude` patterns. Each of the three comes from the
- * last file in the `extends` chain that sets it, relative to that file.
+ * last file in the `extends` chain that sets it, relative to that file. Without `exclude` anywhere
+ * in the chain, TypeScript excludes the effective `outDir` and `declarationDir` instead, from the
+ * patterns only: a file `files` lists is included wherever it is.
  */
-const includes = (file: string, config: string, cache: ConfigCache): boolean => {
+const includedByRules = (file: string, config: string, cache: ConfigCache): boolean => {
   let files: { dir: string; value: unknown } | undefined
   let include: { dir: string; value: unknown } | undefined
   let exclude: { dir: string; value: unknown } | undefined
+  let outputs: { outDir?: string; declarationDir?: string } = {}
 
   for (const layer of configLayers(config, cache)) {
+    const { options } = layer.config
+
     if (layer.config.files !== undefined) files = { dir: layer.dir, value: layer.config.files }
     if (layer.config.include !== undefined) include = { dir: layer.dir, value: layer.config.include }
     if (layer.config.exclude !== undefined) exclude = { dir: layer.dir, value: layer.config.exclude }
+    if (typeof options.outDir === 'string') outputs = { ...outputs, outDir: resolve(layer.dir, options.outDir) }
+    if (typeof options.declarationDir === 'string')
+      outputs = { ...outputs, declarationDir: resolve(layer.dir, options.declarationDir) }
   }
 
   if (files && strings(files.value).some(entry => resolve(files.dir, entry) === file)) return true
@@ -419,7 +434,10 @@ const includes = (file: string, config: string, cache: ConfigCache): boolean => 
 
   if (!patterns.some(pattern => patternMatches(base, pattern, file))) return false
 
-  return !(exclude && strings(exclude.value).some(pattern => patternMatches(exclude.dir, pattern, file)))
+  if (exclude === undefined)
+    return ![outputs.outDir, outputs.declarationDir].some(folder => folder !== undefined && within(folder, file))
+
+  return !strings(exclude.value).some(pattern => patternMatches(exclude.dir, pattern, file))
 }
 
 /** The tsconfig file a project reference names: the file, or the tsconfig.json of the folder. */
@@ -433,9 +451,18 @@ const referencedConfig = (dir: string, path: string): string | undefined => {
  * The tsconfig that owns a file, as the TypeScript language service finds it: the nearest
  * tsconfig.json from the file's folder up to the root, or the root's. When that one is a solution
  * config that does not include the file itself, such as `{ "files": [], "references": [...] }`,
- * the first project it references, at any depth, that does. `file` is absolute.
+ * the first project it references, at any depth, that does. `file` is absolute. `owns` answers
+ * whether a tsconfig includes a file when the project's TypeScript can tell, from the file list it
+ * parses; undefined leaves it to pawl's own reading (see `includedByRules`).
  */
-export const ownerConfig = (root: string, file: string, cache: ConfigCache): string => {
+export const ownerConfig = (
+  root: string,
+  file: string,
+  cache: ConfigCache,
+  owns: (config: string, file: string) => boolean | undefined = () => undefined
+): string => {
+  const includes = (config: string): boolean => owns(config, file) ?? includedByRules(file, config, cache)
+
   let nearest = join(root, 'tsconfig.json')
 
   for (let dir = dirname(file); ; dir = dirname(dir)) {
@@ -453,7 +480,7 @@ export const ownerConfig = (root: string, file: string, cache: ConfigCache): str
     if (below === '') break
   }
 
-  if (!existsSync(nearest) || includes(file, nearest, cache)) return nearest
+  if (!existsSync(nearest) || includes(nearest)) return nearest
 
   const seen = new Set([nearest])
   const queue = read(nearest, cache).references.flatMap(path => referencedConfig(dirname(nearest), path) ?? [])
@@ -465,7 +492,7 @@ export const ownerConfig = (root: string, file: string, cache: ConfigCache): str
 
     seen.add(config)
 
-    if (includes(file, config, cache)) return config
+    if (includes(config)) return config
 
     queue.push(...read(config, cache).references.flatMap(path => referencedConfig(dirname(config), path) ?? []))
   }

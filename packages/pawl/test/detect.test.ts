@@ -338,6 +338,20 @@ suite('detect', () => {
     expect(detect(root, { detect: { enabled: false, exclude: [] } }).nodeTests).toEqual([])
   })
 
+  it('does not take the JSX text of a .tsx or .jsx suite for an import of node:test', () => {
+    const suite = "import { test } from 'vitest'\n\ntest('x', () => <pre>require('node:test')</pre>)\n"
+    const root = project({
+      'package.json': { name: 'repo', devDependencies: { vitest: '^4.0.0' } },
+      'src/example.test.tsx': suite,
+      'src/example.test.jsx': suite,
+      'src/runner.test.tsx': "import { test } from 'node:test'\n\ntest('x', () => <pre>vitest</pre>)\n"
+    })
+
+    expect(importsNodeTest(suite, 'src/example.test.tsx')).toBe(false)
+    expect(importsNodeTest(suite, 'src/example.test.jsx')).toBe(false)
+    expect(detect(root).nodeTests).toEqual(['src/runner.test.tsx'])
+  })
+
   it('reads imports of node:test line by line, in linear time', () => {
     expect(importsNodeTest('import test from "node:test"')).toBe(true)
     expect(importsNodeTest("export { test } from 'node:test'")).toBe(true)

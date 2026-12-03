@@ -506,12 +506,13 @@ const TEST_RUNNER_PACKAGES = ['vitest', 'jest']
  * Whether a script imports `node:test`: an import, an `export ... from`, an `import()` or a
  * `require()` whose specifier is `node:test`, found by the unbuilt check's scan (see
  * `fileImports`). A string, comment or template literal that mentions the module, as a test of
- * some other tool does, is no import. Linear in the size of the file.
+ * some other tool does, is no import. With the file's path, the text of JSX in a `.tsx` or `.jsx`
+ * file is no import either. Linear in the size of the file.
  */
-export const importsNodeTest = (source: string): boolean =>
+export const importsNodeTest = (source: string, file = ''): boolean =>
   // The unbuilt check's own scan of module specifiers: a string, comment or template that holds a
   // node:test file, as a fixture does, is no import.
-  fileImports(source).modules.some(({ specifier }) => specifier === 'node:test')
+  fileImports(source, file).modules.some(({ specifier }) => specifier === 'node:test')
 
 /** The test files that run on Node's own test runner, found by what they import. */
 const findNodeTests = (root: string, skipped: (file: string) => boolean): string[] =>
@@ -521,7 +522,7 @@ const findNodeTests = (root: string, skipped: (file: string) => boolean): string
       try {
         const path = join(root, file)
 
-        return statSync(path).size <= TEST_FILE_LIMIT && importsNodeTest(readFileSync(path, 'utf8'))
+        return statSync(path).size <= TEST_FILE_LIMIT && importsNodeTest(readFileSync(path, 'utf8'), file)
       } catch {
         return false
       }

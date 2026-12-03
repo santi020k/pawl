@@ -808,26 +808,49 @@ const context = (root: string, packages: readonly string[], ts: TypeScriptResolv
     }
   })
 
-  // Per installed package folder; a package met again on its own chain of dependencies counts as
-  // reaching none through that edge.
+  // Per installed package folder, once its search is complete. A package met again on its own
+  // chain of dependencies is still in progress: it counts as reaching none for now, and an answer
+  // that leaned on that is not kept, unless the search it is part of ends with none at all.
   const reaching = new Map<string, boolean>()
-  const dependencyReaches = (folder: string): boolean => {
+  const inProgress = new Set<string>()
+  const search = (folder: string, visited: string[]): { reaches: boolean; provisional: boolean } => {
     const known = reaching.get(folder)
 
-    if (known !== undefined) return known
+    if (known !== undefined) return { reaches: known, provisional: false }
+    if (inProgress.has(folder)) return { reaches: false, provisional: true }
 
-    reaching.set(folder, false)
+    inProgress.add(folder)
+    visited.push(folder)
 
     const names = runtimeDependencyNames(readJson<unknown>(join(folder, 'package.json')))
-    const reaches =
-      names.some(name => byName.has(name)) ||
-      names.some(name => {
-        const installed = nodeModulesFolder(folder, name)
+    let reaches = names.some(name => byName.has(name))
+    let provisional = false
 
-        return installed !== undefined && dependencyReaches(canonicalPath(installed))
-      })
+    for (const name of names) {
+      if (reaches) break
 
-    reaching.set(folder, reaches)
+      const installed = nodeModulesFolder(folder, name)
+
+      if (installed === undefined) continue
+
+      const next = search(canonicalPath(installed), visited)
+
+      reaches = next.reaches
+      provisional ||= next.provisional
+    }
+
+    inProgress.delete(folder)
+
+    if (reaches || !provisional) reaching.set(folder, reaches)
+
+    return { reaches, provisional }
+  }
+  const dependencyReaches = (folder: string): boolean => {
+    const visited: string[] = []
+    const { reaches } = search(folder, visited)
+
+    // A complete search that found none: no package it passed through reaches one either.
+    if (!reaches) for (const passed of visited) reaching.set(passed, false)
 
     return reaches
   }
@@ -1219,8 +1242,11 @@ const resolution = (ctx: Context, file: string, specifier: string, usage: Usage,
     copy === undefined && ctx.resolution(config).sourceRedirect ? projectsIn(ctx, config, workspace.dir) : []
   // A type reference is resolved without `paths`: only the selected package's own type entry counts.
   const rules = reference === undefined ? ctx.resolution(config) : { ...ctx.resolution(config), paths: {} }
-  // TypeScript reads paths first, so a copy only decides an import that paths does not map.
-  const fromCopy = copy !== undefined && pathTargets(rules.paths, specifier).length === 0
+  // TypeScript reads paths first, so a copy only decides an import that no `paths` target resolves:
+  // a pattern that matches but leads to no file passes the import on to node_modules.
+  const fromCopy =
+    copy !== undefined &&
+    !pathTargets(rules.paths, specifier).some(target => fileAt(resolve(rules.pathsBase, target), rules) !== undefined)
   const failed: Answer = fromCopy ? { ok: false, installedCopy: true } : { ok: false }
   const byRules = (): Answer => {
     const found = resolvesByRules(ctx, read, name, specifier, rules, kind, esm, projects)
@@ -1676,11 +1702,12 @@ const typeReferencePackage = (
   usage: Usage
 ): { name: string } | { file: string } | undefined => {
   const canonicalRoot = canonicalPath(ctx.root)
-  // A workspace package by name, or a file of the repo outside every one, as a local type package is.
+  // A workspace package by name, or a file outside every one, as a local type package is.
   const selection = (workspaceName: string | undefined, path: string | undefined) => {
     if (workspaceName !== undefined) return { name: workspaceName }
 
-    const local = path === undefined ? undefined : repoFile(canonicalRoot, path)
+    // An installed declaration counts too when it can lead to a workspace package (see `traversable`).
+    const local = path === undefined ? undefined : traversable(ctx, canonicalRoot, path)
 
     return local === undefined ? undefined : { file: local }
   }

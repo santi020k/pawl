@@ -566,6 +566,25 @@ describe('the answer for an import', () => {
     })
   })
 
+  // A paths pattern that matches every bare name, whose target for @a/core/feature is no file.
+  const catchAll = { compilerOptions: { module: 'nodenext', paths: { '*': ['./src/*'] } } }
+
+  it('is no build either when a paths pattern matches the subpath but leads to no file', () => {
+    const root = feature()
+
+    write(root, { 'packages/app/tsconfig.json': catchAll })
+
+    expect(both(root)).toEqual(same([]))
+  })
+
+  it('is the build of that subpath through the same paths pattern, for an importer linked to the workspace', () => {
+    const root = feature({ 'packages/other/node_modules/@a/core': 'packages/core' })
+
+    write(root, { 'packages/other/tsconfig.json': catchAll })
+
+    expect(both(root, [...PACKAGES, 'packages/other'])).toEqual(same([['@a/core', ['@a/core/feature']]]))
+  })
+
   it('reads the workspace package for an importer the install links to it', () => {
     const root = published({ ...publishedBuild, ...other }, { 'packages/other/node_modules/@a/core': 'packages/core' })
 
@@ -578,6 +597,44 @@ describe('the answer for an import', () => {
     linkTypescript(root)
 
     expect(summary(unbuiltWorkspacePackages(root, [...PACKAGES, 'packages/other']))).toEqual([])
+  })
+})
+
+describe('installed packages that depend on each other in a cycle', () => {
+  // a depends on b, then c; b depends on a; c depends on @a/core. a's own declaration imports
+  // nothing, b's re-exports a/sub, which re-exports c, which re-exports the unbuilt @a/core.
+  const installed = (name: string, dependencies: Record<string, string>, files: Files): Files => ({
+    [`node_modules/${name}/package.json`]: { name, version: '1.0.0', types: './index.d.ts', dependencies },
+    ...Object.fromEntries(Object.entries(files).map(([file, text]) => [`node_modules/${name}/${file}`, text]))
+  })
+  const root = (): string =>
+    pair(
+      {
+        'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT },
+        'packages/app/package.json': { name: 'app', type: 'module', dependencies: { a: '*', b: '*' } },
+        'packages/app/src/a.ts': "import 'a'\nexport * from 'b'\n",
+        ...installed('a', { b: '*', c: '*' }, { 'index.d.ts': 'export {}\n', 'sub.d.ts': "export * from 'c'\n" }),
+        ...installed('b', { a: '*' }, { 'index.d.ts': "export * from 'a/sub'\n" }),
+        ...installed('c', { '@a/core': '*' }, { 'index.d.ts': "export * from '@a/core'\n" })
+      },
+      { 'node_modules/@a/core': 'packages/core' }
+    )
+
+  it('reach the workspace package from any of them, whichever the scan asks about first', () => {
+    const at = root()
+    const scan = (typescript: null | undefined) => {
+      const whole = unbuiltWorkspacePackages(at, PACKAGES, typescript)
+      const narrowed = importedBy(at, ['packages/app/src/a.ts'], whole, PACKAGES, undefined, typescript)
+
+      return { whole: summary(whole), narrowed: narrowed.map(entry => entry.name) }
+    }
+    const fallback = scan(null)
+
+    linkTypescript(at)
+
+    const expected = { whole: [['@a/core', ['@a/core']]], narrowed: ['@a/core'] }
+
+    expect({ fallback, typescript: scan(undefined) }).toEqual({ fallback: expected, typescript: expected })
   })
 })
 
@@ -2418,6 +2475,63 @@ describe('a local type package', () => {
     )
 
     expect(run(root)).toEqual({ fallback: expected, typescript: expected })
+  })
+})
+
+describe('an installed type package that re-exports a workspace package', () => {
+  const files = (app: Files): Files => ({
+    'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT },
+    'node_modules/@types/wrapper/package.json': {
+      name: '@types/wrapper',
+      version: '1.0.0',
+      types: './index.d.ts',
+      dependencies: { '@a/core': '*' }
+    },
+    'node_modules/@types/wrapper/index.d.ts': "export { x } from '@a/core'\n",
+    ...app
+  })
+  const run = (root: string) => {
+    const scan = (typescript: null | undefined) => {
+      const whole = unbuiltWorkspacePackages(root, PACKAGES, typescript)
+      const narrowed = importedBy(root, ['packages/app/src/a.ts'], whole, PACKAGES, undefined, typescript)
+
+      return { whole: summary(whole), narrowed: narrowed.map(entry => entry.name) }
+    }
+    const fallback = scan(null)
+
+    linkTypescript(root)
+
+    return { fallback, typescript: scan(undefined) }
+  }
+
+  it.each([
+    ['types entry', { types: ['wrapper'] }, 'export const a = 1\n'],
+    ['reference directive', {}, '/// <reference types="wrapper" />\nexport const a = 1\n']
+  ])('is read for what its declaration imports, by a %s', (_, types, source) => {
+    const root = pair(
+      files({
+        'tsconfig.json': { compilerOptions: { strict: true, module: 'nodenext', ...types } },
+        'packages/app/src/a.ts': source
+      }),
+      { 'node_modules/@a/core': 'packages/core' }
+    )
+    const expected = { whole: [['@a/core', ['@a/core']]], narrowed: ['@a/core'] }
+
+    expect(run(root)).toEqual({ fallback: expected, typescript: expected })
+  })
+
+  it('needs nothing once the workspace package is built', () => {
+    const root = pair(
+      files({
+        ...BUILT,
+        'tsconfig.json': { compilerOptions: { strict: true, module: 'nodenext', types: ['wrapper'] } },
+        'packages/app/src/a.ts': 'export const a = 1\n'
+      }),
+      { 'node_modules/@a/core': 'packages/core' }
+    )
+    const none = { whole: [], narrowed: [] }
+
+    expect(run(root)).toEqual({ fallback: none, typescript: none })
   })
 })
 

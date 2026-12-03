@@ -407,6 +407,153 @@ describe('migrating a config too scoped to replay', { timeout: 120_000 }, () => 
       expect(await resolved(after, file), file).toEqual(await resolved(before, file))
   })
 
+  it('keeps a rule one folder turns on away from files the old config says nothing about it for', async () => {
+    const filler = Array.from({ length: 24 }, () => "{ files: ['**/*.js'], rules: { 'no-debugger': 'error' } }")
+    const root = project({
+      'package.json': { name: 'effective-unnamed', private: true, type: 'module' },
+      'eslint.config.js': `export default [
+  { files: ['src/**/*.js'], rules: { 'no-shadow': 'error' } },
+  ${filler.join(',\n  ')}
+]\n`,
+      'src/a.js': 'export const a = 1\n',
+      'scripts/b.js': 'export const b = 1\n'
+    })
+
+    link(root, { eslint: true })
+
+    const before = new ESLint({ cwd: root })
+    const migration = await planMigrate({ root })
+    const after = await pawlEngine(root, migration.policy)
+
+    expect(migration.effective?.entries).toBeGreaterThan(24)
+    expect(migration.samples).toEqual(expect.arrayContaining(['src/a.js', 'scripts/b.js']))
+    // Pawl leaves no-shadow off, and the old config names it only for src.
+    expect(await level(before, 'scripts/b.js', 'no-shadow')).toBe('off')
+    expect(migration.policy.rules?.['no-shadow']).toBeUndefined()
+    expect(migration.effective?.stricter).not.toContain('no-shadow')
+
+    for (const file of ['src/a.js', 'src/future.js', 'scripts/b.js', 'scripts/future.js'])
+      expect(await level(after, file, 'no-shadow'), file).toBe(await level(before, file, 'no-shadow'))
+  })
+
+  it('still writes a root level where every file the old config names the rule for wants it', async () => {
+    const filler = Array.from({ length: 24 }, () => "{ files: ['**/*.js'], rules: { 'no-debugger': 'error' } }")
+    const root = project({
+      'package.json': { name: 'effective-named-everywhere', private: true, type: 'module' },
+      'eslint.config.js': `export default [
+  { files: ['**/*.js'], rules: { 'no-shadow': 'error' } },
+  ${filler.join(',\n  ')}
+]\n`,
+      'src/a.js': 'export const a = 1\n',
+      'scripts/b.js': 'export const b = 1\n'
+    })
+
+    link(root, { eslint: true })
+
+    const migration = await planMigrate({ root })
+    const after = await pawlEngine(root, migration.policy)
+
+    expect(migration.policy.rules?.['no-shadow']).toBe('error')
+
+    for (const file of ['src/a.js', 'scripts/b.js', 'lib/future.js'])
+      expect(await level(after, file, 'no-shadow'), file).toBe('error')
+  })
+
+  it('keeps a scope for files that do not exist yet, compared on a made-up file', async () => {
+    const filler = Array.from({ length: 24 }, () => "{ files: ['**/*.js'], rules: { 'no-debugger': 'error' } }")
+    const root = project({
+      'package.json': { name: 'effective-future', private: true, type: 'module' },
+      'eslint.config.js': `export default [
+  { files: ['**/*.js'], rules: { 'no-alert': 'error' } },
+  { files: ['future/**/*.js'], rules: { 'no-alert': 'off' } },
+  ${filler.join(',\n  ')}
+]\n`,
+      'src/index.js': 'export const value = 1\n'
+    })
+
+    link(root, { eslint: true })
+
+    const before = new ESLint({ cwd: root })
+    const migration = await planMigrate({ root })
+    const after = await pawlEngine(root, migration.policy)
+
+    expect(migration.effective?.entries).toBeGreaterThan(24)
+    expect(migration.samples).toContain('future/x.js')
+    expect(migration.notes.join('\n')).toContain('a made-up file stood for each (future/x.js)')
+
+    for (const file of ['src/index.js', 'future/a.js', 'future/deep/b.js'])
+      expect(await level(after, file, 'no-alert'), file).toBe(await level(before, file, 'no-alert'))
+  })
+
+  it('makes up no file for a scope the old config ignores, and lists one no file can stand for', async () => {
+    const filler = Array.from({ length: 24 }, () => "{ files: ['**/*.js'], rules: { 'no-debugger': 'error' } }")
+    const root = project({
+      'package.json': { name: 'effective-no-stand-in', private: true, type: 'module' },
+      'eslint.config.js': `export default [
+  { ignores: ['vendor/**'] },
+  { files: ['vendor/**/*.js'], rules: { 'no-alert': 'off' } },
+  { files: ['**/*.weird'], rules: { 'no-alert': 'off' } },
+  ${filler.join(',\n  ')}
+]\n`,
+      'src/index.js': 'export const value = 1\n'
+    })
+
+    link(root, { eslint: true })
+
+    const migration = await planMigrate({ root })
+
+    expect(migration.samples).not.toContain('vendor/x.js')
+    expect(migration.notes.join('\n')).not.toContain('made-up file')
+    expect(migration.leftOut.join('\n')).toContain('1 file pattern of the old config matched no sampled file')
+    expect(migration.leftOut.join('\n')).toContain('/**/*.weird')
+  })
+
+  it("keeps a level stricter than pawl's by default, and lowers it only with adoptStandard, saying so", async () => {
+    const filler = Array.from({ length: 24 }, () => "{ files: ['**/*.js'], rules: { 'no-debugger': 'error' } }")
+    const root = project({
+      'package.json': { name: 'effective-stricter', private: true, type: 'module' },
+      'eslint.config.js': `export default [
+  { files: ['**/*.js'], rules: { 'no-nested-ternary': 'error', 'no-alert': 'warn' } },
+  ${filler.join(',\n  ')}
+]\n`,
+      'src/index.js': 'export const value = 1\n',
+      'scripts/build.js': 'export const build = 1\n'
+    })
+
+    link(root, { eslint: true })
+
+    const plain = await planMigrate({ root })
+    const kept = await pawlEngine(root, plain.policy)
+
+    // Pawl runs no-nested-ternary at warn; the old config's error stays.
+    expect(plain.policy.rules?.['no-nested-ternary']).toBe('error')
+    expect(plain.effective?.adopted).toEqual([])
+
+    for (const file of ['src/index.js', 'scripts/build.js', 'lib/future.js'])
+      expect(await level(kept, file, 'no-nested-ternary'), file).toBe('error')
+
+    const adopting = await planMigrate({ root, adoptStandard: true })
+    const lowered = await pawlEngine(root, adopting.policy)
+
+    expect(adopting.effective?.adopted).toEqual(
+      expect.arrayContaining([
+        { rule: 'no-nested-ternary', old: 'error', standard: 'warn' },
+        { rule: 'no-alert', old: 'warn', standard: 'error' }
+      ])
+    )
+    expect(await level(lowered, 'src/index.js', 'no-nested-ternary')).toBe('warn')
+    expect(await level(lowered, 'src/index.js', 'no-alert')).toBe('error')
+
+    applyPlan(adopting)
+
+    const report = readFileSync(join(root, MIGRATION_REPORT), 'utf8')
+
+    expect(report).toContain(
+      "1 rule the old config ran at a stricter level now takes pawl's lower one: `no-nested-ternary` (error to warn)."
+    )
+    expect(report).not.toContain('`no-alert` (warn to error)')
+  })
+
   it('refuses adoptStandard together with a policy to extend', async () => {
     await expect(planMigrate({ root: fixture(), extends: './company.js', adoptStandard: true })).rejects.toThrow(
       /--adopt-standard/

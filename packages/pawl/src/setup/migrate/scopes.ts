@@ -46,6 +46,13 @@ const refuse = (reason: string): never => {
 /** Keep the core/type-aware names distinct when the catalog does not alias them. */
 const policyName = (name: string): string => canonicalName(name)
 
+/** A glob pawl reads the same way in every engine. Other forms differ across engines or mean something else in a policy. */
+const isPortable = (pattern: string): boolean =>
+  !/^[!/#]|\\|\[|\]|[()]|\{[^{}]*\.\./.test(pattern) && !pattern.split('/').includes('..')
+
+/** ESLint's bare *.js is rooted; pawl's bare *.js matches at every depth. */
+const rooted = (pattern: string): string => `/${pattern.replace(/^\.\//, '')}`
+
 const patterns = (value: unknown): string[] => {
   if (!Array.isArray(value) || value.length === 0) return refuse('files must be a nonempty array of glob strings')
 
@@ -53,13 +60,32 @@ const patterns = (value: unknown): string[] => {
     if (typeof pattern !== 'string' || pattern.length === 0)
       return refuse('AND or function file matchers are not supported')
 
-    // These forms either differ across engines or have a different meaning in pawl's policy.
-    if (/^[!/#]|\\|\[|\]|[()]|\{[^{}]*\.\./.test(pattern) || pattern.split('/').includes('..'))
-      return refuse(`the file pattern "${pattern}" is not a portable glob`)
+    if (!isPortable(pattern)) return refuse(`the file pattern "${pattern}" is not a portable glob`)
 
-    // ESLint's bare *.js is rooted; pawl's bare *.js matches at every depth.
-    return `/${pattern.replace(/^\.\//, '')}`
+    return rooted(pattern)
   })
+}
+
+/**
+ * An entry's own ignores as exclusions after its files, which pawl's overrides take in order as
+ * ESLint does: `!/apps/web/legacy/**`. Undefined when one of them has no portable form, such as a
+ * re-inclusion or a function.
+ */
+const exclusions = (ignores: readonly string[]): string[] | undefined => {
+  const excluded: string[] = []
+
+  for (const pattern of ignores) {
+    if (pattern.length === 0) return undefined
+
+    // An entry's ignores match files only, so a folder pattern such as `legacy/` skips nothing.
+    if (pattern.endsWith('/')) continue
+
+    if (!isPortable(pattern)) return undefined
+
+    excluded.push(`!${rooted(pattern)}`)
+  }
+
+  return excluded
 }
 
 /** Keys of a scoped entry that set up how files are read. Pawl sets parsers, globals and plugin settings itself. */
@@ -139,6 +165,8 @@ const EVERY_FILE = new Set(['**/*', '/**/*', '**', '/**'])
  * file, or `/**\/*.ts` for any pattern that ends in `/*.ts`, such as one workspace's `/apps/web/**\/*.ts`.
  */
 const coversPattern = (outer: string, inner: string): boolean => {
+  if (inner.startsWith('!')) return false
+
   if (outer === inner || EVERY_FILE.has(outer)) return true
 
   const tail = outer.startsWith('/**/') ? outer.slice(4) : undefined
@@ -146,7 +174,9 @@ const coversPattern = (outer: string, inner: string): boolean => {
   return tail !== undefined && !tail.includes('/') && inner.endsWith(`/${tail}`)
 }
 
+/** Whether `outer` matches every file of `inner`. An exclusion in `outer` may skip some of them, so it never does. */
 const covers = (outer: readonly string[], inner: readonly string[]): boolean =>
+  !outer.some(pattern => pattern.startsWith('!')) &&
   inner.every(pattern => outer.some(candidate => coversPattern(candidate, pattern)))
 
 const GLOB_PART = /[*?{}[\]]/
@@ -181,8 +211,12 @@ const apart = (one: string, other: string): boolean => {
   )
 }
 
-const disjoint = (one: readonly string[], other: readonly string[]): boolean =>
-  one.every(pattern => other.every(candidate => apart(pattern, candidate)))
+/** Whether no file matches both lists. Exclusions only take files away, so they are left out. */
+const disjoint = (one: readonly string[], other: readonly string[]): boolean => {
+  const positive = (patterns: readonly string[]): string[] => patterns.filter(pattern => !pattern.startsWith('!'))
+
+  return positive(one).every(pattern => positive(other).every(candidate => apart(pattern, candidate)))
+}
 
 /**
  * The overrides without the rules that change nothing: a rule at the level and options the last
@@ -303,20 +337,25 @@ export const readMigrationScopes = async (
 
     // An entry with a basePath and no files covers that whole folder.
     const whole = base === '' ? undefined : [`/${base}/**`]
-    const files =
+    const listed =
       'files' in config ? patterns(config.files).map(pattern => `/${fromBase(base, pattern.slice(1))}`) : whole
-    // Overrides cannot skip files. Ignores that only name code blocks inside other files make no
-    // difference to pawl. Any other leaves the entry's looser levels out, so no file gets looser.
-    const skipped = localIgnores
-      ? (Array.isArray(config.ignores) ? (config.ignores as unknown[]) : [config.ignores]).map(pattern =>
-          typeof pattern === 'string' ? fromBase(base, pattern) : String(pattern)
-        )
-      : []
+    // Ignores that only name code blocks inside other files make no difference to pawl. Any other
+    // becomes an exclusion after the entry's files, so the override skips what the entry skipped.
+    const ignored: unknown[] = Array.isArray(config.ignores) ? config.ignores : [config.ignores]
+    const skipped = (localIgnores ? ignored : []).map(pattern =>
+      typeof pattern === 'string' ? fromBase(base, pattern) : String(pattern)
+    )
 
     for (const pattern of skipped.filter(isVirtual)) virtualIgnores.add(pattern)
 
     const realIgnores = skipped.filter(pattern => !isVirtual(pattern))
+    const excluded = realIgnores.length > 0 ? exclusions(realIgnores) : []
+    // Where an exclusion cannot be written, the override covers the skipped files too: its looser
+    // levels, and options that differ from what those files had, are left out instead.
+    const inexpressible = excluded === undefined ? realIgnores : []
+    const files = excluded !== undefined && excluded.length > 0 ? [...(listed ?? ['**/*']), ...excluded] : listed
     const looser: string[] = []
+    const otherOptions: string[] = []
     /** The strictest level an earlier entry gives a rule on any of these files. */
     const levelBefore = (name: string, scope: string[] | undefined): Level =>
       blocks.reduce<Level>((strictest, block) => {
@@ -328,11 +367,31 @@ export const readMigrationScopes = async (
           strictest
         )
       }, 'off')
+    /**
+     * Whether a rule's own options differ from those an earlier entry runs it with on any of these
+     * files. A severity alone keeps the earlier options, as ESLint does.
+     */
+    const optionsDiffer = (name: string, value: unknown, scope: string[] | undefined): boolean => {
+      if (!Array.isArray(value) || value.length < 2) return false
+
+      const own = value.slice(1) as unknown[]
+
+      return blocks.some(block => {
+        if (scope !== undefined && block.files !== undefined && disjoint(block.files, scope)) return false
+
+        return Object.entries(block.rules).some(
+          ([earlierName, earlier]) =>
+            policyName(earlierName) === policyName(name) &&
+            toLevel(earlier) !== 'off' &&
+            !sameJson(Array.isArray(earlier) ? earlier.slice(1) : [], own)
+        )
+      })
+    }
 
     for (const [name, value] of Object.entries(ownRules)) {
       const formatting = isFormatting(name, context, core) || IMPORT_SORTING.has(name)
 
-      if (files && formatting) {
+      if (listed && formatting) {
         if (toLevel(value) !== 'off') scopedFormatting.add(name)
 
         continue
@@ -340,11 +399,19 @@ export const readMigrationScopes = async (
 
       if (formatting) continue
 
-      // An override cannot skip the ignored files, so it covers them too. That is fine where the
+      // An override that cannot skip the ignored files covers them too. That is fine where the
       // entry raises the level, as from off to warn; where it lowers what an earlier entry set for
       // some of its files, it is left out, so no file gets looser. Still replayed in order.
-      if (realIgnores.length > 0 && rank(toLevel(value)) < rank(levelBefore(name, files))) {
+      if (inexpressible.length > 0 && rank(toLevel(value)) < rank(levelBefore(name, files))) {
         looser.push(name)
+        names.add(policyName(name))
+
+        continue
+      }
+
+      // Other options are neither stricter nor looser, so the skipped files keep what they had.
+      if (inexpressible.length > 0 && toLevel(value) !== 'off' && optionsDiffer(name, value, files)) {
+        otherOptions.push(name)
         names.add(policyName(name))
 
         continue
@@ -360,10 +427,17 @@ export const readMigrationScopes = async (
 
     if (looser.length > 0)
       replayLeftOut.push(
-        `The entry ${label(config, index)} skips ${some(realIgnores)}, which an override cannot. Its stricter levels now cover those files too, and its looser ones (${some(looser)}) were left out. Add an override for the files that should be looser.`
+        `The entry ${label(config, index)} skips ${some(inexpressible)}, which an override cannot. Its stricter levels now cover those files too, and its looser ones (${some(looser)}) were left out. Add an override for the files that should be looser.`
       )
 
-    const kept = Object.fromEntries(Object.entries(ownRules).filter(([name]) => !looser.includes(name)))
+    if (otherOptions.length > 0)
+      replayLeftOut.push(
+        `The entry ${label(config, index)} skips ${some(inexpressible)}, which an override cannot, and gives ${some(otherOptions)} other options than those files had, so ${otherOptions.length === 1 ? 'that rule was' : 'those rules were'} left out. Add an override with the options for the files that should have them.`
+      )
+
+    const kept = Object.fromEntries(
+      Object.entries(ownRules).filter(([name]) => !looser.includes(name) && !otherOptions.includes(name))
+    )
 
     blocks.push({ files, rules: kept, config: context })
   }

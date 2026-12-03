@@ -6,9 +6,10 @@
  * the policy say anything, in as few places as the samples allow.
  */
 
+import { matchesGlob } from 'node:path'
 import { getRule } from '../../catalog/rules.ts'
 import { listFiles } from '../../project/files.ts'
-import { WALK_SKIP } from '../../project/ignores.ts'
+import { expandBraces, toEngineGlob, WALK_SKIP } from '../../project/ignores.ts'
 import type { Level, OverrideInput, PolicyInput } from '../../types.ts'
 import { sameJson } from '../../utils/json.ts'
 import {
@@ -69,6 +70,33 @@ export interface Sample {
 /** Folders whose files a config often treats apart from the rest of their project. */
 const SPECIAL = /^(scripts?|bin|fixtures?|__fixtures__|tests?|__tests__|e2e|examples?|docs)$/
 
+/** Where a file sits: its kind, its project folder, the special folder it is in, and its top folder outside any project. */
+interface Located {
+  file: string
+  kind: number
+  dir: string
+  special: string | undefined
+  top: string | undefined
+}
+
+const locate = (file: string, deepest: readonly string[]): Located | undefined => {
+  const kind = kindOf(file)
+
+  if (kind === -1) return undefined
+
+  const dir = deepest.find(candidate => file.startsWith(`${candidate}/`)) ?? ''
+  const inside = (dir === '' ? file : file.slice(dir.length + 1)).split('/').slice(0, -1)
+  const at = inside.findIndex(part => SPECIAL.test(part))
+  // The whole path to the folder, so `scripts` and `tools/scripts` are sampled apart.
+  const special = at === -1 ? undefined : inside.slice(0, at + 1).join('/')
+
+  return { file, kind, dir, special, top: dir === '' && inside.length > 0 ? inside[0] : undefined }
+}
+
+/** Project folders, deepest first, so a file belongs to the innermost one. */
+const deepestFirst = (dirs: readonly string[]): string[] =>
+  [...new Set(dirs)].filter(dir => dir !== '').sort((a, b) => b.length - a.length)
+
 /**
  * How many files of one folder and kind to try before treating the group as ignored. The old config
  * enforces nothing on the files tried, and trying every file of a large ignored folder is slow.
@@ -97,7 +125,7 @@ export const pickGroupSamples = async (
   dirs: readonly string[],
   reads: (file: string) => Promise<boolean>
 ): Promise<GroupSamples> => {
-  const deepest = [...new Set(dirs)].filter(dir => dir !== '').sort((a, b) => b.length - a.length)
+  const deepest = deepestFirst(dirs)
   // Source files speak for a folder best; scripts and fixtures often have exceptions of their own.
   const typical = (file: string): number => {
     if (/(^|\/)(scripts?|fixtures?|__fixtures__|bin)\//.test(file)) return 2
@@ -113,17 +141,9 @@ export const pickGroupSamples = async (
   const neighbours = new Set<string>()
   const samples: Sample[] = []
   const placed = files.flatMap(file => {
-    const kind = kindOf(file)
+    const found = locate(file, deepest)
 
-    if (kind === -1) return []
-
-    const dir = deepest.find(candidate => file.startsWith(`${candidate}/`)) ?? ''
-    const inside = (dir === '' ? file : file.slice(dir.length + 1)).split('/').slice(0, -1)
-    const at = inside.findIndex(part => SPECIAL.test(part))
-    // The whole path to the folder, so `scripts` and `tools/scripts` are sampled apart.
-    const special = at === -1 ? undefined : inside.slice(0, at + 1).join('/')
-
-    return [{ file, kind, dir, special, top: dir === '' && inside.length > 0 ? inside[0] : undefined }]
+    return found ? [found] : []
   })
   // Top folders outside any project with a special folder below them, such as `tools` for
   // `tools/scripts`: their other files are sampled too, so an exception for the special folder that
@@ -159,6 +179,82 @@ export const pickGroupSamples = async (
     .map(([, { group }]) => sampleGlobs(group).join(', '))
 
   return { samples, unsampled }
+}
+
+/**
+ * A file a pattern names, made up from it: `future/**\/*.js` gives `future/x.js`, and `legacy/**`
+ * gives `legacy/x.js`. Undefined for a pattern no file of a known kind can stand for.
+ */
+const standIn = (pattern: string): string | undefined => {
+  const glob = expandBraces(toEngineGlob(pattern))[0] ?? ''
+  const parts = glob.split('/')
+
+  // A pattern for code blocks inside other files, such as `**\/*.md/*.js`, names no file on disk.
+  if (parts.slice(0, -1).some(part => part.includes('*') && part.includes('.'))) return undefined
+
+  const made = parts
+    .filter(part => part !== '**')
+    .map(part => part.replaceAll('*', 'x').replaceAll('?', 'x'))
+    .join('/')
+
+  for (const file of [made, `${made}/x.js`]) {
+    if (file !== '' && !file.startsWith('/') && kindOf(file) !== -1 && matchesGlob(file, glob)) return file
+  }
+
+  return undefined
+}
+
+export interface StandIns {
+  /** A made-up file for each scope of the old config that no sample is in, such as `future/x.js`. */
+  samples: Sample[]
+  /** The scopes no sample is in that no made-up file could stand for. */
+  unmatched: string[]
+}
+
+/**
+ * Files to compare for the scopes of the old config that no sample is in: one made up from each
+ * pattern, such as `future/x.js` for `future/**\/*.js`. A scope for files that do not exist yet
+ * still says what they get, and is kept. ESLint and pawl work out a file's rules from its path alone.
+ */
+export const standInSamples = async (
+  patterns: readonly string[],
+  dirs: readonly string[],
+  sampled: readonly Sample[],
+  reads: (file: string) => Promise<boolean>
+): Promise<StandIns> => {
+  const deepest = deepestFirst(dirs)
+  const files = new Set(sampled.map(sample => sample.file))
+  const samples: Sample[] = []
+  const unmatched: string[] = []
+
+  for (const pattern of new Set(patterns)) {
+    if (pattern.startsWith('!')) continue
+
+    const globs = expandBraces(toEngineGlob(pattern))
+
+    if ([...files].some(file => globs.some(glob => matchesGlob(file, glob)))) continue
+
+    const file = standIn(pattern)
+    const found = file === undefined ? undefined : locate(file, deepest)
+
+    if (!found) {
+      unmatched.push(pattern)
+      continue
+    }
+
+    // A made-up file the old config ignores says nothing about it.
+    if (!(await reads(found.file))) continue
+
+    files.add(found.file)
+    samples.push({
+      file: found.file,
+      dir: found.dir,
+      kind: found.kind,
+      ...(found.special ? { special: found.special } : {})
+    })
+  }
+
+  return { samples, unmatched }
 }
 
 const TS_TWIN = '@typescript-eslint/'
@@ -399,6 +495,18 @@ export const compareEffective = async ({
 
     return now
   }
+  /**
+   * What a sample should end up with for a rule: what `wantedValue` says, or pawl's own value where
+   * the old config sets nothing for the rule on that file, which is off where pawl sets nothing
+   * either. Nothing for a file pawl does not lint. A level the policy writes for other files must not reach this one, so it is compared too.
+   */
+  const targetValue = (index: number, name: string): Value | undefined => {
+    if (oldValues[index]?.has(name)) return wantedValue(index, name)
+
+    const pawl = before[index]
+
+    return pawl && (pawl.get(name) ?? OFF)
+  }
   const names = [...new Set(oldValues.flatMap(values => [...values.keys()]))].sort()
   let changed: EffectiveResult['changed'] = []
   let sameCount = 0
@@ -425,7 +533,7 @@ export const compareEffective = async ({
     carried = 0
 
     for (const name of names) {
-      const target = oldValues.map((_, index) => (absent.get(name)?.has(index) ? undefined : wantedValue(index, name)))
+      const target = oldValues.map((_, index) => (absent.get(name)?.has(index) ? undefined : targetValue(index, name)))
       const base = before.map(values => values?.get(name) ?? OFF)
       const differs = (index: number): boolean => {
         const wanted = target[index]
@@ -436,7 +544,7 @@ export const compareEffective = async ({
       const differing = samples.flatMap((_, index) => (differs(index) ? [index] : []))
 
       if (differing.length === 0) {
-        if (target.some(value => value && value.level !== 'off')) sameCount += 1
+        if (samples.some((_, index) => oldValues[index]?.has(name) && target[index]?.level !== 'off')) sameCount += 1
 
         continue
       }
@@ -568,14 +676,14 @@ export const compareEffective = async ({
     cannotRun.clear()
 
     for (const [index] of samples.entries()) {
-      for (const name of oldValues[index]?.keys() ?? []) {
-        const value = wantedValue(index, name)
+      for (const name of names) {
+        const value = targetValue(index, name)
         const now = after[index]?.get(name)
 
         if (!value) continue
 
         if (now === undefined) {
-          if (value.level !== 'off') cannotRun.add(name)
+          if (value.level !== 'off' && oldValues[index]?.has(name)) cannotRun.add(name)
 
           continue
         }
@@ -649,12 +757,12 @@ export const compareEffective = async ({
       const name = key.slice(0, key.indexOf('\0'))
       const kind = samples[items[0]?.index ?? 0]?.kind ?? 0
       const ofKind = samples.flatMap((sample, other) =>
-        sample.kind === kind && wantedValue(other, name) && !absent.get(name)?.has(other) ? [other] : []
+        sample.kind === kind && targetValue(other, name) && !absent.get(name)?.has(other) ? [other] : []
       )
       const tally = new Map<string, { value: Value; count: number }>()
 
       for (const other of ofKind) {
-        const value = wantedValue(other, name) as Value
+        const value = targetValue(other, name) as Value
         const id = JSON.stringify(sortedKeys(value))
 
         tally.set(id, { value, count: (tally.get(id)?.count ?? 0) + 1 })

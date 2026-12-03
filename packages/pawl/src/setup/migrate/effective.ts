@@ -120,6 +120,14 @@ export interface GroupSamples {
   unsampled: string[]
 }
 
+/** Each scope once, by its patterns. */
+const uniqueScopes = (scopes: ReadonlyArray<readonly string[]>): Array<readonly string[]> => [
+  ...new Map(scopes.map(files => [JSON.stringify(files), files])).values()
+]
+
+/** Whether a file is in a scope: a pattern matches it, and no exclusion after that pattern skips it. */
+const inScope = (files: readonly string[]): ((file: string) => boolean) => makeIgnore(files.flatMap(expandBraces))
+
 /**
  * One file of each kind in each folder: every project folder, and the rest of the repo, with the
  * special folders inside each sampled apart. Within each, the files in a scope of the old config
@@ -131,7 +139,7 @@ export const pickGroupSamples = async (
   root: string,
   dirs: readonly string[],
   reads: (file: string) => Promise<boolean>,
-  scopes: readonly string[] = []
+  scopes: ReadonlyArray<readonly string[]> = []
 ): Promise<GroupSamples> => {
   const deepest = deepestFirst(dirs)
   // Source files speak for a folder best; scripts and fixtures often have exceptions of their own.
@@ -160,9 +168,7 @@ export const pickGroupSamples = async (
     placed.flatMap(({ special, top }) => (special?.includes('/') && top !== undefined ? [top] : []))
   )
 
-  const matchers = [...new Set(scopes)]
-    .filter(pattern => !pattern.startsWith('!'))
-    .map(pattern => ({ pattern, matches: makeIgnore(expandBraces(pattern)) }))
+  const matchers = uniqueScopes(scopes).map(files => ({ files, id: JSON.stringify(files), matches: inScope(files) }))
   /** The group of a file before scopes: its folder and kind, and its special folder. */
   const groupOf = ({ kind, dir, special, top }: Located): string => {
     const neighbour = special === undefined && top !== undefined && nested.has(top)
@@ -174,31 +180,45 @@ export const pickGroupSamples = async (
   const shared = new Map<string, Set<string>>()
 
   for (const found of placed) {
-    const own = new Set((scopesOf.get(found.file) ?? []).map(({ pattern }) => pattern))
+    const own = new Set((scopesOf.get(found.file) ?? []).map(({ id }) => id))
     const group = groupOf(found)
     const common = shared.get(group)
 
-    shared.set(group, common ? new Set([...common].filter(pattern => own.has(pattern))) : own)
+    shared.set(group, common ? new Set([...common].filter(id => own.has(id))) : own)
   }
+
+  // The scopes that tell a file from others of its group. A file a scope's exclusions skip, such
+  // as `src/generated/a.js` for `src/**\/*.js` without `src/generated/**`, is not in it.
+  const apartOf = (found: Located) =>
+    (scopesOf.get(found.file) ?? []).filter(({ id }) => !shared.get(groupOf(found))?.has(id))
+  // A group of the files of no project that scopes split is sampled in each top folder, since an
+  // exact fix for a file outside every scope names only its own top folder.
+  const split = new Set(placed.flatMap(found => (apartOf(found).length > 0 ? [groupOf(found)] : [])))
 
   for (const found of placed) {
     const { file, kind, dir, special, top } = found
     const group = groupOf(found)
     const neighbour = special === undefined && top !== undefined && nested.has(top)
-    const scope = (scopesOf.get(file) ?? [])
-      .map(({ pattern }) => pattern)
-      .filter(pattern => !shared.get(group)?.has(pattern))
+    const apart = apartOf(found)
+    // An exact fix names the last of them, the one the old config set last, with its exclusions.
+    const scope = apart.at(-1)?.files ?? []
     // A special folder is sampled on its own, or its files would share the folder's sample and
     // the exceptions a config makes for them would never be compared. So is a scope only some
     // files of a group are in, or one of them would speak for the others.
-    const key = `${group}\0${scope.join('\0')}`
+    const key = `${group}\0${split.has(group) && dir === '' ? (top ?? '') : ''}\0${apart.map(({ id }) => id).join('\0')}`
 
     if (neighbour) neighbours.add(key)
 
     // A scope of the old config the old config ignores needs no note when given up on.
     if (scope.length > 0) neighbours.add(key)
 
-    const sample: Sample = { file, dir, kind, ...(special ? { special } : {}), ...(scope.length > 0 ? { scope } : {}) }
+    const sample: Sample = {
+      file,
+      dir,
+      kind,
+      ...(special ? { special } : {}),
+      ...(scope.length > 0 ? { scope: [...scope] } : {})
+    }
     const tried = tries.get(key) ?? { count: 0, group: sample }
 
     if (seen.has(key) || tried.count >= SAMPLE_TRIES) continue
@@ -258,7 +278,7 @@ export interface StandIns {
  * still says what they get, and is kept. ESLint and pawl work out a file's rules from its path alone.
  */
 export const standInSamples = async (
-  patterns: readonly string[],
+  scopes: ReadonlyArray<readonly string[]>,
   dirs: readonly string[],
   sampled: readonly Sample[],
   reads: (file: string) => Promise<boolean>
@@ -268,33 +288,39 @@ export const standInSamples = async (
   const samples: Sample[] = []
   const unmatched: string[] = []
 
-  for (const pattern of new Set(patterns)) {
-    if (pattern.startsWith('!')) continue
+  for (const scope of uniqueScopes(scopes)) {
+    const within = inScope(scope)
+    const exclusions = scope.filter(pattern => pattern.startsWith('!'))
 
-    // Each alternative of a brace pattern, such as `{future,legacy}/**\/*.js`, names files of its
-    // own, so each one no sample is in gets its own made-up file.
-    for (const glob of new Set(expandBraces(toEngineGlob(pattern)))) {
-      if ([...files].some(file => matchesGlob(file, glob))) continue
+    for (const pattern of scope) {
+      if (pattern.startsWith('!')) continue
 
-      const file = standIn(glob)
-      const found = file === undefined ? undefined : locate(file, deepest)
+      // Each alternative of a brace pattern, such as `{future,legacy}/**\/*.js`, names files of its
+      // own, so each one no sample is in gets its own made-up file. A sample the scope's exclusions
+      // skip is not in it.
+      for (const glob of new Set(expandBraces(toEngineGlob(pattern)))) {
+        if ([...files].some(file => matchesGlob(file, glob) && within(file))) continue
 
-      if (!found) {
-        if (!unmatched.includes(pattern)) unmatched.push(pattern)
-        continue
+        const file = standIn(glob)
+        const found = file === undefined || !within(file) ? undefined : locate(file, deepest)
+
+        if (!found) {
+          if (!unmatched.includes(pattern)) unmatched.push(pattern)
+          continue
+        }
+
+        // A made-up file the old config ignores says nothing about it.
+        if (!(await reads(found.file))) continue
+
+        files.add(found.file)
+        samples.push({
+          file: found.file,
+          dir: found.dir,
+          kind: found.kind,
+          ...(found.special ? { special: found.special } : {}),
+          scope: [glob, ...exclusions]
+        })
       }
-
-      // A made-up file the old config ignores says nothing about it.
-      if (!(await reads(found.file))) continue
-
-      files.add(found.file)
-      samples.push({
-        file: found.file,
-        dir: found.dir,
-        kind: found.kind,
-        ...(found.special ? { special: found.special } : {}),
-        scope: [glob]
-      })
     }
   }
 
@@ -404,11 +430,12 @@ const exactGlobs = (sample: Sample): string[] => {
     const base = sample.dir === '' ? top : sample.dir
 
     return sample.scope.map(pattern => {
-      const body = pattern.replace(/^\//, '')
+      const negated = pattern.startsWith('!') ? '!' : ''
+      const body = pattern.slice(negated.length).replace(/^\//, '')
 
       if (!body.startsWith('**/')) return pattern
 
-      return base === '' ? `/${body.slice(3)}` : `${base}/${body}`
+      return base === '' ? `${negated}/${body.slice(3)}` : `${negated}${base}/${body}`
     })
   }
 

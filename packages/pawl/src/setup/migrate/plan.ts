@@ -583,17 +583,18 @@ export const planMigrate = async ({
 
       return new Flat({ cwd: root, overrideConfigFile: true, overrideConfig: plan.config })
     }
-    const files = scopes.overrides.flatMap(override => override.files)
+    const scoped = scopes.overrides.map(override => override.files)
+    const files = scoped.flat()
 
     // What the old config does is compared with pawl alone, not with the levels a sampled comparison kept.
     delete policy.rules
 
     const reader = new eslint.Reader({ cwd: root })
     const folders = projectFolders(root, detection, files)
-    const groups = await pickGroupSamples(root, folders, readsFile(reader), files)
+    const groups = await pickGroupSamples(root, folders, readsFile(reader), scoped)
     // A scope no sampled file is in, such as one for files that do not exist yet, is compared on a
     // made-up file, so what it sets is kept for the files it will have.
-    const standIns = await standInSamples(files, folders, groups.samples, readsFile(reader))
+    const standIns = await standInSamples(scoped, folders, groups.samples, readsFile(reader))
     const result = await compareEffective({
       adoptStandard,
       samples: [...groups.samples, ...standIns.samples],

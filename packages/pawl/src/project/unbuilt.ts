@@ -1403,22 +1403,15 @@ const packageOf = (specifier: string): string => {
   return specifier.startsWith('@') ? parts.slice(0, 2).join('/') : (parts[0] ?? specifier)
 }
 
-/** The dependencies a package.json names that its built declarations can use: not `devDependencies`. */
-const runtimeDependencies = (manifest: unknown): string[] => {
+/** Every dependency a package.json names, of every kind. */
+const dependencyNames = (manifest: unknown): string[] => {
   if (!isRecord(manifest)) return []
 
-  return ['dependencies', 'peerDependencies', 'optionalDependencies'].flatMap(field => {
+  return ['dependencies', 'peerDependencies', 'optionalDependencies', 'devDependencies'].flatMap(field => {
     const entries = manifest[field]
 
     return isRecord(entries) ? Object.keys(entries) : []
   })
-}
-
-/** Every dependency a package.json names, of every kind. */
-const dependencyNames = (manifest: unknown): string[] => {
-  const entries = isRecord(manifest) ? manifest.devDependencies : undefined
-
-  return [...runtimeDependencies(manifest), ...(isRecord(entries) ? Object.keys(entries) : [])]
 }
 
 /**
@@ -2146,19 +2139,15 @@ const aliasFollower = (
   }
 }
 
-/** The script files of a workspace package, relative to the root. */
-const packageFiles = (ctx: Context, dir: string): string[] =>
-  scriptFiles(ctx).filter(file => packageDirOf(ctx.packages, file) === dir)
-
 /**
  * The workspace packages `files` reach, with the specifiers of each that fail, or undefined when
  * pawl cannot tell, past `limits` or at a bare specifier in `files`' imports it cannot place. A
  * file reaches a package by an import of it that resolves to nothing, when it consumes the package
  * (see `consumes`) and a build would fix that (see `buildFixes`), and through relative imports,
  * aliases and `#` imports, followed from file to file (see `traverse`). An import of a workspace
- * package that resolves reaches what that package's own built declarations would: the imports, by
- * the same traversal from its sources, of the packages it depends on at runtime, not in
- * `devDependencies`, read the same way, package after package.
+ * package that resolves reaches what the file it resolves to does: its built declaration, or the
+ * source of a referenced project that stands for it, and what that file imports in turn. The
+ * package's other files, which that entry does not import, are not read.
  */
 const reach = (
   ctx: Context,
@@ -2168,43 +2157,16 @@ const reach = (
   ignored: (file: string) => boolean
 ): Map<string, Set<string>> | undefined => {
   const found = new Map<string, Set<string>>()
-  // Workspace packages imported, and resolved: their own imports are read next.
-  const through: string[] = []
-  const passed = new Set<string>()
-  const budget: Budget = { reads: 0, bytes: 0 }
-  // One import of a workspace package: reached when it fails, else read through.
+  // One import of a workspace package: reached when it fails. One that resolves leads the
+  // traversal to the file it resolves to, which reads that file's own imports.
   const visit = (file: string, { specifier, usage, reference }: Import, name: string, workspace: Workspace): void => {
-    if (!resolves(ctx, file, specifier, usage, reference)) {
-      if (buildFixes(ctx, workspace, name, specifier)) found.set(name, (found.get(name) ?? new Set()).add(specifier))
-    } else if (!passed.has(name)) {
-      passed.add(name)
-      through.push(name)
-    }
+    if (!resolves(ctx, file, specifier, usage, reference) && buildFixes(ctx, workspace, name, specifier))
+      found.set(name, (found.get(name) ?? new Set()).add(specifier))
   }
   // The engine lints none of the files it ignores, but reads the types of those its files import.
   const roots = files.filter(file => TYPED_FILES[engine].test(file) && !ignored(file))
 
-  if (traverse(ctx, roots, limits, budget, true, visit) !== 'done') return undefined
-
-  // What the built declarations of each imported workspace package can reach in turn.
-  for (const name of through) {
-    const workspace = ctx.byName.get(name)
-    const dependencies = new Set(runtimeDependencies(workspace?.manifest).filter(other => other !== name))
-
-    if (!workspace || ![...dependencies].some(other => ctx.byName.has(other))) continue
-
-    // From the package's own sources, the same traversal as the whole-repo scan's, so the two agree:
-    // relative imports, aliases and # imports, into ignored files too. A bare specifier there that
-    // pawl cannot place is passed over, as the whole-repo scan does.
-    const roots = packageFiles(ctx, workspace.dir).filter(path => TYPED_FILES[engine].test(path) && !ignored(path))
-    const result = traverse(ctx, roots, limits, budget, false, (file, imported, other, dependency) => {
-      if (dependencies.has(other)) visit(file, imported, other, dependency)
-    })
-
-    if (result !== 'done') return undefined
-  }
-
-  return found
+  return traverse(ctx, roots, limits, { reads: 0, bytes: 0 }, true, visit) === 'done' ? found : undefined
 }
 
 /**

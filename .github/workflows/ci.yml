@@ -28,6 +28,7 @@ jobs:
         node: [22, 24]
 
     steps:
+      # The whole history and every tag: the contract guard compares with the last release's tag.
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,6 +50,15 @@ jobs:
         env:
           HEAD_REF: ${{ github.head_ref }}
         run: node scripts/release.ts check "$HEAD_REF"
+
+      # A release adds and fixes; only a major one from 1.0 on may break what the last one promised:
+      # the standard's levels and names, the API, the config and baseline keys, the report version,
+      # the Node.js floor and the CLI. The release is the one this pull request goes into, or is.
+      - name: Keep what the last release promised
+        if: matrix.node == 22 && github.event_name == 'pull_request'
+        env:
+          RELEASE_BRANCH: ${{ startsWith(github.head_ref, 'release/') && github.head_ref || github.base_ref }}
+        run: node scripts/release.ts contract --release "$RELEASE_BRANCH"
 
       - name: Keep versions for release branches
         if: >-

@@ -48,7 +48,7 @@ By default, `migrate` keeps every level of the old config that differs from pawl
 - A rule both run at another level, such as `warn` against `error`, takes pawl's level.
 - A rule the old config turned off that pawl runs stays on. Its existing findings go into the baseline.
 
-Nothing the old config enforced is dropped. The report lists the rules under "Adopted from the standard", with both levels, and names the ones that will now report findings and the ones that now run at pawl's lower level, such as `warn` where the old config had `error`. Without the flag, the stricter old level stays. The flag always compares by effect, as for a large scoped config, and doesn't work with `--extends`. The library option is `adoptStandard`.
+Nothing the old config enforced is dropped on a file pawl runs the rule on. As in any comparison by effect, a rule pawl doesn't run on some files, such as a type-aware rule inside `.astro` files, is left out there; "Left out" in the report names those rules, so review them. The report lists the rules under "Adopted from the standard", with both levels, and names the ones that will now report findings and the ones that now run at pawl's lower level, such as `warn` where the old config had `error`. Without the flag, the stricter old level stays. The flag always compares by effect, as for a large scoped config, and doesn't work with `--extends`. The library option is `adoptStandard`.
 
 ## Partial migrations
 

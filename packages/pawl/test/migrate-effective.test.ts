@@ -537,8 +537,8 @@ describe('migrating a config too scoped to replay', { timeout: 120_000 }, () => 
 
     expect(adopting.effective?.adopted).toEqual(
       expect.arrayContaining([
-        { rule: 'no-nested-ternary', old: 'error', standard: 'warn' },
-        { rule: 'no-alert', old: 'warn', standard: 'error' }
+        { rule: 'no-nested-ternary', old: 'error', standard: 'warn', off: false },
+        { rule: 'no-alert', old: 'warn', standard: 'error', off: false }
       ])
     )
     expect(await level(lowered, 'src/index.js', 'no-nested-ternary')).toBe('warn')
@@ -552,6 +552,50 @@ describe('migrating a config too scoped to replay', { timeout: 120_000 }, () => 
       "1 rule the old config ran at a stricter level now takes pawl's lower one: `no-nested-ternary` (error to warn)."
     )
     expect(report).not.toContain('`no-alert` (warn to error)')
+  })
+
+  it.each([
+    ['off in src and error in scripts', 'off', 'error'],
+    ['error in src and off in scripts', 'error', 'off']
+  ])('with adoptStandard names a rule lowered on one sample and off on another, %s', async (_, inSrc, inScripts) => {
+    const filler = Array.from({ length: 24 }, () => "{ files: ['**/*.js'], rules: { 'no-debugger': 'error' } }")
+    const root = project({
+      'package.json': { name: 'effective-adopt-order', private: true, type: 'module' },
+      'eslint.config.js': `export default [
+  { files: ['src/**/*.js'], rules: { 'no-nested-ternary': '${inSrc}' } },
+  { files: ['scripts/**/*.js'], rules: { 'no-nested-ternary': '${inScripts}' } },
+  ${filler.join(',\n  ')}
+]\n`,
+      'src/index.js': 'export const value = 1\n',
+      'scripts/build.js': 'export const build = 1\n'
+    })
+
+    link(root, { eslint: true })
+
+    const migration = await planMigrate({ root, adoptStandard: true })
+    const after = await pawlEngine(root, migration.policy)
+
+    // src is sampled before scripts either way, so the two cases see the levels in both orders.
+    expect(migration.samples.indexOf('src/index.js')).toBeLessThan(migration.samples.indexOf('scripts/build.js'))
+    expect(migration.effective?.adopted).toEqual([
+      { rule: 'no-nested-ternary', old: 'error', standard: 'warn', off: true }
+    ])
+
+    for (const file of ['src/index.js', 'scripts/build.js'])
+      expect(await level(after, file, 'no-nested-ternary'), file).toBe('warn')
+
+    applyPlan(migration)
+
+    const report = readFileSync(join(root, MIGRATION_REPORT), 'utf8')
+
+    expect(report).toContain(
+      '1 rule the old config had off will now report findings, which go into the baseline: `no-nested-ternary`.'
+    )
+    expect(report).toContain(
+      "1 rule the old config ran at a stricter level now takes pawl's lower one: `no-nested-ternary` (error to warn)."
+    )
+    expect(report).toContain('| `no-nested-ternary` | error, off for some files | warn |')
+    expect(report).toContain('except where pawl does not run a rule at all, as listed under "Left out"')
   })
 
   it('refuses adoptStandard together with a policy to extend', async () => {

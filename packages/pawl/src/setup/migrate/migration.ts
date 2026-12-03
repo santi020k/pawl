@@ -2,6 +2,7 @@
 
 import type { Level, PolicyInput } from '../../types.ts'
 import type { SetupAction } from '../plan.ts'
+import type { Adopted } from './effective.ts'
 
 /** Where the full account of a migration is written. */
 export const MIGRATION_REPORT = '.pawl/migration.md'
@@ -92,5 +93,5 @@ export interface EffectiveSummary {
   /** Rules the old config ran on some sampled file that pawl does not run there, such as type-aware rules inside .astro files. */
   elsewhere: string[]
   /** With `adoptStandard`: rules that take pawl's level instead of the old one, with both levels. */
-  adopted: Array<{ rule: string; old: Level; standard: Level }>
+  adopted: Adopted[]
 }

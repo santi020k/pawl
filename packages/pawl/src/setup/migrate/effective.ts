@@ -371,6 +371,17 @@ interface Placed {
   options: Record<string, unknown[]>
 }
 
+/** A rule that takes pawl's level with `adoptStandard`. */
+export interface Adopted {
+  rule: string
+  /** The strictest level the old config gave it on a sample that takes pawl's level. */
+  old: Level
+  /** Pawl's level on that sample. */
+  standard: Level
+  /** Whether the old config had it off on some sample, so it now reports findings there. */
+  off: boolean
+}
+
 export interface EffectiveResult {
   rules: Record<string, Level>
   options: Record<string, unknown[]>
@@ -394,8 +405,8 @@ export interface EffectiveResult {
   rejectedOptions: string[]
   /** Rules whose override changed nothing, because pawl turns them off or renames them after the policy. */
   ineffective: string[]
-  /** With `adoptStandard`: rules that take pawl's level, with the old one and pawl's. */
-  adopted: Array<{ rule: string; old: Level; standard: Level }>
+  /** With `adoptStandard`: rules that take pawl's level. */
+  adopted: Adopted[]
   formatting: string[]
   importSorting: string[]
   /** For the report: root rules that differ from what pawl set before, with both levels. */
@@ -478,7 +489,7 @@ export const compareEffective = async ({
     }
   }
   const before = await pawlValues()
-  const adopted = new Map<string, { rule: string; old: Level; standard: Level }>()
+  const adopted = new Map<string, Adopted>()
   /**
    * What a sample should end up with for a rule: the old config's value, or with `adoptStandard`
    * pawl's own where pawl runs the rule and the old config enforced nothing more.
@@ -491,7 +502,14 @@ export const compareEffective = async ({
 
     if (same(wanted, now) || (wanted.level !== 'off' && !sameOptions(wanted.options, now.options))) return wanted
 
-    if (!adopted.has(name)) adopted.set(name, { rule: name, old: wanted.level, standard: now.level })
+    // Every sample counts, whatever the order: the strictest old level, with pawl's level there,
+    // and apart from it whether some sample had the rule off.
+    const seen = adopted.get(name)
+    const off = (seen?.off ?? false) || wanted.level === 'off'
+
+    if (!seen || rank(wanted.level) > rank(seen.old))
+      adopted.set(name, { rule: name, old: wanted.level, standard: now.level, off })
+    else seen.off = off
 
     return now
   }

@@ -618,3 +618,69 @@ describe('type arguments after a value in a .tsx file', () => {
     }
   )
 })
+
+describe('keywords before JSX in a .tsx file', () => {
+  const jsx = (text: string): string => codeOf(text, { jsx: true })
+
+  it.each([
+    "export default <pre>import('@a/core')</pre>\n",
+    "function f() { return <X>require('x')</X> }\n",
+    "function f() { throw <X>require('x')</X> }\n",
+    "function* f() { yield <X>require('x')</X> }\n",
+    "async function f() { await <X>require('x')</X> }\n",
+    "const kind = typeof <X>require('x')</X>\n",
+    "const none = void <X>require('x')</X>\n",
+    "const gone = delete <X>require('x')</X>\n",
+    "switch (a) { case <X>require('x')</X>: break }\n",
+    "const has = 'a' in <X>require('x')</X>\n",
+    "for (const a of <X>require('x')</X>) {}\n",
+    "const made = new <X>require('x')</X>\n",
+    "if (a) b(); else <X>require('x')</X>\n",
+    "do <X>require('x')</X>; while (a)\n",
+    "class A extends <X>require('x')</X> {}\n",
+    "const is = a instanceof <X>require('x')</X>\n",
+    "const view = () => <X>require('x')</X>\n",
+    "export = <X>require('x')</X>\n"
+  ])('mask the JSX text after it: %j', text => {
+    const code = jsx(text)
+
+    expect(code).not.toContain("require('x')")
+    expect(code).not.toContain("import('@a/core')")
+    expect(code).toHaveLength(text.length)
+  })
+
+  it.each([
+    "const less = obj.default < b ? <X>require('x')</X> : null\n",
+    "const less = obj?.return < b ? <X>require('x')</X> : null\n"
+  ])('read a keyword after a dot as a property, so < compares: %j', text => {
+    expect(jsx(text)).not.toContain("require('x')")
+  })
+
+  it.each([
+    'const half = obj.default / 2 / n\n',
+    'const half = obj.return / 2 / n\n',
+    'const less = obj.default < b\n'
+  ])('read a / or < after a keyword property as an operator: %j', text => {
+    expect(jsx(text)).toBe(text)
+  })
+
+  it.each([
+    "export const f = x as <T>(v: T) => T\nexport const load = () => import('@a/core')\n",
+    "export const all = x satisfies Array<<T>(v: T) => T>\nexport const load = () => import('@a/core')\n",
+    "export default <T,>(v: T) => v\nexport const load = () => import('@a/core')\n",
+    "export default /require('x')/\nexport const load = () => import('@a/core')\n"
+  ])('read the type after as or satisfies, and type parameters after default, as no JSX: %j', text => {
+    const code = jsx(text)
+
+    expect(code).toContain("import('@a/core')")
+    expect(code).not.toContain("require('x')")
+  })
+
+  it.each(['default<', 'a.default<b', 'extends<', 'as<'])('are read in linear time: %j', unit => {
+    const text = unit.repeat(200_000)
+    const started = performance.now()
+
+    expect(codeOf(text, { jsx: true })).toHaveLength(text.length)
+    expect(performance.now() - started).toBeLessThan(2000)
+  })
+})

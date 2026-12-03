@@ -3,7 +3,7 @@
  * regular expressions and the text of template literals blanked out, offsets and lines kept.
  */
 
-/** The keywords after which a `/` starts a regular expression: each begins or continues an expression. */
+/** The keywords after which an expression starts, so a `/` starts a regular expression and a `<` JSX. */
 const REGEX_KEYWORDS: ReadonlySet<string> = new Set([
   'return',
   'throw',
@@ -18,7 +18,9 @@ const REGEX_KEYWORDS: ReadonlySet<string> = new Set([
   'await',
   'case',
   'do',
-  'else'
+  'else',
+  'default',
+  'extends'
 ])
 
 /** The tokens after which a `/` divides: the end of a value, as `)`, `]`, a name, a number or a string. */
@@ -193,8 +195,11 @@ export const codeOf = (
   }
   // An expression can start here: at the start, after a keyword that begins an expression, and
   // after punctuation that is not the end of a value. After a name, a number or `)` it cannot.
+  // A keyword after `.` is a property, as `obj.default < b`, and ends a value as any name does.
   const expressionStarts = (): boolean =>
-    last === '' || REGEX_KEYWORDS.has(last) || (!VALUE_END.has(last) && !WORD.test(last.at(-1) ?? ''))
+    last === '' ||
+    (REGEX_KEYWORDS.has(last) && beforeLast !== '.') ||
+    (!VALUE_END.has(last) && !WORD.test(last.at(-1) ?? ''))
   // A type is whole after the last token: a name, a literal, or a closing bracket, as `}` of an
   // object type or `>` of type arguments; not after an operator, as `|`, `=>` or `keyof`.
   const typeWhole = (): boolean =>

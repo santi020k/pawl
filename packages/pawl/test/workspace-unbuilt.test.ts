@@ -2816,6 +2816,18 @@ describe('JSX after a type alias or a value named type in a .tsx file', () => {
   })
 })
 
+describe('JSX after export default in a .tsx file', () => {
+  it('is JSX, whose text is no import', () => {
+    const root = pair({
+      'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT },
+      'packages/app/src/a.ts': 'export const a = 1\n',
+      'packages/app/src/view.tsx': "export default <pre>import('@a/core')</pre>\n"
+    })
+
+    expect(both(root)).toEqual(same([]))
+  })
+})
+
 describe('the typesVersions of a folder a relative import names', () => {
   it('apply for the installed TypeScript version, not an assumed one', () => {
     const ignored = makeIgnore(['**/lib/**'])

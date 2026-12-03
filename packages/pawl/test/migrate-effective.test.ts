@@ -519,6 +519,89 @@ describe('migrating a config too scoped to replay', { timeout: 120_000 }, () => 
       expect(await level(after, file, 'no-console'), file).toBe(await level(before, file, 'no-console'))
   })
 
+  it("samples the files a scope's exclusions skip apart from the files it covers", async () => {
+    const filler = Array.from({ length: 24 }, () => "{ files: ['**/*.js'], rules: { 'no-debugger': 'error' } }")
+    const root = project({
+      'package.json': { name: 'effective-scope-exclusions', private: true, type: 'module' },
+      'eslint.config.js': `export default [
+  { rules: { 'no-console': 'off' } },
+  { files: ['src/**/*.js'], ignores: ['src/generated/**'], rules: { 'no-console': 'error' } },
+  ${filler.join(',\n  ')}
+]\n`,
+      // Listed first, so it would take the only sample of src's JavaScript files.
+      'src/generated/a.js': 'export const a = 1\n',
+      'src/index.js': 'export const value = 1\n'
+    })
+
+    link(root, { eslint: true })
+
+    const before = new ESLint({ cwd: root })
+    const migration = await planMigrate({ root })
+    const after = await pawlEngine(root, migration.policy)
+
+    expect(migration.effective?.entries).toBeGreaterThan(24)
+    expect(migration.samples).toEqual(expect.arrayContaining(['src/generated/a.js', 'src/index.js']))
+    expect(await level(before, 'src/index.js', 'no-console')).toBe('error')
+    expect(await level(before, 'src/generated/a.js', 'no-console')).toBe('off')
+
+    for (const file of ['src/index.js', 'src/future.js', 'src/generated/a.js', 'src/generated/deep/b.js'])
+      expect(await level(after, file, 'no-console'), file).toBe(await level(before, file, 'no-console'))
+  })
+
+  it('reads a scope of several patterns with exclusions as one, and samples its skipped files apart', async () => {
+    const filler = Array.from({ length: 24 }, () => "{ files: ['**/*.js'], rules: { 'no-debugger': 'error' } }")
+    const root = project({
+      'package.json': { name: 'effective-scope-several', private: true, type: 'module' },
+      'eslint.config.js': `export default [
+  { ignores: ['vendor/**'] },
+  { rules: { 'no-console': 'off' } },
+  { files: ['src/**/*.js', 'lib/**/*.js'], ignores: ['src/generated/**', 'lib/legacy/**'], rules: { 'no-console': 'error' } },
+  ${filler.join(',\n  ')}
+]\n`,
+      'lib/legacy/old.js': 'export const old = 1\n',
+      'lib/index.js': 'export const lib = 1\n',
+      'src/generated/a.js': 'export const a = 1\n',
+      'src/index.js': 'export const value = 1\n',
+      'vendor/dep.js': 'export const dep = 1\n'
+    })
+
+    link(root, { eslint: true })
+
+    const before = new ESLint({ cwd: root })
+    const migration = await planMigrate({ root })
+    const after = await pawlEngine(root, migration.policy)
+
+    // A file the old config ignores everywhere is never a sample.
+    expect(migration.samples).not.toContain('vendor/dep.js')
+
+    for (const file of ['src/index.js', 'src/generated/a.js', 'lib/index.js', 'lib/legacy/old.js', 'lib/legacy/new.js'])
+      expect(await level(after, file, 'no-console'), file).toBe(await level(before, file, 'no-console'))
+  })
+
+  it('keeps the exclusions of a scope no sampled file is in on its made-up file', async () => {
+    const filler = Array.from({ length: 24 }, () => "{ files: ['**/*.js'], rules: { 'no-debugger': 'error' } }")
+    const root = project({
+      'package.json': { name: 'effective-stand-in-exclusions', private: true, type: 'module' },
+      'eslint.config.js': `export default [
+  { rules: { 'no-console': 'error' } },
+  { files: ['future/**/*.js'], ignores: ['future/generated/**'], rules: { 'no-console': 'off' } },
+  ${filler.join(',\n  ')}
+]\n`,
+      'src/index.js': 'export const value = 1\n'
+    })
+
+    link(root, { eslint: true })
+
+    const before = new ESLint({ cwd: root })
+    const migration = await planMigrate({ root })
+    const after = await pawlEngine(root, migration.policy)
+
+    expect(migration.samples).toContain('future/x.js')
+
+    for (const file of ['src/index.js', 'future/a.js', 'future/generated/a.js', 'future/generated/deep/b.js'])
+      expect(await level(after, file, 'no-console'), file).toBe(await level(before, file, 'no-console'))
+  })
+
   it('names a scope for every folder from the folder of the sample it was found in', async () => {
     const filler = Array.from({ length: 24 }, () => "{ files: ['**/*.js'], rules: { 'no-debugger': 'error' } }")
     const root = project({

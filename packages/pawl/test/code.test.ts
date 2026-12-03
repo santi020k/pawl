@@ -879,3 +879,50 @@ describe('types after as and satisfies in a .tsx file', () => {
     }
   )
 })
+
+describe('later declarators of a declaration in a .tsx file', () => {
+  const jsx = (text: string): string => codeOf(text, { jsx: true })
+  const after = "export const load = () => import('@a/core')\n"
+
+  it.each([
+    'export const a = 1, factory: <T>(value: T) => T = value => value; ',
+    'let a = f(x, y), b: <T>(v: T) => T = g\n',
+    'const a = { x: 1, y: 2 }, b: <T>(v: T) => T = g\n',
+    'const a = [1, 2], {b}: {b: <T>(v: T) => T} = g\n',
+    'const a = (x, y) => x, [b]: [<T>(v: T) => T] = g\n',
+    'var a = 1,\n  b: <T>(v: T) => T = g\n',
+    'const a = 1\n  , b: <T>(v: T) => T = g\n',
+    'let a = 1, b!: <T>(v: T) => T\n',
+    'declare const a: X, b: <T>() => T;\n',
+    'await using a = open(), b: <T>(v: T) => T = open()\n',
+    'for (let a = 0, b: <T>() => T = f; a < 1; a++) {}\n',
+    'function f() {\n  const a = 1, b: <T>(v: T) => T = g\n}\n'
+  ])('take an annotation, not JSX, and code after them stays: %j', head => {
+    expect(jsx(`${head}${after}`)).toContain(after)
+  })
+
+  it.each([
+    "const a = 1, b = <X>require('x')</X>;\n",
+    "const a = 1\nconst view = f(a, b ? c : <X>require('x')</X>)\n",
+    "const a = 1\nfoo(b, c ? d : <X>require('x')</X>)\n",
+    "const a = { b, c: <X>require('x')</X> }\n",
+    "const a = f(b, c ? d : <X>require('x')</X>)\n",
+    "const a = [b, c ? d : <X>require('x')</X>]\n",
+    "const a = 1; x = y, c ? d : <X>require('x')</X>\n",
+    "function f() { const a = 1 }\nx = y, c ? d : <X>require('x')</X>\n",
+    "for (const a of list) { x = y, c ? d : <X>require('x')</X> }\n"
+  ])('leave JSX in an initializer or after the declaration alone: %j', text => {
+    expect(jsx(text)).not.toContain("require('x')")
+  })
+
+  it.each(['const a=1,b:<', 'const a=1,', 'const a=(1,', 'const a=1\n,b:<', 'let a,b!:<'])(
+    'are read in linear time: %j',
+    unit => {
+      const text = unit.repeat(200_000)
+      const started = performance.now()
+
+      expect(codeOf(text, { jsx: true })).toHaveLength(text.length)
+      expect(performance.now() - started).toBeLessThan(2000)
+    }
+  )
+})

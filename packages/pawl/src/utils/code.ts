@@ -130,6 +130,9 @@ const NOT_VALUES: ReadonlySet<string> = new Set([
   'export'
 ])
 
+/** The first character of a line that goes on with the declaration on the line before, as `, b = 2`. */
+const DECLARATION_GOES_ON = /[,.?:+\-*/%&|^=<>([`]/
+
 /** The tokens before a parameter's name or pattern: `(`, `,`, a rest's `...`, or a parameter property's modifier. */
 const PARAMETER_BEFORE: ReadonlySet<string> = new Set([
   '(',
@@ -261,6 +264,11 @@ export const codeOf = (
   let parenNext: 'function' | 'arrow' | '(' | undefined
   // A binding pattern or a definitely assigned name, as `let x!`, was the last token, so a `:` is an annotation.
   let bindingEnds = false
+  // The depth of brackets of the `const`, `let`, `var` or `using` statement being read, whose
+  // top-level `,` starts another declarator, as `b` in `const a = 1, b: T = x`. A line end after a
+  // whole value ends it unless the next line goes on, as with `,`.
+  let declaring: number | undefined
+  let declaringBreak = false
   const token = (value: string): void => {
     thirdLast = beforeLast
     beforeLast = last
@@ -306,10 +314,13 @@ export const codeOf = (
   // A `:` that gives a type: after the name a `let`, `const` or `var` declares, or after a
   // parameter's name, optional or not, right inside `(` or after a `,` there. A `:` of an object
   // literal or of a conditional is none.
+  // A declarator's name follows this token: a declaration keyword, or a `,` of the declaration's own.
+  const declaratorBefore = (before: string): boolean =>
+    DECLARATIONS.has(before) || (before === ',' && declaring !== undefined && declaring === brackets.length)
   const annotates = (): boolean => {
     const name = endsWord(last) && !REGEX_KEYWORDS.has(last)
 
-    if (name && DECLARATIONS.has(beforeLast)) return true
+    if (name && declaratorBefore(beforeLast)) return true
     const inside = brackets.at(-1)
 
     // A member's name, optional or an index signature, in an interface, a class or an object type;
@@ -329,6 +340,7 @@ export const codeOf = (
 
     return (
       (DECLARATIONS.has(last) && last !== 'using' && beforeLast !== '.') ||
+      (last === ',' && declaring === brackets.length) ||
       (parameter && (last === '(' || last === ',' || last === '...'))
     )
   }
@@ -416,6 +428,7 @@ export const codeOf = (
 
       if (typed !== undefined && brackets.length < typed.depth) typed = undefined
       if (char === '}' && bodyHead !== undefined && brackets.length < bodyHead) bodyHead = undefined
+      if (declaring !== undefined && brackets.length < declaring) declaring = undefined
       if (opened === 'control') {
         // A statement starts after the head of an `if` or a loop, as after a `;`.
         token(';')
@@ -449,6 +462,7 @@ export const codeOf = (
       bodyHead = undefined
 
       if (typedHere()) typed = undefined
+      if (declaring === brackets.length) declaring = undefined
     } else if (char === '=' && aliasNamed) {
       aliasNamed = false
       typed = { depth: brackets.length, kind: 'alias' }
@@ -602,6 +616,13 @@ export const codeOf = (
   while (index < text.length) {
     const char = text[index] ?? ''
     const next = text[index + 1]
+
+    if (declaringBreak && mode === 'code' && !/\s/.test(char) && !(char === '/' && (next === '/' || next === '*'))) {
+      declaringBreak = false
+
+      // A declaration goes on past its line only with a token that continues it, as `,` does.
+      if (!DECLARATION_GOES_ON.test(char)) declaring = undefined
+    }
 
     if (typeBreak && mode === 'code' && !/\s/.test(char) && !(char === '/' && (next === '/' || next === '*'))) {
       typeBreak = false
@@ -816,6 +837,11 @@ export const codeOf = (
         token(word)
         typeKeyword = word === 'type' && statement
 
+        if (DECLARATIONS.has(word) && beforeLast !== '.') {
+          declaring = brackets.length
+          declaringBreak = false
+        }
+
         if (assertion) {
           typed = { depth: brackets.length, kind: 'assertion' }
           assertionExtends = false
@@ -843,7 +869,7 @@ export const codeOf = (
         // `!` after a value on the same line is TypeScript's non-null assertion, as in `value! / 2`,
         // and ends the value; before an operand or on a new line it is a logical not, as in `!/re/`.
         // After a declared name, as `let x!: T`, it asserts definite assignment, and a type follows.
-        const definite = DECLARATIONS.has(beforeLast) && endsWord(last)
+        const definite = declaratorBefore(beforeLast) && endsWord(last)
 
         token('postfix')
         bindingEnds = definite
@@ -861,6 +887,9 @@ export const codeOf = (
           if (typedHere() && typeWhole()) typeBreak = true
           // A line that ends after a whole value in type arguments may show a comparison, as `a < b`.
           if (argumentsHere() && typeWhole()) argumentsBreak = true
+          // A line that ends after a whole value may end a declaration, as automatic semicolon
+          // insertion does; the next line decides.
+          if (declaring === brackets.length && (!expressionStarts() || last === '}')) declaringBreak = true
           // A line that ends after a whole value ends a class field's initializer.
           if (brackets.at(-1) === 'members' && typeWhole()) initializer = false
         } else if (!/\s/.test(char)) {

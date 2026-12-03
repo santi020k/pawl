@@ -808,51 +808,47 @@ const context = (root: string, packages: readonly string[], ts: TypeScriptResolv
     }
   })
 
-  // Per installed package folder, once its search is complete. A package met again on its own
-  // chain of dependencies is still in progress: it counts as reaching none for now, and an answer
-  // that leaned on that is not kept, unless the search it is part of ends with none at all.
+  // Per installed package folder, once a search has established it. Each question walks the
+  // installed packages its folder leads to once each, breadth first, so a graph dense with cycles
+  // costs one read per package. A walk that finds a workspace package marks the packages on its path
+  // there as reaching one; a walk that ends without finding one marks every package it passed.
   const reaching = new Map<string, boolean>()
-  const inProgress = new Set<string>()
-  const search = (folder: string, visited: string[]): { reaches: boolean; provisional: boolean } => {
+  const dependencyReaches = (folder: string): boolean => {
     const known = reaching.get(folder)
 
-    if (known !== undefined) return { reaches: known, provisional: false }
-    if (inProgress.has(folder)) return { reaches: false, provisional: true }
+    if (known !== undefined) return known
 
-    inProgress.add(folder)
-    visited.push(folder)
+    // Each package the walk reached, with the one it came from.
+    const from = new Map<string, string | undefined>([[folder, undefined]])
+    const queue = [folder]
+    const mark = (end: string): boolean => {
+      for (let at: string | undefined = end; at !== undefined; at = from.get(at)) reaching.set(at, true)
 
-    const names = runtimeDependencyNames(readJson<unknown>(join(folder, 'package.json')))
-    let reaches = names.some(name => byName.has(name))
-    let provisional = false
-
-    for (const name of names) {
-      if (reaches) break
-
-      const installed = nodeModulesFolder(folder, name)
-
-      if (installed === undefined) continue
-
-      const next = search(canonicalPath(installed), visited)
-
-      reaches = next.reaches
-      provisional ||= next.provisional
+      return true
     }
 
-    inProgress.delete(folder)
+    for (const current of queue) {
+      if (reaching.get(current) === true) return mark(current)
+      if (reaching.get(current) === false) continue
 
-    if (reaches || !provisional) reaching.set(folder, reaches)
+      const names = runtimeDependencyNames(readJson<unknown>(join(current, 'package.json')))
 
-    return { reaches, provisional }
-  }
-  const dependencyReaches = (folder: string): boolean => {
-    const visited: string[] = []
-    const { reaches } = search(folder, visited)
+      if (names.some(name => byName.has(name))) return mark(current)
 
-    // A complete search that found none: no package it passed through reaches one either.
-    if (!reaches) for (const passed of visited) reaching.set(passed, false)
+      for (const name of names) {
+        const installed = nodeModulesFolder(current, name)
+        const next = installed === undefined ? undefined : canonicalPath(installed)
 
-    return reaches
+        if (next !== undefined && !from.has(next)) {
+          from.set(next, current)
+          queue.push(next)
+        }
+      }
+    }
+
+    for (const passed of queue) reaching.set(passed, false)
+
+    return false
   }
   const ctx: Context = {
     root,

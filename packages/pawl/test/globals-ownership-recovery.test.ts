@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, renameSync, symlinkSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { check } from '../src/check/check.ts'
 import { BIOME_OWNERSHIP_FILE } from '../src/engines/biome/ownership.ts'
@@ -20,7 +20,8 @@ vi.mock('../src/utils/json.ts', async importOriginal => {
   return {
     ...json,
     writeJson: (file: string, value: unknown): void => {
-      if (interrupt.path && file.endsWith(interrupt.path)) {
+      // Windows passes backslashes; the targets are written with forward slashes.
+      if (interrupt.path && file.split(sep).join('/').endsWith(interrupt.path)) {
         if (interrupt.skip === 0) {
           interrupt.path = ''
           throw new Error('interrupted write')

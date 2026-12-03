@@ -42,7 +42,10 @@ export const unbuiltIssue = (project: Project): SetupIssue | undefined => {
   )
 }
 
-const inspect = (project: Project): EngineState => {
+const inspect = (project: Project, { runs }: { runs: boolean } = { runs: true }): EngineState => {
+  // Whether the workspace is built only matters to a run: a skipped ESLint loads no TypeScript.
+  if (!runs) return { runnable: false, issues: [] }
+
   const unbuilt = unbuiltIssue(project)
 
   return unbuilt ? { runnable: false, issues: [unbuilt] } : { runnable: true, issues: [] }

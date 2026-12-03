@@ -16,9 +16,13 @@ import { crashingRuleWarnings } from '../src/engines/eslint/known-issues.ts'
 import { eslintPlan } from '../src/engines/eslint/plan.ts'
 import { oxlint as oxlintEngine } from '../src/engines/oxlint/engine.ts'
 import { mergeLayers } from '../src/index.ts'
+import { loadPolicy } from '../src/policy/load.ts'
 import { loadProject } from '../src/policy/project.ts'
+import { detect } from '../src/project/detect.ts'
 import { canonicalPath, declaredTypes, importedBy, repoFile, unbuiltWorkspacePackages } from '../src/project/unbuilt.ts'
 import { doctor } from '../src/report/doctor.ts'
+import { planOxlintConfig } from '../src/setup/engine-configs.ts'
+import { applyPlan } from '../src/setup/plan.ts'
 import { pluginRoot } from './fixtures/eslint/plugins.ts'
 import { link, linkTypescript, project, write } from './helpers.ts'
 
@@ -198,6 +202,8 @@ const workspace = (extra: Record<string, string | object> = {}): string =>
     'pnpm-workspace.yaml': 'packages:\n  - apps/*\n  - packages/*\n',
     'tsconfig.json': { compilerOptions: { strict: true, noEmit: true }, include: ['apps', 'packages'] },
     'pawl.config.json': { engine: 'eslint', formatter: 'biome' },
+    // A config ESLint can load, so the check gets past formatter ownership to running ESLint.
+    'eslint.config.js': 'export default []\n',
     'apps/web/package.json': {
       name: '@acme/web',
       private: true,
@@ -688,6 +694,15 @@ describe('workspace packages whose types are not built', () => {
     const root = workspace({ 'pawl.config.json': { engine: 'oxlint' } })
 
     link(root, { tsgolint: true })
+
+    // Without its config Oxlint cannot run, so nothing looks for unbuilt packages.
+    expect(oxlintEngine.inspect(await loadProject(root)).issues.map(issue => issue.code)).toEqual([
+      'oxlint-config-missing'
+    ])
+
+    const action = planOxlintConfig(root, await loadPolicy(root), detect(root))
+
+    if (action) applyPlan({ actions: [action] })
 
     const state = oxlintEngine.inspect(await loadProject(root))
 

@@ -1,4 +1,5 @@
 import { OXLINT_CONFIG_FILE } from '../../project/config-files.ts'
+import { policyListing } from '../../project/files.ts'
 import { ignoreMatcher } from '../../project/ignores.ts'
 import { unbuiltIssue, workspaceUnbuilt } from '../../project/unbuilt.ts'
 import { PEER_RANGES } from '../../version.ts'
@@ -48,7 +49,9 @@ export const oxlint: Engine = {
             'Oxlint',
             workspaceUnbuilt(root, detection.workspace, 'Oxlint', {
               // oxlint-tsgolint type-checks tool config files too, so only the ignores apply.
-              ignored: ignoreMatcher(root, policy, detection.ignores)
+              ignored: ignoreMatcher(root, policy, detection.ignores),
+              // Under `gitignore: false` Oxlint checks what the .gitignore lists, so the scan reads it too.
+              listing: policyListing(root, policy, detection.ignores)
             })
           )
         : undefined

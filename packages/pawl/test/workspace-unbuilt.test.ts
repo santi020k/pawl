@@ -1430,6 +1430,63 @@ describe('files the engines ignore', () => {
   })
 })
 
+describe('a consumer the .gitignore lists', () => {
+  // packages/app/src/ignored.ts, which git ignores, is the only file that imports the unbuilt @a/core.
+  const root = (config: object): string => {
+    const at = pair(
+      {
+        'package.json': { name: 'root', private: true, type: 'module' },
+        'pnpm-workspace.yaml': 'packages:\n  - packages/*\n',
+        'pawl.config.json': { engine: 'eslint', formatter: 'biome', ...config },
+        '.gitignore': 'packages/app/src/ignored.ts\n',
+        'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT },
+        'packages/app/src/a.ts': 'export const y = 1\n',
+        'packages/app/src/ignored.ts': "import { x } from '@a/core'\n\nexport const z = x\n"
+      },
+      LINKED
+    )
+
+    for (const args of [
+      ['init', '-q', '-b', 'main'],
+      ['add', '-A']
+    ]) {
+      const result = spawnSync('git', args, { cwd: at, encoding: 'utf8' })
+
+      expect(result.status, result.stderr).toBe(0)
+    }
+
+    return at
+  }
+
+  it('is scanned when the scan lists what git ignores, by either resolver', () => {
+    const at = root({})
+    const scan = (typescript: null | undefined, listing: { gitignored?: boolean }) =>
+      summary(unbuiltWorkspacePackages(at, PACKAGES, typescript, undefined, { listing }))
+    const fallback = [scan(null, {}), scan(null, { gitignored: true })]
+
+    linkTypescript(at)
+
+    const typescript = [scan(undefined, {}), scan(undefined, { gitignored: true })]
+    const expected = [[], [['@a/core', ['@a/core']]]]
+
+    expect({ fallback, typescript }).toEqual({ fallback: expected, typescript: expected })
+  })
+
+  it('stops ESLint under gitignore: false, and only then', async () => {
+    const inspect = async (config: object): Promise<string[]> => {
+      const at = root(config)
+
+      link(at, { eslint: true })
+      linkTypescript(at)
+
+      return eslintEngine.inspect(await loadProject(at)).issues.map(issue => issue.code)
+    }
+
+    expect(await inspect({ gitignore: false })).toEqual(['workspace-unbuilt'])
+    expect(await inspect({})).toEqual([])
+  })
+})
+
 describe('the local imports the whole-repo scan follows', () => {
   const files = (helper: string): Files => ({
     'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT },

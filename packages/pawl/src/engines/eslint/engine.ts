@@ -1,4 +1,5 @@
 import type { Project } from '../../policy/project.ts'
+import { policyListing } from '../../project/files.ts'
 import { ignoreMatcher } from '../../project/ignores.ts'
 import { unbuiltIssue as issueFor, workspaceUnbuilt } from '../../project/unbuilt.ts'
 import type { SetupIssue } from '../../types.ts'
@@ -37,7 +38,9 @@ export const unbuiltIssue = (project: Project): SetupIssue | undefined => {
     workspaceUnbuilt(root, detection.workspace, 'ESLint', {
       ignored,
       // ESLint lints these without types, so their imports read no package's types.
-      untyped: file => isUntypedToolConfig(file) || overflow.has(file)
+      untyped: file => isUntypedToolConfig(file) || overflow.has(file),
+      // Under `gitignore: false` ESLint checks what the .gitignore lists, so the scan reads it too.
+      listing: policyListing(root, policy, detection.ignores)
     })
   )
 }

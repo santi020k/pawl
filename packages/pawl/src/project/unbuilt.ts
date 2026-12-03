@@ -11,7 +11,7 @@ import { codeOf } from '../utils/code.ts'
 import { ancestors, toPosix } from '../utils/fs.ts'
 import { isRecord, readJson } from '../utils/json.ts'
 import { installedVersion, satisfies, validRange } from '../utils/semver.ts'
-import { listFiles } from './files.ts'
+import { type ListOptions, listFiles } from './files.ts'
 import {
   type ConfigCache,
   configResolution,
@@ -766,7 +766,12 @@ const parsedFileNames = (ts: TypeScriptResolver, file: string): Set<string> | un
   }
 }
 
-const context = (root: string, packages: readonly string[], ts: TypeScriptResolver | null): Context => {
+const context = (
+  root: string,
+  packages: readonly string[],
+  ts: TypeScriptResolver | null,
+  listing: ListOptions = {}
+): Context => {
   const version = typescriptVersion(root, packages, ts)
   const major = Number.parseInt(version, 10) || Number.parseInt(ASSUMED_TYPESCRIPT, 10)
   const configs: ConfigCache = new Map()
@@ -864,7 +869,7 @@ const context = (root: string, packages: readonly string[], ts: TypeScriptResolv
     byName,
     configs,
     files: () => {
-      files ??= listFiles(root)
+      files ??= listFiles(root, listing)
 
       return files
     },
@@ -1353,6 +1358,12 @@ export interface ScanOptions {
   engine?: TypedEngine
   ignored?: (file: string) => boolean
   untyped?: (file: string) => boolean
+  /**
+   * How the scan lists the project's files, as the check does under its policy (see
+   * `policyListing`): under `gitignore: false` the engines check what the .gitignore lists, so the
+   * scan starts from those files too.
+   */
+  listing?: ListOptions
 }
 
 /** No file ignored. */
@@ -2118,9 +2129,17 @@ export const unbuiltWorkspacePackages = (
   // Not public: a test passes null to use pawl's own reading of the rules instead of TypeScript.
   typescript: TypeScriptResolver | null = projectTypeScript(root, packages) ?? null,
   limits: ScanLimits = WORKSPACE_LIMITS,
-  { engine = 'ESLint', ignored = NONE, untyped = NONE }: ScanOptions = {}
-): UnbuiltPackage[] =>
-  fullScan(context(root, packages, typescript), limits, engine, file => ignored(file) || untyped(file))
+  options: ScanOptions = {}
+): UnbuiltPackage[] => {
+  const { engine = 'ESLint', ignored = NONE, untyped = NONE } = options
+
+  return fullScan(
+    context(root, packages, typescript, options.listing),
+    limits,
+    engine,
+    file => ignored(file) || untyped(file)
+  )
+}
 
 /**
  * The setup problem for workspace packages whose types are not built, for the engine whose
@@ -2497,13 +2516,21 @@ export const importedBy = (
   limits: ScanLimits = DEFAULT_LIMITS,
   // Not public: a test passes null to use pawl's own reading of the rules instead of TypeScript.
   typescript: TypeScriptResolver | null = projectTypeScript(root, packages) ?? null,
-  { engine = 'ESLint', ignored = NONE, untyped = NONE }: ScanOptions = {}
+  options: ScanOptions = {}
 ): UnbuiltPackage[] => {
+  const { engine = 'ESLint', ignored = NONE, untyped = NONE } = options
+
   if (unbuilt.length === 0) return []
 
   // The folders of the unbuilt packages too, for a caller that names none.
   const dirs = [...new Set([...packages, ...unbuilt.map(entry => entry.dir)])]
-  const reached = reach(context(root, dirs, typescript), files, limits, engine, file => ignored(file) || untyped(file))
+  const reached = reach(
+    context(root, dirs, typescript, options.listing),
+    files,
+    limits,
+    engine,
+    file => ignored(file) || untyped(file)
+  )
 
   return reached === undefined ? [...unbuilt] : unbuilt.filter(entry => reached.has(entry.name))
 }
@@ -2519,9 +2546,10 @@ interface Session {
   root: string
   /**
    * What the session reads, made on the first question an engine asks: loading the project's
-   * TypeScript runs its code, which only a type-aware engine that inspects the project needs.
+   * TypeScript runs its code, which only a type-aware engine that inspects the project needs. The
+   * first question's listing of the files holds for the check, as every engine shares its policy.
    */
-  ctx: () => Context
+  ctx: (listing: ListOptions) => Context
   scope?: readonly string[]
   answers: Partial<Record<TypedEngine, EngineAnswers>>
 }
@@ -2537,8 +2565,8 @@ const sessionFor = (root: string, workspace: { readonly packages: readonly strin
   let ctx: Context | undefined
   const session: Session = {
     root,
-    ctx: () => {
-      ctx ??= context(root, workspace.packages, projectTypeScript(root, workspace.packages) ?? null)
+    ctx: listing => {
+      ctx ??= context(root, workspace.packages, projectTypeScript(root, workspace.packages) ?? null, listing)
 
       return ctx
     },
@@ -2583,16 +2611,18 @@ export const workspaceUnbuilt = (
   engine: TypedEngine,
   // The files the engines ignore, as `ignoreMatcher` gives them for the check's policy, and the
   // files the engine lints without types.
-  { ignored = NONE, untyped = NONE }: Omit<ScanOptions, 'engine'> = {}
+  options: Omit<ScanOptions, 'engine'> = {}
 ): UnbuiltPackage[] => {
+  const { ignored = NONE, untyped = NONE } = options
   const skipped = (file: string): boolean => ignored(file) || untyped(file)
   const session = sessionFor(root, workspace)
+  const ctx = (): Context => session.ctx(options.listing ?? {})
   const answers = session.answers[engine] ?? {}
 
   session.answers[engine] = answers
 
   const whole = (): UnbuiltPackage[] => {
-    answers.full ??= fullScan(session.ctx(), WORKSPACE_LIMITS, engine, skipped)
+    answers.full ??= fullScan(ctx(), WORKSPACE_LIMITS, engine, skipped)
 
     return answers.full
   }
@@ -2600,12 +2630,12 @@ export const workspaceUnbuilt = (
   if (session.scope === undefined) return whole()
 
   if (answers.scoped === undefined) {
-    const reached = reach(session.ctx(), session.scope, DEFAULT_LIMITS, engine, skipped)
+    const reached = reach(ctx(), session.scope, DEFAULT_LIMITS, engine, skipped)
 
     answers.scoped =
       reached === undefined
         ? whole()
-        : [...reached.keys()].sort().flatMap(name => unbuiltEntry(session.ctx(), name, reached.get(name) ?? []))
+        : [...reached.keys()].sort().flatMap(name => unbuiltEntry(ctx(), name, reached.get(name) ?? []))
   }
 
   return answers.scoped

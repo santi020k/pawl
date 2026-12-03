@@ -595,6 +595,7 @@ describe('migrating a config too scoped to replay', { timeout: 120_000 }, () => 
       "1 rule the old config ran at a stricter level now takes pawl's lower one: `no-nested-ternary` (error to warn)."
     )
     expect(report).toContain('| `no-nested-ternary` | error, off for some files | warn |')
+    expect(report).toContain('except where pawl does not run a rule at all, as listed under "Left out"')
   })
 
   it('refuses adoptStandard together with a policy to extend', async () => {

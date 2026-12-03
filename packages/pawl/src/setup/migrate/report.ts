@@ -50,7 +50,7 @@ export const reportFile = (plan: Omit<MigratePlan, 'actions'>, backup: string | 
       ? [
           '## Adopted from the standard',
           '',
-          `With \`--adopt-standard\`, ${plural(plan.effective.adopted.length, 'rule')} take pawl's level instead of the old one: pawl runs them too, at another level, or the old config had them off. Anything the old config enforced that pawl would not is still in the policy.`,
+          `With \`--adopt-standard\`, ${plural(plan.effective.adopted.length, 'rule')} take pawl's level instead of the old one: pawl runs them too, at another level, or the old config had them off. Anything the old config enforced that pawl would not is still in the policy, except where pawl does not run a rule at all, as listed under "Left out".`,
           '',
           ...(() => {
             const reporting = plan.effective.adopted.filter(item => item.off).map(item => item.rule)

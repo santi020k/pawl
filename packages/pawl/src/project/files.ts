@@ -8,7 +8,7 @@ import { readdirSync, realpathSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { Policy } from '../types.ts'
 import { isFile, toPosix } from '../utils/fs.ts'
-import { ALWAYS_IGNORED, allIgnores, skippedFolders, WALK_SKIP } from './ignores.ts'
+import { ALWAYS_IGNORED, projectSkippedFolders, WALK_SKIP } from './ignores.ts'
 
 const realpath = (path: string): string => {
   try {
@@ -210,8 +210,7 @@ export const policyListing = (
   root: string,
   policy: Pick<Policy, 'defaultIgnores' | 'gitignore' | 'ignore'>,
   detected: readonly string[] = []
-): ListOptions =>
-  policy.gitignore ? {} : { gitignored: true, skip: skippedFolders(allIgnores(root, policy, detected)) }
+): ListOptions => (policy.gitignore ? {} : { gitignored: true, skip: projectSkippedFolders(root, policy, detected) })
 
 /** Every project file: what git tracks or would track, else a directory walk. */
 export const listFiles = (root: string, { gitignored = false, skip }: ListOptions = {}): string[] => {

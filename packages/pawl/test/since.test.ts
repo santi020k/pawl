@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { check } from '../src/check/check.ts'
 import { exitCode } from '../src/check/result.ts'
 import { changedFiles, changedSince, listFiles, SinceError } from '../src/project/files.ts'
-import { skippedFolders } from '../src/project/ignores.ts'
+import { projectSkippedFolders, skippedFolders } from '../src/project/ignores.ts'
 import { project, write } from './helpers.ts'
 
 const git = (root: string, ...args: string[]): void => {
@@ -167,6 +167,19 @@ describe('the files git ignores', () => {
 })
 
 describe('the folders a policy ignores, in the walk of what git ignores', () => {
+  it("follow git for the .gitignore's ! lines and pawl's matcher for the policy's", () => {
+    const root = project({ '.gitignore': 'out/\n!**/keep.ts\n' })
+    const policy = { defaultIgnores: true, gitignore: true, ignore: [] }
+
+    // The .gitignore's line brings back no file below out/, so the walk skips it.
+    expect(projectSkippedFolders(root, policy)('out')).toBe(true)
+    // The same line in the policy brings back out/keep.ts, so the walk goes in.
+    expect(projectSkippedFolders(root, { ...policy, gitignore: false, ignore: ['out/**', '!**/keep.ts'] })('out')).toBe(
+      false
+    )
+    expect(projectSkippedFolders(root, { ...policy, ignore: ['!**/keep.ts'] })('out')).toBe(false)
+  })
+
   it('are entered when a "!" pattern reaches below them, and the others are not', () => {
     const root = project({
       '.gitignore': 'out/\n',
@@ -183,11 +196,17 @@ describe('the folders a policy ignores, in the walk of what git ignores', () => 
     expect(skip('out')).toBe(false)
     expect(skip('out/keep')).toBe(false)
     expect(skip('out/other')).toBe(true)
-    // A "!" that matches a name at any depth brings back such a file in any folder, as the file
-    // matcher does, so no folder is skipped; one anchored elsewhere still lets this one go.
+    // A policy "!" that matches a name at any depth brings back such a file in any folder, as the
+    // file matcher does, so no folder is skipped; one anchored elsewhere still lets this one go.
     expect(skippedFolders(['out', '!x.js'])('out')).toBe(false)
     expect(skippedFolders(['out', '!**/x.js'])('out/other')).toBe(false)
     expect(skippedFolders(['out', '!src/x.js'])('out')).toBe(true)
+    // A .gitignore "!" line follows git, which brings back no file below an ignored folder.
+    const fromGitignore = (index: number): boolean => index === 1
+
+    expect(skippedFolders(['out', '!x.js'], fromGitignore)('out')).toBe(true)
+    expect(skippedFolders(['out', '!**/x.js'], fromGitignore)('out')).toBe(true)
+    expect(skippedFolders(['out', '!out/keep/x.js'], fromGitignore)('out')).toBe(false)
     expect(listFiles(root, { gitignored: true, skip }).sort()).toEqual(['.gitignore', 'out/keep/x.js', 'src/a.js'])
     expect(listFiles(root, { gitignored: true, skip: skippedFolders(['out']) }).sort()).toEqual([
       '.gitignore',

@@ -112,6 +112,24 @@ const CONTROL: ReadonlySet<string> = new Set(['if', 'while', 'for', 'with'])
 /** The keywords before a name that a `:` annotates with a type, as in `let value: <T>(x: T) => T`. */
 const DECLARATIONS: ReadonlySet<string> = new Set(['let', 'const', 'var', 'using'])
 
+/** The keywords that are no value, so an `as` after them is a name, as in `const as = 1`. */
+const NOT_VALUES: ReadonlySet<string> = new Set([
+  'const',
+  'let',
+  'var',
+  'using',
+  'function',
+  'class',
+  'interface',
+  'type',
+  'enum',
+  'namespace',
+  'module',
+  'declare',
+  'import',
+  'export'
+])
+
 /** The tokens before a parameter's name or pattern: `(`, `,`, a rest's `...`, or a parameter property's modifier. */
 const PARAMETER_BEFORE: ReadonlySet<string> = new Set([
   '(',
@@ -231,12 +249,14 @@ export const codeOf = (
   // Type arguments after a value, as `identity<string>(x)`, are typed too, and keep what the `(`
   // after them holds; when they turn out to be a comparison, as `a < b ? x : y`, they close.
   let typed:
-    | { depth: number; kind: 'alias' | 'annotation' | 'function' | 'arrow' }
+    | { depth: number; kind: 'alias' | 'annotation' | 'assertion' | 'function' | 'arrow' }
     | { depth: number; kind: 'arguments'; callee: 'function' | 'arrow' | '(' }
     | undefined
   let typeBreak = false
   let argumentsBreak = false
   let argumentsExtend = false
+  // The type after `as` or `satisfies` holds an `extends`, so its `?` is a conditional type's.
+  let assertionExtends = false
   // What the next `(` holds, after the type arguments of a function's name, as `function f<T>(`.
   let parenNext: 'function' | 'arrow' | '(' | undefined
   // A binding pattern or a definitely assigned name, as `let x!`, was the last token, so a `:` is an annotation.
@@ -321,6 +341,22 @@ export const codeOf = (
       typed = undefined
     }
 
+    // The type after `as` or `satisfies` ends at its depth where the expression goes on: a `;`, a
+    // `,`, an `=`, a conditional's `?` or `:`, or an operator no type has, as in `x as T && <div />`.
+    if (
+      typed?.kind === 'assertion' &&
+      typedHere() &&
+      (char === ';' ||
+        char === ',' ||
+        char === ':' ||
+        (char === '=' && next !== '>') ||
+        (char === '?' && !assertionExtends) ||
+        '+-*/%^~!'.includes(char) ||
+        ((char === '&' || char === '|') && next === char))
+    ) {
+      typed = undefined
+    }
+
     // An operator no type has, at the depth of type arguments after a value: a comparison after all.
     if (
       argumentsHere() &&
@@ -361,7 +397,7 @@ export const codeOf = (
       brackets.push(patternStarts() ? 'pattern' : char)
     } else if (char === '{') {
       // The body of a function after its return type, as `(): T {`; a `{` after `:` or `|` is an object type.
-      if (typed?.kind !== 'alias' && typedHere() && typeWhole()) typed = undefined
+      if ((typed?.kind === 'function' || typed?.kind === 'arrow') && typedHere() && typeWhole()) typed = undefined
 
       // The body of an interface or a class, or an object type after an annotation's `:`.
       const members = bodyHead === brackets.length || typeNext || typed !== undefined
@@ -759,17 +795,46 @@ export const codeOf = (
         if (argumentsHere() && word === 'extends') argumentsExtend = true
         else if (argumentsHere() && (word === 'in' || word === 'instanceof')) comparison()
 
+        const asserted = typed?.kind === 'assertion' && typedHere()
+
+        if (asserted && word === 'extends') assertionExtends = true
+        else if (asserted && (word === 'in' || word === 'instanceof')) typed = undefined
+
+        // `as` or `satisfies` after a value, an object literal's `}` too, starts a type, as in
+        // `{} as { create: <T>(v: T) => T }`;
+        // not as a property, as `x.as`, or a name, as `const as` or `import { a as b }` keep it.
+        const assertion =
+          (word === 'as' || word === 'satisfies') &&
+          typed === undefined &&
+          beforeLast !== '.' &&
+          (!expressionStarts() || last === '}') &&
+          !NOT_VALUES.has(last)
+
         // An `interface` or a `class` waits for the `{` of its body at this depth.
         if ((word === 'interface' || word === 'class') && last !== '.') bodyHead = brackets.length
 
         token(word)
         typeKeyword = word === 'type' && statement
+
+        if (assertion) {
+          typed = { depth: brackets.length, kind: 'assertion' }
+          assertionExtends = false
+        }
+
         index = end
       } else if ((char === '+' || char === '-') && next === char) {
         // `++` or `--`: after a value on the same line it is postfix and ends the value, as in
         // `count++ / 2`; before an operand, or on a new line, it is prefix, and an expression goes on.
         token(expressionStarts() || lineBreak ? char + char : 'postfix')
         index += 2
+      } else if (char === '<' && typed === undefined && expressionStarts() && typeParameters(index)) {
+        // The type parameters of a generic arrow function, as `<T,>(x: T): R => x`: a type, and the
+        // `(` after them holds the arrow's parameters, so a return type may follow.
+        typed = { depth: brackets.length, kind: 'arguments', callee: 'arrow' }
+        argumentsExtend = false
+        brackets.push('<')
+        token('<')
+        index++
       } else if (char === '<' && (next === '=' || (next === '<' && !expressionStarts() && !typeListAt(index + 1)))) {
         // `<=` or a `<<` shift: an operator, no type arguments.
         token('<')

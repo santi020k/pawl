@@ -2974,6 +2974,7 @@ describe('types and type arguments in a .tsx file', () => {
     ['a comment right after the < of type parameters', 'export const id = < /* c */ T,>(v: T) => v\n'],
     ['a division by a name beyond ASCII', 'const café = 4\nexport const half = café / 2; '],
     ['an annotated destructuring', 'export const {id}: {id: <T>(value: T) => T} = {id: x => x};\n'],
+    ['a type after as', 'export const factories = {} as { create: <T>(value: T) => T }; '],
     [
       'type arguments on a call',
       'const identity = <T,>(value: T) => value\nexport const all = identity<<T>(x: T) => T>(x => x)\n'

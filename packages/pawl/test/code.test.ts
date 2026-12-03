@@ -812,3 +812,70 @@ describe('annotations of binding patterns and other bindings in a .tsx file', ()
     }
   )
 })
+
+describe('types after as and satisfies in a .tsx file', () => {
+  const jsx = (text: string): string => codeOf(text, { jsx: true })
+  const after = "export const load = () => import('@a/core')\n"
+
+  it.each([
+    'export const factories = {} as { create: <T>(value: T) => T }; ',
+    'export const factories = {} satisfies { create: <T>(value: T) => T }\n',
+    'export const id = x as <T>(value: T) => T\n',
+    'export const all = list as Array<<T>(value: T) => T>\n',
+    'export const pick = x as T extends string ? <U>(u: U) => U : never\n',
+    'export const both = (x as { a: <T>() => T }).a\n',
+    'export const twice = x as unknown as <T>(v: T) => T\n',
+    'export const fixed = [1, 2] as const\n'
+  ])('read the type, not JSX, and code after it stays: %j', head => {
+    const code = jsx(`${head}${after}`)
+
+    expect(code).toContain(after)
+  })
+
+  it.each([
+    "const view = (x as Foo) && <X>require('x')</X>\n",
+    "const view = x as Foo && <X>require('x')</X>\n",
+    "const a = x as Foo; const view = <X>require('x')</X>\n",
+    "const list = [x as Foo, <X>require('x')</X>]\n",
+    "const view = ready ? x as Foo : <X>require('x')</X>\n",
+    "const view = x as boolean ? <X>require('x')</X> : null\n",
+    "const a = x as Foo\nconst view = <X>require('x')</X>\n",
+    "const view = x satisfies Foo || <X>require('x')</X>\n"
+  ])('end where the expression goes on, so JSX after them is read: %j', text => {
+    expect(jsx(text)).not.toContain("require('x')")
+  })
+
+  it.each([
+    "const as = 1; const view = as ? <X>require('x')</X> : null\n",
+    "const view = x.as ? <X>require('x')</X> : null\n",
+    "const options = { as: <X>require('x')</X> }\n",
+    "import { a as b } from 'b'; const view = <X>require('x')</X>\n",
+    "export * as ns from 'ns'; const view = <X>require('x')</X>\n"
+  ])('leave as as a name or a property alone: %j', text => {
+    expect(jsx(text)).not.toContain("require('x')")
+  })
+
+  it.each([
+    'export const id = <T,>(value: T): <U>(u: U) => U => u => u\n',
+    'export const id = <T extends object>(value: T): Array<<U>(u: U) => U> => []\n',
+    'class Store implements Maker<<T>(v: T) => T> {}\n',
+    'type Keys = keyof { a: <T>() => T }\n',
+    'type Unwrap<T> = T extends Array<infer U> ? <V>(v: V) => U : never\n',
+    'export const made = make<<T>(v: T) => T>()\n',
+    'abstract class Store {\n  abstract make(): <T>(v: T) => T\n}\n',
+    'interface Map {\n  [key: string]: <T>(v: T) => T\n}\n'
+  ])('read other type positions as types: %j', head => {
+    expect(jsx(`${head}${after}`)).toContain(after)
+  })
+
+  it.each(['x as<', 'x satisfies{a:<', '<T,>(x:T):<', 'x as T;', '(x as T)&&<'])(
+    'are read in linear time: %j',
+    unit => {
+      const text = unit.repeat(200_000)
+      const started = performance.now()
+
+      expect(codeOf(text, { jsx: true })).toHaveLength(text.length)
+      expect(performance.now() - started).toBeLessThan(2000)
+    }
+  )
+})

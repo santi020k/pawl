@@ -1398,7 +1398,7 @@ const SPECIFIER = /\b(from|import|require)\s*(\(\s*)?(["'`])([^"'`\n]+)["'`]/g
 /** A JSX file, into which TypeScript imports a JSX runtime under the automatic runtime. */
 const JSX_SOURCE = /\.[jt]sx$/
 
-/** A JSX pragma in a file's leading comments, as `@jsxImportSource preact` or `@jsxRuntime classic`. */
+/** A `jsxImportSource` or `jsxRuntime` pragma in a file's leading comments, with its value. */
 const JSX_PRAGMA = /@(jsxImportSource|jsxRuntime)[ \t]+([^\s*]+)/g
 
 /**

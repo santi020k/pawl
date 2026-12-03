@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process'
 import { expect, it, describe as suite } from 'vitest'
 import { mergeLayers } from '../src/policy/merge.ts'
 import {
@@ -336,6 +337,20 @@ suite('detect', () => {
     // With no Vitest or Jest there is nothing to keep the files from, so the files are not read.
     expect(detect(project({ 'package.json': { name: 'repo' }, ...files })).nodeTests).toEqual([])
     expect(detect(root, { detect: { enabled: false, exclude: [] } }).nodeTests).toEqual([])
+  })
+
+  it('finds a node:test suite the .gitignore lists when the policy checks it, and only then', () => {
+    const root = project({
+      'package.json': { name: 'repo', devDependencies: { vitest: '^4.0.0' } },
+      '.gitignore': 'scripts/ignored.test.js\n',
+      'scripts/ignored.test.js': "import { test } from 'node:test'\n",
+      'scripts/kept.test.js': "import { test } from 'node:test'\n"
+    })
+    const git = spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: root, encoding: 'utf8' })
+
+    expect(git.status, git.stderr).toBe(0)
+    expect(detect(root, { gitignore: false }).nodeTests).toEqual(['scripts/ignored.test.js', 'scripts/kept.test.js'])
+    expect(detect(root).nodeTests).toEqual(['scripts/kept.test.js'])
   })
 
   it('does not take the JSX text of a .tsx or .jsx suite for an import of node:test', () => {

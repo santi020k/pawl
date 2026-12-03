@@ -23,8 +23,8 @@ import { lockIssues } from '../policy/merge.ts'
 import { loadProject, type Project } from '../policy/project.ts'
 import { OXLINT_CONFIG_FILE } from '../project/config-files.ts'
 import { describe, filePacks } from '../project/detect.ts'
-import { listFiles } from '../project/files.ts'
-import { ignoreMatcher, makeIgnore } from '../project/ignores.ts'
+import { listFiles, policyListing } from '../project/files.ts'
+import { ALWAYS_IGNORED, ignoreMatcher, makeIgnore } from '../project/ignores.ts'
 import { LANGUAGE_INFO, type Language } from '../project/languages.ts'
 import { analyzeLintTraversal, type LintTraversalReport } from '../project/lint-traversal.ts'
 import { analyzeTaskReachability, type TaskReachability } from '../project/task-reachability.ts'
@@ -187,7 +187,11 @@ const globProblems = (root: string, policy: Policy): string[] => {
 
   if (patterns.length === 0) return []
 
-  const files = listFiles(root)
+  // The files the check lists under the policy: under `gitignore: false`, what git ignores too.
+  // Pawl's own folder, which `makeIgnore` matches whatever the pattern, is none of them.
+  const files = listFiles(root, policyListing(root, policy)).filter(
+    file => !file.split('/').some(part => ALWAYS_IGNORED.includes(part))
+  )
 
   return patterns.flatMap(({ pattern, where }) => {
     const written = pattern.replace(/\\([[\]])/g, '$1')
@@ -426,7 +430,7 @@ export const doctor = async (root: string): Promise<DoctorReport> => {
     ? biomeFileHints(
         root,
         policy,
-        listFiles(root).filter(entry => !skipped(entry)),
+        listFiles(root, policyListing(root, policy, detection.ignores)).filter(entry => !skipped(entry)),
         tools.linter === 'biome'
       )
     : { problems: [], limitations: [] }

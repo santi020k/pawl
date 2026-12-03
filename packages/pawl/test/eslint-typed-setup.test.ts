@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { ESLint } from 'eslint'
 import { describe, expect, it } from 'vitest'
 import { check } from '../src/check/check.ts'
 import { exitCode } from '../src/check/result.ts'
@@ -1341,6 +1342,101 @@ describe('root config files that no tsconfig includes', () => {
       )
       expect(report.limitations.filter(line => line.includes('a0.config.ts'))).toEqual([])
       expect(report.limitations.filter(line => line.includes('past the 8 files'))).toEqual([])
+    }, 60_000)
+  })
+
+  it('count only the root files of a project with noResolve, which takes in no import', async () => {
+    const root = rootConfigs(['src'], ['vite.config.ts', 'vitest.config.ts'])
+
+    write(root, {
+      'tsconfig.json': {
+        compilerOptions: { strict: true, noEmit: true, module: 'preserve', noResolve: true },
+        files: ['src/index.ts']
+      },
+      'src/index.ts':
+        '/// <reference path="../vitest.config.ts" />\nimport config from \'../vite.config\'\n\nexport const value = config\n'
+    })
+
+    expect(await outsideTsconfig(root, [pluginRoot])).toEqual({
+      outside: ['vite.config.ts', 'vitest.config.ts'],
+      undecided: []
+    })
+
+    // Without noResolve the import and the reference take both configs into the program.
+    write(root, {
+      'tsconfig.json': { compilerOptions: { strict: true, noEmit: true, module: 'preserve' }, files: ['src/index.ts'] }
+    })
+
+    expect(await outsideTsconfig(root, [pluginRoot])).toEqual({ outside: [], undecided: [] })
+  })
+
+  it('are undecided when a project that may include them is past the reference depth pawl follows', async () => {
+    /** A chain of `depth` referenced projects below the root tsconfig, the last including vitest.config.ts. */
+    const chain = (depth: number): string => {
+      const root = rootConfigs(['src'], ['vite.config.ts', 'vitest.config.ts'])
+      const name = (level: number): string => (level === 0 ? 'tsconfig.json' : `tsconfig.${level}.json`)
+
+      write(
+        root,
+        Object.fromEntries(
+          Array.from({ length: depth + 1 }, (_, level) => [
+            name(level),
+            level === depth
+              ? { compilerOptions: { composite: true }, include: ['vitest.config.ts'] }
+              : { compilerOptions: { composite: true }, files: [], references: [{ path: `./${name(level + 1)}` }] }
+          ])
+        )
+      )
+
+      return root
+    }
+
+    expect(await outsideTsconfig(chain(3), [pluginRoot])).toEqual({ outside: ['vite.config.ts'], undecided: [] })
+    expect(await outsideTsconfig(chain(9), [pluginRoot])).toEqual({
+      outside: [],
+      undecided: ['vite.config.ts', 'vitest.config.ts']
+    })
+  })
+
+  describe('that a .gitignore negation re-includes and the policy ignores again', () => {
+    const planWith = async (root: string, ignore: string[]) =>
+      eslintPlan({
+        root,
+        policy: mergeLayers([
+          { source: 'repo', input: { ignore, rules: { '@typescript-eslint/no-floating-promises': 'error' } } }
+        ]),
+        biomeActive: false,
+        typescript: true,
+        pluginRoots: [pluginRoot]
+      })
+    const placed = async (ignore: string[]) => {
+      const root = rootConfigs(['src'], ['vite.config.ts', 'vitest.config.ts'])
+
+      write(root, { '.gitignore': '*.config.ts\n!vite.config.ts\n' })
+
+      const plan = await planWith(root, ignore)
+      const runner = new ESLint({ cwd: root, overrideConfigFile: true, overrideConfig: plan.config })
+
+      return {
+        projectService: plan.config.find(entry => entry.name === 'pawl/typescript')?.languageOptions,
+        eslintIgnores: await runner.isPathIgnored(join(root, 'vite.config.ts'))
+      }
+    }
+
+    it('are placed as ESLint reads the emitted ignores: the latest pattern decides', async () => {
+      const result = await placed(['*.config.ts'])
+
+      expect(result.eslintIgnores).toBe(true)
+      expect(result.projectService).toMatchObject({ parserOptions: { projectService: true } })
+    }, 60_000)
+
+    it('go to the default project when only the negation follows the ignore', async () => {
+      const result = await placed([])
+
+      expect(result.eslintIgnores).toBe(false)
+      expect(result.projectService).toMatchObject({
+        parserOptions: { projectService: { allowDefaultProject: ['vite.config.ts'] } }
+      })
     }, 60_000)
   })
 

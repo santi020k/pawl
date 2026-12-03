@@ -637,8 +637,8 @@ interface Context {
   parsed: (config: string) => Parsed
   references: (config: string) => ReferencedProject[]
   installed: (dir: string, name: string) => boolean
-  /** The file in the repo a relative import in a file leads to, as TypeScript resolves it. */
-  relative: (file: string, specifier: string) => string | undefined
+  /** The file in the repo a relative import in a file leads to, as TypeScript resolves it in its mode. */
+  relative: (file: string, specifier: string, usage: Usage) => string | undefined
   answers: Map<string, Answer>
 }
 
@@ -823,30 +823,24 @@ const context = (root: string, packages: readonly string[], ts: TypeScriptResolv
         if (current === '' || current === '.') return false
       }
     },
-    relative: (file, specifier) => {
-      const config = ctx.config(join(root, file))
-      const key = `${config}\0${toPosix(dirname(file))}\0${specifier}`
+    relative: (file, specifier, usage) => {
+      const path = join(root, file)
+      const config = ctx.config(path)
+      const options = parsed(config)
+      const esm = isEsm(ctx, options, path, usage)
+      const key = `${config}\0${toPosix(dirname(file))}\0${esm}\0${specifier}`
       const known = relatives.get(key)
 
       if (known) return known.file
 
-      const path = join(root, file)
-      let found: string | undefined
-
-      // TypeScript resolves the import itself when pawl can call it, rootDirs and all.
-      if (ts !== null) {
-        const options = parsed(config).options
-        const resolved =
-          resolveModule(ts, options, path, specifier, true) ?? resolveModule(ts, options, path, specifier, false)
-
-        found = resolved === undefined ? undefined : repoFile(canonicalRoot, resolved)
-      }
-
-      if (found === undefined) {
-        const next = relativeByRules(path, specifier, resolution(config))
-
-        found = next === undefined ? undefined : repoFile(canonicalRoot, next)
-      }
+      // TypeScript resolves the import itself when pawl can call it, rootDirs and all, in the import's
+      // own mode: an ESM import it cannot follow under Node resolution, as `./helper` without its
+      // extension, leads nowhere, and is not tried again as CommonJS.
+      const resolved =
+        ts === null
+          ? relativeByRules(path, specifier, resolution(config), esm && options.kind === 'node16')
+          : resolveModule(ts, options.options, path, specifier, esm)
+      const found = resolved === undefined ? undefined : repoFile(canonicalRoot, resolved)
 
       relatives.set(key, { file: found })
 
@@ -1469,9 +1463,18 @@ const readCode = (ctx: Context, file: string): { text: string; code: string } | 
  * The file pawl's own reading of TypeScript's rules finds for a relative import: the file next to
  * the importing one, in TypeScript's order (see `candidatesOf`), else, under `rootDirs`, the same
  * path below each other root, in their order, from the root that holds the importing file's
- * location, the longest when several do. Absolute. Undefined when there is none.
+ * location, the longest when several do. Absolute. Undefined when there is none, as for an ESM
+ * import under Node resolution of a path without a script extension, which TypeScript does not complete.
  */
-const relativeByRules = (path: string, specifier: string, resolution: Resolution): string | undefined => {
+const relativeByRules = (
+  path: string,
+  specifier: string,
+  resolution: Resolution,
+  esmUnderNode: boolean
+): string | undefined => {
+  // Node's ESM resolution completes no path: it needs the extension, and reads no folder's index.
+  if (esmUnderNode && WRITTEN.exec(specifier) === null) return undefined
+
   const { rootDirs } = resolution
   const candidate = resolve(dirname(path), specifier)
   const found = fileAt(candidate, resolution)
@@ -1741,7 +1744,7 @@ const traverse = (
       // A relative import leads to the file TypeScript resolves it to, followed like any other.
       // Only module specifiers count: a quoted path in a string is no import.
       if (specifier.startsWith('.') || specifier.startsWith('/')) {
-        const next = ctx.relative(file, specifier)
+        const next = ctx.relative(file, specifier, usage)
 
         if (next !== undefined && CODE.test(next)) followed.push(next)
 

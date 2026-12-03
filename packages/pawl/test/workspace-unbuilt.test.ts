@@ -1141,7 +1141,6 @@ describe('the file TypeScript picks', () => {
 
   it.each([
     ['./helper.js', 'helper.ts', 'helper.js'],
-    ['./helper', 'helper.ts', 'helper.js'],
     ['./helper.mjs', 'helper.mts', 'helper.mjs']
   ])('for %s is %s, not %s beside it', (specifier, source, emitted) => {
     const root = pair({
@@ -1152,6 +1151,46 @@ describe('the file TypeScript picks', () => {
     })
 
     expect(reachedBoth(root, ['packages/app/src/entry.ts'])).toEqual({ fallback: ['@a/core'], typescript: ['@a/core'] })
+  })
+})
+
+describe('a relative import without its extension', () => {
+  const unbuiltCore = { 'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT } }
+  // packages/app is ESM under Node resolution: TypeScript completes no path an import there names.
+  const reached = (entry: string, source: string, files: Files = {}) => {
+    const root = pair({
+      ...unbuiltCore,
+      [`packages/app/src/${entry}`]: source,
+      'packages/app/src/helper.ts': "export { x } from '@a/core'\n",
+      'packages/app/src/helper.js': 'export const x = 1\n',
+      'packages/app/src/lib/index.ts': "export { x } from '@a/core'\n",
+      ...files
+    })
+
+    return reachedBoth(root, [`packages/app/src/${entry}`])
+  }
+  const none = { fallback: [], typescript: [] }
+  const core = { fallback: ['@a/core'], typescript: ['@a/core'] }
+
+  it.each([
+    ["export { x } from './helper'\n"],
+    ["export const load = () => import('./helper')\n"],
+    ["export { x } from './lib'\n"]
+  ])('leads nowhere from an ESM file under Node resolution: %s', source => {
+    expect(reached('entry.ts', source)).toEqual(none)
+  })
+
+  it('leads to the TypeScript file from a CommonJS file, not the JavaScript beside it', () => {
+    expect(reached('entry.cts', "import helper = require('./helper')\n\nexport const y = helper\n")).toEqual(core)
+  })
+
+  it('is completed under bundler resolution, a file and a folder alike', () => {
+    const bundler = {
+      'packages/app/tsconfig.json': { compilerOptions: { module: 'esnext', moduleResolution: 'bundler' } }
+    }
+
+    expect(reached('entry.ts', "export { x } from './helper'\n", bundler)).toEqual(core)
+    expect(reached('entry.ts', "export { x } from './lib'\n", bundler)).toEqual(core)
   })
 })
 

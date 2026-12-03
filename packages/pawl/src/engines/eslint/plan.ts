@@ -16,7 +16,7 @@ import {
   literalBrackets,
   makeIgnore,
   orderedEngineScopes,
-  skippedFolders,
+  projectSkippedFolders,
   toEngineGlob,
   toEslintIgnores
 } from '../../project/ignores.ts'
@@ -1099,10 +1099,10 @@ const PROCESSOR_WALK_LIMIT = 10_000
 
 /**
  * A test for a folder pawl skips, so the processor scope check does not walk it: one the defaults,
- * the root .gitignore or the policy ignores, as ESLint's config does (see `skippedFolders`).
+ * the root .gitignore or the policy ignores, as ESLint's config does (see `projectSkippedFolders`).
  */
 const skippedFolder = (options: EslintPlanOptions): ((dir: string) => boolean) =>
-  skippedFolders(allIgnores(options.root, options.policy, options.ignores))
+  projectSkippedFolders(options.root, options.policy, options.ignores)
 
 /**
  * Reject real host-shaped directories, including ignored or empty ones that could gain physical

@@ -2340,6 +2340,52 @@ describe('a tsconfig types entry', () => {
   })
 })
 
+describe('copies of a package in node_modules folders further up', () => {
+  const core = { name: '@a/core', type: 'module', exports: TYPED_EXPORT }
+  const copy = (at: string, built: boolean): Files => ({
+    [`${at}/package.json`]: { ...core, version: '1.0.0' },
+    ...(built ? { [`${at}/dist/index.d.ts`]: 'export declare const x: number\n' } : {})
+  })
+  const layout = (source: string, files: Files, links: Record<string, string>): string =>
+    pair(
+      { 'packages/core/package.json': { ...core, version: '2.0.0' }, 'packages/app/src/a.ts': source, ...files },
+      links
+    )
+  const IMPORT = "import { x } from '@a/core'\n\nexport const y = x\n"
+  const DIRECTIVE = '/// <reference types="@a/core" />\nexport const y = 1\n'
+
+  it.each([
+    ['an import', IMPORT],
+    ['a reference directive', DIRECTIVE]
+  ])('lead %s past the unbuilt workspace link beside the file to the built copy above it', (_, source) => {
+    const root = layout(source, copy('node_modules/@a/core', true), LINKED)
+
+    expect(both(root)).toEqual(same([]))
+    expect(reachedBoth(root, ['packages/app/src/a.ts'])).toEqual({ fallback: [], typescript: [] })
+  })
+
+  it.each([
+    ['an import', IMPORT],
+    ['a reference directive', DIRECTIVE]
+  ])('need the build when %s passes a copy without types to the workspace link above it', (_, source) => {
+    const root = layout(source, copy('packages/app/node_modules/@a/core', false), {
+      'node_modules/@a/core': 'packages/core'
+    })
+
+    expect(both(root)).toEqual(same([['@a/core', ['@a/core']]]))
+  })
+
+  it('need no build when every copy it passes is an installed one without types', () => {
+    const root = layout(
+      IMPORT,
+      { ...copy('packages/app/node_modules/@a/core', false), ...copy('node_modules/@a/core', false) },
+      {}
+    )
+
+    expect(both(root)).toEqual(same([]))
+  })
+})
+
 describe('a package a tsconfig loads through types', () => {
   it('is imported by every file under that tsconfig, in both scans', () => {
     const root = pair({

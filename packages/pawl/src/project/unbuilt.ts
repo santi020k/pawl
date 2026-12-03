@@ -637,8 +637,11 @@ interface Context {
   parsed: (config: string) => Parsed
   references: (config: string) => ReferencedProject[]
   installed: (dir: string, name: string) => boolean
-  /** The folder of the package Node finds from a folder in the repo, absolute, when it finds one. */
-  installedFolder: (dir: string, name: string) => string | undefined
+  /**
+   * The folders of a package in each node_modules folder from a folder in the repo up to the root,
+   * nearest first, absolute. TypeScript passes on to the next when one leads to no types.
+   */
+  installedFolders: (dir: string, name: string) => string[]
   /**
    * True when the installed package in a folder, absolute and canonical, can lead TypeScript to a
    * workspace package: it depends on one at runtime, or on an installed package that can, in turn.
@@ -878,12 +881,14 @@ const context = (root: string, packages: readonly string[], ts: TypeScriptResolv
         if (current === '' || current === '.') return false
       }
     },
-    installedFolder: (dir, name) => {
+    installedFolders: (dir, name) => {
+      const found: string[] = []
+
       for (let current = dir; ; current = dirname(current)) {
         const folder = join(root, current, 'node_modules', name)
 
-        if (existsSync(join(folder, 'package.json'))) return folder
-        if (current === '' || current === '.') return undefined
+        if (existsSync(join(folder, 'package.json'))) found.push(folder)
+        if (current === '' || current === '.') return found
       }
     },
     dependencyReaches: folder => dependencyReaches(folder),
@@ -1154,20 +1159,28 @@ const resolveModule = (
   }
 }
 
+/** One copy of a workspace package an import can find: the workspace's own folder, or another. */
+interface Copy {
+  package: Workspace
+  /** The workspace's own folder, as a pnpm or npm workspace link leads to. */
+  own: boolean
+}
+
 /**
- * The copy of a workspace package Node finds from a file's folder when it is another folder than
- * the workspace's own, as a published version an install put in node_modules, with its folder
- * relative to the root and its package.json. Undefined when Node finds the workspace's own folder,
- * as a pnpm or npm workspace link leads to, or nothing.
+ * The copies of a workspace package an import in a file can find, in the order TypeScript tries
+ * them: the package in each node_modules folder from the file's folder up, as a published version
+ * an install put there or a link to the workspace folder. Empty when none is installed.
  */
-const installedCopy = (ctx: Context, file: string, name: string, workspace: Workspace): Workspace | undefined => {
-  const folder = ctx.installedFolder(toPosix(dirname(file)), name)
+const installedCopies = (ctx: Context, file: string, name: string, workspace: Workspace): Copy[] => {
+  const own = canonicalPath(join(ctx.root, workspace.dir))
 
-  if (folder === undefined || canonicalPath(folder) === canonicalPath(join(ctx.root, workspace.dir))) return undefined
+  return ctx.installedFolders(toPosix(dirname(file)), name).flatMap((folder): Copy[] => {
+    if (canonicalPath(folder) === own) return [{ package: workspace, own: true }]
 
-  const manifest = readJson<unknown>(join(folder, 'package.json'))
+    const manifest = readJson<unknown>(join(folder, 'package.json'))
 
-  return isRecord(manifest) ? { dir: toPosix(relative(ctx.root, folder)), manifest } : undefined
+    return isRecord(manifest) ? [{ package: { dir: toPosix(relative(ctx.root, folder)), manifest }, own: false }] : []
+  })
 }
 
 /**
@@ -1229,25 +1242,39 @@ const resolution = (ctx: Context, file: string, specifier: string, usage: Usage,
 
   if (known !== undefined) return known
 
-  // The copy Node finds from the importing folder, when it is not the workspace's own folder, as a
-  // published version an install put in node_modules: TypeScript reads that one, built or not.
-  const copy = installedCopy(ctx, file, name, workspace)
-  const read = copy ?? workspace
+  // The copies TypeScript tries, nearest first, as published versions an install put in
+  // node_modules or links to the workspace folder: it reads the first that leads to types. Without
+  // any, the workspace package itself, as for an import of a package from its own files.
+  const installed = installedCopies(ctx, file, name, workspace)
+  const copies = installed.length > 0 ? installed : [{ package: workspace, own: true }]
   // Unless the tsconfig turns the redirect off, a referenced project's source stands for its declarations.
   const projects =
-    copy === undefined && ctx.resolution(config).sourceRedirect ? projectsIn(ctx, config, workspace.dir) : []
+    copies.some(copy => copy.own) && ctx.resolution(config).sourceRedirect ? projectsIn(ctx, config, workspace.dir) : []
   // A type reference is resolved without `paths`: only the selected package's own type entry counts.
   const rules = reference === undefined ? ctx.resolution(config) : { ...ctx.resolution(config), paths: {} }
-  // TypeScript reads paths first, so a copy only decides an import that no `paths` target resolves:
-  // a pattern that matches but leads to no file passes the import on to node_modules.
+  // TypeScript reads paths first, so the copies only decide an import that no `paths` target
+  // resolves: a pattern that matches but leads to no file passes the import on to node_modules.
+  // When every copy fails and none is the workspace's own folder, a build of it changes nothing.
   const fromCopy =
-    copy !== undefined &&
+    !copies.some(copy => copy.own) &&
     !pathTargets(rules.paths, specifier).some(target => fileAt(resolve(rules.pathsBase, target), rules) !== undefined)
   const failed: Answer = fromCopy ? { ok: false, installedCopy: true } : { ok: false }
   const byRules = (): Answer => {
-    const found = resolvesByRules(ctx, read, name, specifier, rules, kind, esm, projects)
+    for (const copy of copies) {
+      const found = resolvesByRules(ctx, copy.package, name, specifier, rules, kind, esm, copy.own ? projects : [])
 
-    return found === undefined ? failed : { ok: true, file: found }
+      if (found !== undefined) return { ok: true, file: found }
+    }
+
+    return failed
+  }
+  // The copy a file TypeScript found is in, whose package.json says whether it declares types.
+  const holder = (found: string): Workspace => {
+    const real = canonicalPath(found)
+
+    return (
+      copies.find(copy => real.startsWith(`${canonicalPath(join(ctx.root, copy.package.dir))}/`))?.package ?? workspace
+    )
   }
   let answer: Answer
 
@@ -1264,7 +1291,7 @@ const resolution = (ctx: Context, file: string, specifier: string, usage: Usage,
       // A source or declaration file, `.d.css.ts` too, which SOURCE matches as well.
       (SOURCE.test(resolved) ||
         (JAVASCRIPT.test(resolved)
-          ? !declaresTypes(read.manifest, subpath, ctx.resolution(config).packageExports)
+          ? !declaresTypes(holder(resolved).manifest, subpath, ctx.resolution(config).packageExports)
           : true))
 
     // TypeScript finding nothing because it cannot find the package at all, as before an install

@@ -100,6 +100,8 @@ interface EngineOutcome {
   findings: Finding[]
   setup: SetupIssue[]
   commands: string[]
+  /** The engine was started. With a fix it may have written files, even when it then failed. */
+  started?: boolean
 }
 
 /**
@@ -124,13 +126,14 @@ const runEngine = async (engine: Engine, options: RunOptions): Promise<EngineOut
   try {
     const { findings, command } = await engine.run(options)
 
-    return { findings, setup: [], commands: [command] }
+    return { findings, setup: [], commands: [command], started: true }
   } catch (error) {
     if (!(error instanceof EngineError)) throw error
 
     const failed: SetupIssue = { code: 'engine-failed', message: `${engine.name} could not run: ${error.message}` }
 
-    return { findings: [], setup: [failed], commands: [] }
+    // The runs that ended before the failure are kept: they ran, and a fix wrote their files.
+    return { findings: [], setup: [failed], commands: [...error.ran], started: true }
   }
 }
 
@@ -380,8 +383,10 @@ export const check = async (options: CheckOptions): Promise<CheckResult> => {
     commands.push(...outcome.commands)
   }
 
-  // Only once Biome ran: a Biome that cannot run on the project cannot check the fixed files either.
-  if (guarded && guarded.size > 0 && commands.some(command => command.startsWith('biome '))) {
+  // Once an engine was started on a fix, whether or not it finished: one that failed may have written
+  // files first. The guard reads before it writes, and its own failure is a setup problem next to
+  // the engine's, which stays.
+  if (guarded && guarded.size > 0 && outcomes.some(outcome => outcome.started === true)) {
     const guard = await guardFixedFiles(root, guarded)
 
     if (guard.issue) setup.push(guard.issue)

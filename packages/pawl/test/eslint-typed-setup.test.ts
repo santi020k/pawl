@@ -16,9 +16,13 @@ import { crashingRuleWarnings } from '../src/engines/eslint/known-issues.ts'
 import { eslintPlan } from '../src/engines/eslint/plan.ts'
 import { oxlint as oxlintEngine } from '../src/engines/oxlint/engine.ts'
 import { mergeLayers } from '../src/index.ts'
+import { loadPolicy } from '../src/policy/load.ts'
 import { loadProject } from '../src/policy/project.ts'
+import { detect } from '../src/project/detect.ts'
 import { canonicalPath, declaredTypes, importedBy, repoFile, unbuiltWorkspacePackages } from '../src/project/unbuilt.ts'
 import { doctor } from '../src/report/doctor.ts'
+import { planOxlintConfig } from '../src/setup/engine-configs.ts'
+import { applyPlan } from '../src/setup/plan.ts'
 import { pluginRoot } from './fixtures/eslint/plugins.ts'
 import { link, linkTypescript, project, write } from './helpers.ts'
 
@@ -198,6 +202,8 @@ const workspace = (extra: Record<string, string | object> = {}): string =>
     'pnpm-workspace.yaml': 'packages:\n  - apps/*\n  - packages/*\n',
     'tsconfig.json': { compilerOptions: { strict: true, noEmit: true }, include: ['apps', 'packages'] },
     'pawl.config.json': { engine: 'eslint', formatter: 'biome' },
+    // A config ESLint can load, so the check gets past formatter ownership to running ESLint.
+    'eslint.config.js': 'export default []\n',
     'apps/web/package.json': {
       name: '@acme/web',
       private: true,
@@ -688,6 +694,15 @@ describe('workspace packages whose types are not built', () => {
     const root = workspace({ 'pawl.config.json': { engine: 'oxlint' } })
 
     link(root, { tsgolint: true })
+
+    // Without its config Oxlint cannot run, so nothing looks for unbuilt packages.
+    expect(oxlintEngine.inspect(await loadProject(root)).issues.map(issue => issue.code)).toEqual([
+      'oxlint-config-missing'
+    ])
+
+    const action = planOxlintConfig(root, await loadPolicy(root), detect(root))
+
+    if (action) applyPlan({ actions: [action] })
 
     const state = oxlintEngine.inspect(await loadProject(root))
 
@@ -1206,6 +1221,64 @@ describe('root config files that no tsconfig includes', () => {
     })
 
     expect(await outsideTsconfig(nested, [pluginRoot])).toEqual(VITEST_OUTSIDE)
+  })
+
+  it('read allowJs as TypeScript does, where checkJs turns it on unless it is set to false', async () => {
+    const withJs = (compilerOptions: Record<string, unknown>): string => {
+      const root = rootConfigs(['src'], ['vite.config.ts', 'vitest.config.ts'])
+
+      write(root, {
+        'tsconfig.json': {
+          compilerOptions: {
+            strict: true,
+            noEmit: true,
+            module: 'preserve',
+            maxNodeModuleJsDepth: 1,
+            ...compilerOptions
+          },
+          include: ['src']
+        },
+        'src/index.ts': "export * from 'wrapper'\n",
+        'node_modules/wrapper/package.json': { name: 'wrapper', version: '1.0.0', main: 'index.js' },
+        'node_modules/wrapper/index.js': "export * from '../../vite.config.js'\n"
+      })
+
+      return root
+    }
+    const bothOutside = { outside: ['vite.config.ts', 'vitest.config.ts'], undecided: [] }
+
+    expect(await outsideTsconfig(withJs({ checkJs: true }), [pluginRoot])).toEqual(VITEST_OUTSIDE)
+    expect(await outsideTsconfig(withJs({ checkJs: true, allowJs: false }), [pluginRoot])).toEqual(bothOutside)
+    expect(await outsideTsconfig(withJs({}), [pluginRoot])).toEqual(bothOutside)
+  })
+
+  it('follow JavaScript outside the repo that no package installs, past the installed JavaScript limit', async () => {
+    const parent = project({
+      'shared/bridge.js': "export * from '../repo/vite.config.js'\n",
+      'repo/package.json': { name: 'root-configs', type: 'module' },
+      'repo/src/index.ts': "export * from '../../shared/bridge.js'\n",
+      'repo/vite.config.ts': 'export const plugins: string[] = []\n',
+      'repo/vitest.config.ts': FLOATING
+    })
+    const root = join(parent, 'repo')
+    const tsconfig = (allowJs: boolean) => ({
+      'tsconfig.json': {
+        compilerOptions: { strict: true, noEmit: true, module: 'preserve', allowJs },
+        include: ['src']
+      }
+    })
+
+    write(root, tsconfig(true))
+
+    expect(await outsideTsconfig(root, [pluginRoot])).toEqual(VITEST_OUTSIDE)
+
+    // Without allowJs TypeScript takes in no JavaScript, wherever it is.
+    write(root, tsconfig(false))
+
+    expect(await outsideTsconfig(root, [pluginRoot])).toEqual({
+      outside: ['vite.config.ts', 'vitest.config.ts'],
+      undecided: []
+    })
   })
 
   it('follow imports in the mode TypeScript uses, as a # import under an import condition', async () => {

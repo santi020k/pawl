@@ -19,7 +19,7 @@ export const oxlint: Engine = {
     message: 'This project lints with Oxlint, but Oxlint is not installed.',
     fix: 'Add oxlint to devDependencies.'
   },
-  inspect: ({ root, policy, detection }) => {
+  inspect: ({ root, policy, detection }, { runs } = { runs: true }) => {
     const context = oxlintContextFor(detection, root)
     const config = checkOxlintConfig(root, policy, context)
     // The config asks Oxlint for type information, which it cannot get without the package.
@@ -36,9 +36,14 @@ export const oxlint: Engine = {
 
     // With oxlint-tsgolint, Oxlint's type-aware rules read unbuilt workspace packages as `any`, as
     // ESLint's do, so it does not run either. Like the language service, oxlint-tsgolint reads the
-    // sources of referenced projects, so the same packages count for both.
+    // sources of referenced projects, so the same packages count for both. Only for a run: a skipped
+    // Oxlint, or one without its config, loads no TypeScript to find them.
     const unbuilt =
-      context.typeAware === true && !tsgolintMissing && detection.workspace.packages.length > 0
+      runs &&
+      config.status !== 'missing' &&
+      context.typeAware === true &&
+      !tsgolintMissing &&
+      detection.workspace.packages.length > 0
         ? unbuiltIssue(
             'Oxlint',
             workspaceUnbuilt(root, detection.workspace, 'Oxlint', {

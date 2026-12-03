@@ -186,7 +186,7 @@ describe('guardFix', { timeout: 60_000 }, () => {
 
       try {
         await expect(guardFix(root, snapshot)).rejects.toThrow(
-          /^pawl could not put back src\/b\.js \(.+\), so src\/a\.js, src\/b\.js keep what the fix wrote\. These could not be written back either, so review them with git diff: src\/b\.js \(.+\)\.$/
+          /^pawl could not put back src\/b\.js \(.+\), so src\/a\.js, src\/b\.js keep what the fix wrote\.$/
         )
       } finally {
         chmodSync(join(root, 'src/b.js'), 0o644)

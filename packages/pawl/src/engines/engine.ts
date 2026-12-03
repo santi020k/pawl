@@ -54,8 +54,12 @@ export interface Engine {
   version: (root: string) => string | undefined
   /** The setup problem when the project runs the engine but has not installed it. */
   missing: SetupIssue
-  /** Compare the engine's config files with what the policy calls for. */
-  inspect: (project: Project) => EngineState
+  /**
+   * Compare the engine's config files with what the policy calls for. `runs` is false when the
+   * caller will not run the engine, as when it is missing, too old or has nothing to check: the
+   * inspection then leaves out what only a run needs, such as loading the project's TypeScript.
+   */
+  inspect: (project: Project, context?: { runs: boolean }) => EngineState
   run: (options: RunOptions) => Promise<EngineRun>
 }
 

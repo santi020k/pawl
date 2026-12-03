@@ -350,11 +350,12 @@ export const check = async (options: CheckOptions): Promise<CheckResult> => {
   const outcomes = await mapAsync(
     active,
     async (engine): Promise<EngineOutcome> => {
-      const state = engine.inspect(project)
+      const installed = engine.installed(root)
+      const old = installed ? tooOld.get(engine.name) : undefined
+      // Whether it runs is known before the inspection, which can then skip what only a run needs.
+      const state = engine.inspect(project, { runs: installed && !old && !idle && !noTargets })
 
-      if (!engine.installed(root)) return { findings: [], setup: [...state.issues, engine.missing], commands: [] }
-
-      const old = tooOld.get(engine.name)
+      if (!installed) return { findings: [], setup: [...state.issues, engine.missing], commands: [] }
 
       if (old) return { findings: [], setup: [...state.issues, old], commands: [] }
 

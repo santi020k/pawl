@@ -16,18 +16,24 @@ Tick an item when it lands on the release branch; move an item to "Deferred" whe
 
 The versioning page names two things that work differently today. Both go in 0.8.0.
 
-- [ ] `pawl check` keeps passing after a pawl update without `pawl sync` (`0.8.0/config-outdated`, M). `sync` and `init` record `.pawl/generated.json`: the pawl version, a hash of each file they wrote and a fingerprint of everything that file was written from. A file still as an older pawl wrote it, from the same policy and project, is `config-outdated`, a warning that does not fail CI. A file someone edited, or one an unsynced policy change left behind, still exits 2 in CI. Started as the parked `0.8.0/sync-staleness`.
-- [ ] Windows is a required check (`0.8.0/release-guards`, S). The job has passed on every run since the 0.7.0 fixes; drop `continue-on-error`, list it among the release's required checks, and add it to the branch protection of `main` on GitHub (by hand).
-- [ ] Take both sentences out of the caution on the versioning page.
+- [x] `pawl check` keeps passing after a pawl update without `pawl sync` (`0.8.0/config-outdated`, M). `sync` and `init` record `.pawl/generated.json`: the pawl version, a hash of each file they wrote and a fingerprint of everything that file was written from. A file still as an older pawl wrote it, from the same policy and project, is `config-outdated`, a warning that does not fail CI. A file someone edited, or one an unsynced policy change left behind, still exits 2 in CI. Started as the parked `0.8.0/sync-staleness`.
+- [x] Windows is a required check (`0.8.0/release-guards`, S). The job has passed on every run since the 0.7.0 fixes; `continue-on-error` is gone and the release lists it among its required checks.
+- [ ] On GitHub, by hand: add `Windows` and `Pack plugins (floor)` to the required checks of `main`'s branch protection and drop `Windows (not required yet)`. `REQUIRED_CHECKS` in `release.yml` only decides whether the release run re-runs `pnpm ok`; branch protection is what blocks a release.
+- [x] Take both sentences out of the caution on the versioning page.
 
 ## Freeze what 1.x reads
 
-- [ ] A JSON schema for `.pawl/baseline.json` (`0.8.0/baseline-schema`, S): generated, covered by `check:generated`, exported as `@santi020k/pawl/baseline.schema.json`, and a test that reads a baseline written by each release from 0.1.0 to 0.7.0 and keeps allowing the same findings. Started as the parked `0.8.0/roadmap-small`.
+- [x] A JSON schema for `.pawl/baseline.json` (`0.8.0/baseline-schema`, S): generated, covered by `check:generated`, exported as `@santi020k/pawl/baseline.schema.json`, and a test that reads a baseline written by each release from 0.1.0 to 0.7.0 and keeps allowing the same findings. Started as the parked `0.8.0/roadmap-small`. `pawl baseline` now names the schema in a `$schema` key, which every earlier reader ignores.
 
 ## Let CI hold the promise
 
-- [ ] The contract guard (`0.8.0/release-guards`, S): `node scripts/release.ts contract [base]` compares the tree with the last release and fails a release that is not a major when a rule turns on or rises in level (default or strict), a new rule does not start off, a rule name or alias disappears, a stable export disappears, a config key or enum value disappears, `reportVersion` changes, a baseline key disappears or the Node.js floor rises. It covers `@santi020k/pawl-policy` too, and runs on every pull request.
-- [ ] Pack plugins at their floors on every release pull request (`0.8.0/release-guards`, S): `scripts/check-pack-plugins.ts floor`, which only the weekly canary ran. The newest plugins stay in the canary.
+- [x] The contract guard (`0.8.0/release-guards`, S): `node scripts/release.ts contract [base]` compares the tree with the last release and fails a release that is not a major when a rule turns on or rises in level (default or strict), a new rule does not start off, a rule name or alias disappears, a stable export disappears, a config key or enum value disappears, `reportVersion` changes, a baseline key disappears or the Node.js floor rises. It covers `@santi020k/pawl-policy`, package subpath exports and the CLI's commands and flags too, and runs on every pull request. It compares with the newest release tag, so it fails on 0.8.0 pull requests until `v0.7.0` is tagged.
+- [x] Pack plugins at their floors on every release pull request (`0.8.0/release-guards`, S): `scripts/check-pack-plugins.ts floor`, which only the weekly canary ran. The newest plugins stay in the canary.
+
+## Open before the 0.8.0 pull request
+
+- [ ] Decide how a report reader treats a setup code it does not know. `readCheckReport` returns `invalid` for one, so a reader older than the CLI refuses a report with `config-outdated`, and every later setup code would do the same in 1.x. Options: each setup issue in the JSON report says whether it blocks, and readers use that for codes they do not know (changes the stable `SetupIssue` type, so it has to land before 1.0); keep the refusal and say on the versioning page that a new setup code needs a reader at least as new as the CLI; or raise `reportVersion` whenever a setup code is added.
+- [ ] `.pawl/generated.json` is attested by the repository itself: a pull request that edits a config file and rewrites the record to match passes CI with a warning. The coding-agent guard asks before an edit to the record; for people, review catches it. A possible hardening: under `--since`, treat a changed record as stale.
 
 ## Housekeeping
 

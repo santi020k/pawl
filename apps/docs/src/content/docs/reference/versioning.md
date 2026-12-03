@@ -8,7 +8,7 @@ head: [{ tag: title, content: "Versioning and support: what pawl keeps stable | 
 Pawl follows [semantic versioning](https://semver.org/). This page says what that covers: what a patch, a minor and a major release can change, how new rules arrive, and what pawl runs on. It is the promise pawl makes from 1.0.
 
 :::caution[Before 1.0]
-Until 1.0, a minor release, such as 0.6.0 to 0.7.0, may change anything on this page, and a patch release only fixes bugs. The [changelog](/changelog/) says what each release changed. Two things work differently today and change before 1.0: after an update that changes the files `pawl sync` writes, `pawl check` in CI exits with code 2 until you run `pawl sync`, and the Windows job in pawl's CI does not block a release yet.
+Until 1.0, a minor release, such as 0.6.0 to 0.7.0, may change anything on this page, and a patch release only fixes bugs. The [changelog](/changelog/) says what each release changed. From 0.8.0, minor releases already keep to this page: pawl's own CI compares each release's standard, API, config, reports and baseline with the release before it.
 :::
 
 ## In short
@@ -40,7 +40,7 @@ The range `init` writes for pawl, such as `^1.0.0`, takes minor and patch releas
 - `.pawl/baseline.json`, in the format [`@santi020k/pawl/baseline.schema.json`](/guide/ratchet/#the-baseline) describes. A baseline that one 1.x release writes, every later 1.x release reads, and it keeps allowing the same findings. Baselines written by 0.1 to 0.7 are read too, and pawl's tests hold one from each.
 - The hooks `init` writes for Git and for coding agents keep working after an update. `init` may write them differently in a minor release; running it again updates them.
 
-The files pawl generates, such as `biome.json`, `.oxlintrc.json` and `.pawl/rules/`, are pawl's to rewrite. Their contents are not covered, but after a minor or patch update, `pawl check` keeps passing on files an earlier 1.x release wrote. `pawl sync` brings them up to date when you want it to.
+The files pawl generates, such as `biome.json`, `.oxlintrc.json` and `.pawl/rules/`, are pawl's to rewrite. Their contents are not covered, but after a minor or patch update, `pawl check` keeps passing on files an earlier 1.x release wrote, and reports them as `config-outdated`, a warning. It knows them from `.pawl/generated.json`, which `sync` and `init` write: commit it with them. A file someone edited still fails the check in CI. `pawl sync` brings them up to date when you want it to.
 
 ### The reports
 

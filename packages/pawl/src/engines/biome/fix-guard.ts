@@ -67,12 +67,12 @@ export const snapshotFiles = (
   return snapshot
 }
 
-/** A changed file: its bytes before the fix when the snapshot kept them, and its bytes now. */
-interface Changed {
-  file: string
-  before: Buffer | undefined
-  after: Buffer
-}
+/**
+ * A changed file: its bytes before the fix and now, when the snapshot kept them, so it can be put
+ * back or given what the fix wrote. Past the budget nothing can be put back, so only its name is
+ * kept: reading its new bytes would hold every such file in memory for nothing.
+ */
+type Changed = { file: string; before: Buffer; after: Buffer } | { file: string; before: undefined }
 
 const changedFile = (root: string, file: string, entry: SnapshotEntry): Changed | undefined => {
   const path = join(root, file)
@@ -86,9 +86,7 @@ const changedFile = (root: string, file: string, entry: SnapshotEntry): Changed 
 
     const stat = statSync(path)
 
-    return stat.size === entry.size && stat.mtimeMs === entry.mtimeMs
-      ? undefined
-      : { file, before: undefined, after: readFileSync(path) }
+    return stat.size === entry.size && stat.mtimeMs === entry.mtimeMs ? undefined : { file, before: undefined }
   } catch {
     return undefined
   }
@@ -166,11 +164,13 @@ export const guardFix = async (root: string, snapshot: FixSnapshot): Promise<Fix
   const findings: Finding[] = []
   const suspects: { file: string; before: Buffer; after: Buffer }[] = []
 
-  for (const { file, before, after } of changed) {
+  for (const entry of changed) {
+    const { file } = entry
+
     if (!broken.has(file)) continue
 
-    if (before) {
-      suspects.push({ file, before, after })
+    if (entry.before !== undefined) {
+      suspects.push({ file, before: entry.before, after: entry.after })
       continue
     }
 

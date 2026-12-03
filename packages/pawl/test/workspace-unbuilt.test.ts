@@ -2758,6 +2758,76 @@ describe('an installed type package that re-exports a workspace package', () => 
   })
 })
 
+describe('the JSX runtime TypeScript imports by itself', () => {
+  const runtimes = (dist: string): Record<string, object> =>
+    Object.fromEntries(
+      ['jsx-runtime', 'jsx-dev-runtime'].map(name => [
+        `./${name}`,
+        { types: `./${dist}/${name}.d.ts`, default: `./${dist}/${name}.js` }
+      ])
+    )
+  const core = { name: '@a/core', type: 'module', exports: { ...TYPED_EXPORT, ...runtimes('dist') } }
+  const built = {
+    ...BUILT,
+    'packages/core/dist/jsx-runtime.d.ts': 'export declare const jsx: unknown\n',
+    'packages/core/dist/jsx-dev-runtime.d.ts': 'export declare const jsxDEV: unknown\n'
+  }
+  // packages/app imports nothing from @a/core: its only use of it is the JSX of view.tsx.
+  const app = (compilerOptions: object, view: string, files: Files = {}): string =>
+    pair({
+      'packages/core/package.json': core,
+      'packages/app/tsconfig.json': { compilerOptions: { strict: true, module: 'nodenext', ...compilerOptions } },
+      'packages/app/src/a.ts': 'export const y = 1\n',
+      'packages/app/src/view.tsx': view,
+      ...files
+    })
+  const run = (root: string) => {
+    const scan = (typescript: null | undefined) => {
+      const whole = unbuiltWorkspacePackages(root, PACKAGES, typescript)
+      const narrowed = importedBy(root, ['packages/app/src/view.tsx'], whole, PACKAGES, undefined, typescript)
+
+      return { whole: summary(whole), narrowed: narrowed.map(entry => entry.name) }
+    }
+    const fallback = scan(null)
+
+    linkTypescript(root)
+
+    return { fallback, typescript: scan(undefined) }
+  }
+  const VIEW = 'export const view = <div />\n'
+  const reported = (specifier: string) => {
+    const expected = { whole: [['@a/core', [specifier]]], narrowed: ['@a/core'] }
+
+    return { fallback: expected, typescript: expected }
+  }
+  const none = { fallback: { whole: [], narrowed: [] }, typescript: { whole: [], narrowed: [] } }
+
+  it.each([
+    ['react-jsx', '@a/core/jsx-runtime'],
+    ['react-jsxdev', '@a/core/jsx-dev-runtime']
+  ])('is the jsxImportSource runtime under jsx: %s, though nothing imports it', (jsx, specifier) => {
+    expect(run(app({ jsx, jsxImportSource: '@a/core' }, VIEW))).toEqual(reported(specifier))
+  })
+
+  it('is the source an @jsxImportSource pragma names, before the tsconfig, and react without either', () => {
+    const pragma = `/** @jsxImportSource @a/core */\n${VIEW}`
+
+    expect(run(app({ jsx: 'react-jsx', jsxImportSource: 'preact' }, pragma))).toEqual(reported('@a/core/jsx-runtime'))
+    // react/jsx-runtime is not installed: nothing to follow, and nothing a narrowed check cannot place.
+    expect(run(app({ jsx: 'react-jsx' }, VIEW))).toEqual(none)
+  })
+
+  it('is none under @jsxRuntime classic', () => {
+    expect(run(app({ jsx: 'react-jsx', jsxImportSource: '@a/core' }, `/** @jsxRuntime classic */\n${VIEW}`))).toEqual(
+      none
+    )
+  })
+
+  it('needs nothing once the runtime is built', () => {
+    expect(run(app({ jsx: 'react-jsx', jsxImportSource: '@a/core' }, VIEW, built))).toEqual(none)
+  })
+})
+
 describe('JSX text in a .tsx file', () => {
   it('is no import, as code shown in a <pre>', () => {
     const root = pair({

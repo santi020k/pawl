@@ -45,6 +45,10 @@ export interface Resolution {
   types: string[] | undefined
   /** The `typeRoots`, absolute, when set; else TypeScript looks in each `node_modules/@types` up the tree. */
   typeRoots: string[] | undefined
+  /** The `jsx` option, lower-cased, as `react-jsx`, when set. */
+  jsx: string | undefined
+  /** The `jsxImportSource`, the package whose JSX runtime TypeScript imports into JSX files, when set. */
+  jsxImportSource: string | undefined
 }
 
 /** One tsconfig file as written: its compiler options, what it extends and the files it lists. */
@@ -270,6 +274,8 @@ export const configResolution = (file: string, cache: ConfigCache, version: stri
   let packageImports: boolean | undefined
   let types: string[] | undefined
   let typeRoots: string[] | undefined
+  let jsx: string | undefined
+  let jsxImportSource: string | undefined
 
   // As TypeScript does: the last layer to set each option wins, a baseUrl resolves from the folder
   // of the file that sets it, and paths resolve against that baseUrl when there is one, else
@@ -293,6 +299,8 @@ export const configResolution = (file: string, cache: ConfigCache, version: stri
     if (typeof options.resolvePackageJsonImports === 'boolean') packageImports = options.resolvePackageJsonImports
     if (Array.isArray(options.types)) types = strings(options.types)
     if (Array.isArray(options.typeRoots)) typeRoots = strings(options.typeRoots).map(entry => resolve(dir, entry))
+    if (typeof options.jsx === 'string') jsx = options.jsx.toLowerCase()
+    if (typeof options.jsxImportSource === 'string') jsxImportSource = options.jsxImportSource
   }
 
   const kind = resolutionKind(moduleResolution, module, major)
@@ -313,7 +321,9 @@ export const configResolution = (file: string, cache: ConfigCache, version: stri
     packageImports: kind === 'node16' || (kind === 'bundler' && packageImports !== false),
     baseUrl,
     types,
-    typeRoots
+    typeRoots,
+    jsx,
+    jsxImportSource
   }
 }
 

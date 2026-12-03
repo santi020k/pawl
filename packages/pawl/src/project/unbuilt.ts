@@ -593,6 +593,8 @@ export type Usage = 'static' | 'dynamic' | 'require' | 'import-mode' | 'require-
 interface Import {
   specifier: string
   usage: Usage
+  /** The JSX runtime TypeScript imports into a JSX file itself, with no import written. */
+  implicit?: boolean
   /** A `/// <reference types>` directive or a tsconfig `types` entry: a type reference, not a module. */
   typeReference?: boolean
   /** For a type reference mapped to its package, as `@types/custom`, the name it was written with. */
@@ -1393,6 +1395,44 @@ const WORKSPACE_LIMITS: ScanLimits = { files: WORKSPACE_SCAN_FILES, bytes: WORKS
  */
 const SPECIFIER = /\b(from|import|require)\s*(\(\s*)?(["'`])([^"'`\n]+)["'`]/g
 
+/** A JSX file, into which TypeScript imports a JSX runtime under the automatic runtime. */
+const JSX_SOURCE = /\.[jt]sx$/
+
+/** A JSX pragma in a file's leading comments, as `@jsxImportSource preact` or `@jsxRuntime classic`. */
+const JSX_PRAGMA = /@(jsxImportSource|jsxRuntime)[ \t]+([^\s*]+)/g
+
+/**
+ * The JSX runtime module TypeScript imports into a JSX file by itself, as its
+ * `getJSXImplicitImportBase` picks it: the `@jsxImportSource` pragma of the file's leading
+ * comments, else the tsconfig's `jsxImportSource`, else `react`, with `/jsx-dev-runtime` under
+ * `jsx: react-jsxdev` and `/jsx-runtime` otherwise. Only under `jsx: react-jsx` or `react-jsxdev`,
+ * a `jsxImportSource` option or pragma, or an `@jsxRuntime automatic` pragma; never under
+ * `@jsxRuntime classic`. Every `.tsx` and `.jsx` file counts, as one without JSX is rare and
+ * leaving out one with JSX would miss the import. Undefined for any other file.
+ */
+const jsxRuntime = (resolution: Resolution, file: string, text: string): string | undefined => {
+  if (!JSX_SOURCE.test(file)) return undefined
+
+  const pragmas = new Map<string, string>()
+
+  for (const comment of leadingComments(text))
+    for (const [, name, value] of comment.matchAll(JSX_PRAGMA))
+      if (name !== undefined && value !== undefined) pragmas.set(name, value)
+
+  const runtime = pragmas.get('jsxRuntime')
+  const source = pragmas.get('jsxImportSource')
+  const automatic =
+    resolution.jsx === 'react-jsx' ||
+    resolution.jsx === 'react-jsxdev' ||
+    resolution.jsxImportSource !== undefined ||
+    source !== undefined ||
+    runtime === 'automatic'
+
+  if (runtime === 'classic' || !automatic) return undefined
+
+  return `${source ?? resolution.jsxImportSource ?? 'react'}/${resolution.jsx === 'react-jsxdev' ? 'jsx-dev-runtime' : 'jsx-runtime'}`
+}
+
 /**
  * The file TypeScript resolves a tsconfig's `types` entries from, in the tsconfig's folder: its
  * `inferredTypesContainingFile`, which need not exist.
@@ -1407,8 +1447,14 @@ const REFERENCE = /^\/\/\/[ \t]*<reference\b([^\n>]*)/
  * directives: from the start, past a `#!` line, whitespace, line comments and block comments, up
  * to the first token of code. A single linear pass that stops there.
  */
-const leadingDirectives = (text: string): string[] => {
-  const directives: string[] = []
+const leadingDirectives = (text: string): string[] => leadingComments(text).filter(comment => comment.startsWith('///'))
+
+/**
+ * The comments of a file's leading trivia, line and block alike, as written: from the start, past a
+ * `#!` line and whitespace, up to the first token of code. A single linear pass that stops there.
+ */
+const leadingComments = (text: string): string[] => {
+  const comments: string[] = []
   let index = text.startsWith('\uFEFF') ? 1 : 0
 
   if (text.startsWith('#!', index)) {
@@ -1426,19 +1472,21 @@ const leadingDirectives = (text: string): string[] => {
       const end = text.indexOf('\n', index)
       const to = end === -1 ? text.length : end
 
-      if (text.startsWith('///', index)) directives.push(text.slice(index, to))
+      comments.push(text.slice(index, to))
 
       index = to
     } else if (text.startsWith('/*', index)) {
       const end = text.indexOf('*/', index + 2)
+      const to = end === -1 ? text.length : end + 2
 
-      index = end === -1 ? text.length : end + 2
+      comments.push(text.slice(index, to))
+      index = to
     } else {
       break
     }
   }
 
-  return directives
+  return comments
 }
 
 /** The package a reference directive names in `types="..."`. */
@@ -1891,7 +1939,10 @@ const traverse = (
     // it, not from the file it is loaded into; a reference directive or an import from its own file.
     const inferred = toPosix(relative(ctx.root, join(dirname(config), INFERRED_TYPES_FILE)))
 
-    for (const written of [...importsIn(read.text, read.code), ...loaded]) {
+    const runtime = jsxRuntime(ctx.resolution(config), file, read.text)
+    const injected: Import[] = runtime === undefined ? [] : [{ specifier: runtime, usage: 'static', implicit: true }]
+
+    for (const written of [...importsIn(read.text, read.code), ...loaded, ...injected]) {
       const from = written.usage === 'automatic' ? inferred : file
       // A `#` import the package.json maps to a package, as `"#core": "@a/core"`, imports that package.
       const mapped = written.specifier.startsWith('#') ? importsPackage(ctx, file, written) : undefined
@@ -1951,8 +2002,9 @@ const traverse = (
       // A bare specifier can be a tsconfig paths alias for a file in the repo, such as `@/helper`.
       const next = follow(file, specifier, usage)
 
-      // Pawl cannot tell where it leads, so it may reach any of them.
-      if (next === false && strict) {
+      // Pawl cannot tell where it leads, so it may reach any of them. A JSX runtime TypeScript
+      // injects is the JSX library's, which pawl only follows when it can place it.
+      if (next === false && strict && found.implicit !== true) {
         ctx.program = outer
 
         return 'unknown'

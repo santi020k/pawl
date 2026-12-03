@@ -14,7 +14,7 @@ import { isRecord, type Json, type JsonObject, type JsonRecord, readJsonc, sameJ
 import { toList } from '../../utils/list.ts'
 import { PACKAGE_NAME } from '../../version.ts'
 import { BIOME_PRESET, type BiomeContext, biomeProjectConfig, isRuleValue } from './config.ts'
-import { ownsBiomeOverrides, recordedBiomeGlobals } from './ownership.ts'
+import { biomeRecordCurrent, ownsBiomeOverrides, recordedBiomeGlobals } from './ownership.ts'
 
 /** Biome reads the .gitignore when the policy wants it and there is a .gitignore or a git repo to read. */
 export const biomeVcs = (root: string, policy: Pick<Policy, 'gitignore'>): boolean =>
@@ -259,11 +259,18 @@ export const checkBiomeConfig = (root: string, policy: Policy, context: BiomeCon
   const globalsOk = sameJson(ownedGlobals(value, owned), ownedGlobals(expected, owned))
 
   const overridesOk = !ownedOverrides || sameJson(value.overrides ?? [], expected.overrides ?? [])
+  // Sync records ownership wherever it owns the overrides or there are none. There, the record must
+  // name exactly the policy's globals, even when the file itself is current.
+  const policyGlobals = Object.keys(policy.globals)
+  const recordOk = ownedOverrides
+    ? biomeRecordCurrent(root, file, value, policyGlobals)
+    : policyGlobals.length === 0 || (Array.isArray(value.overrides) && value.overrides.length > 0)
 
   if (
     !extendsOk ||
     !globalsOk ||
     !overridesOk ||
+    !recordOk ||
     switchedOff(value, context).length > 0 ||
     !contains(withoutGlobals(value), withoutGlobals(expected))
   ) {

@@ -116,8 +116,13 @@ and leave the rest of the file as it is. The engines never check `.pawl`.
 Copy the required backup back to the original configuration filename to recover
 it, then review the policy and ownership metadata before syncing again.
 
-The ownership record is written after the configuration. An interrupted update,
-missing metadata or invalid metadata cannot authorize replacing an unknown array.
+Pawl writes the ownership record twice: before the configuration, recording the
+policy globals it is about to write next to the ones recorded so far while the old
+array still verifies, and after it, exactly. An update that stops part way leaves
+no generated name looking like the project's own, and the check reports the
+configuration stale until a sync finishes the record. Oxlint's record of policy
+globals, `.pawl/oxlint-globals.json`, is written the same way. Missing or invalid
+metadata cannot authorize replacing an unknown array.
 Before writing, Pawl verifies that the configuration, metadata and backup paths
 are plain files inside plain directories. It refuses symbolic links, linked files
 and unknown existing metadata; it never uses them as permission to overwrite

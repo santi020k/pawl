@@ -1,5 +1,5 @@
-import { mkdirSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, resolve, sep } from 'node:path'
+import { lstatSync, mkdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 /** The directories from `start` up to the filesystem root, nearest first. */
 export const ancestors = (start: string): string[] => {
@@ -46,4 +46,20 @@ export const isDirectory = (path: string): boolean => {
 export const writeText = (file: string, text: string): void => {
   mkdirSync(dirname(file), { recursive: true })
   writeFileSync(file, text)
+}
+
+/**
+ * True when the project's `.pawl` folder cannot safely hold pawl's records: it is a link, not a
+ * folder, or its real path is not inside the project. A missing folder is safe: pawl creates it.
+ */
+export const unsafePawlDirectory = (root: string): boolean => {
+  const path = join(root, '.pawl')
+  const stat = lstatSync(path, { throwIfNoEntry: false })
+
+  if (!stat) return false
+  if (stat.isSymbolicLink() || !stat.isDirectory()) return true
+
+  const inside = relative(realpathSync(root), realpathSync(path))
+
+  return inside === '' || inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside)
 }

@@ -15,7 +15,7 @@ import {
   toEngineGlob
 } from '../../project/ignores.ts'
 import type { Level, Policy, Runtime, SetupIssue } from '../../types.ts'
-import { ancestors } from '../../utils/fs.ts'
+import { ancestors, unsafePawlDirectory } from '../../utils/fs.ts'
 import { isRecord, readJson, readJsonc, sameJson, sortKeys } from '../../utils/json.ts'
 import { plural } from '../../utils/text.ts'
 import { OXLINT_RULES, OXLINT_TYPE_AWARE_RULES } from './rules.ts'
@@ -359,10 +359,16 @@ export const OXLINT_MERGED_KEYS = ['env', 'globals']
 /** Where pawl records the policy globals it last wrote into .oxlintrc.json. */
 export const OXLINT_OWNERSHIP_FILE = '.pawl/oxlint-globals.json'
 
-/** What `OXLINT_OWNERSHIP_FILE` holds for the policy's root globals. */
-export const oxlintOwnership = (policy: Pick<Policy, 'globals'>): Record<string, unknown> => ({
+/**
+ * What `OXLINT_OWNERSHIP_FILE` holds for the policy's root globals. `also` names more globals to
+ * keep owning: before a write, the ones recorded so far, so no name the config holds is ever unowned.
+ */
+export const oxlintOwnership = (
+  policy: Pick<Policy, 'globals'>,
+  also: readonly string[] = []
+): Record<string, unknown> => ({
   version: 1,
-  globals: Object.keys(policy.globals)
+  globals: [...new Set([...Object.keys(policy.globals), ...also])]
 })
 
 /**
@@ -371,6 +377,9 @@ export const oxlintOwnership = (policy: Pick<Policy, 'globals'>): Record<string,
  */
 export const recordedOxlintGlobals = (root: string): string[] => {
   const path = join(root, OXLINT_OWNERSHIP_FILE)
+
+  if (unsafePawlDirectory(root)) return []
+
   const stat = lstatSync(path, { throwIfNoEntry: false })
 
   if (!stat?.isFile() || stat.isSymbolicLink()) return []
@@ -380,6 +389,14 @@ export const recordedOxlintGlobals = (root: string): string[] => {
 
   return Array.isArray(globals) ? globals.filter((name): name is string => typeof name === 'string') : []
 }
+
+/**
+ * True when the record names exactly the policy's root globals. A write that stopped before the
+ * record was brought up to date leaves it short or long, and the config then counts as stale, so
+ * the next sync repairs the record even when the config itself is current.
+ */
+export const oxlintRecordCurrent = (root: string, policy: Pick<Policy, 'globals'>): boolean =>
+  sameJson([...new Set(recordedOxlintGlobals(root))].sort(), Object.keys(policy.globals).sort())
 
 /**
  * The root globals in .oxlintrc.json that pawl owns: those of every runtime, the policy's own, and
@@ -474,7 +491,8 @@ export const checkOxlintConfig = (root: string, policy: Policy, context?: Oxlint
     OXLINT_MANAGED_KEYS.every(same) &&
     OXLINT_MERGED_KEYS.every(covers) &&
     globalsSame() &&
-    optionsSame()
+    optionsSame() &&
+    oxlintRecordCurrent(root, policy)
   ) {
     return { status: 'ok' }
   }

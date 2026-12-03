@@ -728,6 +728,27 @@ const parsedOptions = (ts: TypeScriptResolver, file: string): unknown => {
   }
 }
 
+/**
+ * The files a tsconfig includes, as TypeScript lists them for its program: its `files`, and what
+ * its `include` patterns match less its `exclude` patterns, or, without them, its `outDir` and
+ * `declarationDir`. Each path in its canonical form. Undefined when TypeScript cannot parse it.
+ */
+const parsedFileNames = (ts: TypeScriptResolver, file: string): Set<string> | undefined => {
+  if (!existsSync(file) || !isRecord(ts.sys)) return undefined
+
+  try {
+    const parsed = ts.getParsedCommandLineOfConfigFile(file, undefined, {
+      ...ts.sys,
+      onUnRecoverableConfigFileDiagnostic: () => undefined
+    })
+    const names = isRecord(parsed) && Array.isArray(parsed.fileNames) ? parsed.fileNames : undefined
+
+    return names?.every(name => typeof name === 'string') ? new Set(names.map(name => canonicalPath(name))) : undefined
+  } catch {
+    return undefined
+  }
+}
+
 const context = (root: string, packages: readonly string[], ts: TypeScriptResolver | null): Context => {
   const version = typescriptVersion(root, packages, ts)
   const major = Number.parseInt(version, 10) || Number.parseInt(ASSUMED_TYPESCRIPT, 10)
@@ -745,7 +766,16 @@ const context = (root: string, packages: readonly string[], ts: TypeScriptResolv
     return parent === dir ? undefined : packageType(parent)
   })
   const resolution = memo(config => configResolution(config, configs, version))
-  const owner = memo(file => ownerConfig(root, file, configs))
+  // With TypeScript, the file list it parses for each tsconfig decides which one owns a TypeScript
+  // file that exists. It lists JavaScript only under `allowJs`, so pawl's own reading places the rest.
+  const fileNames = new Map<string, Set<string> | undefined>()
+  const owns = (config: string, file: string): boolean | undefined => {
+    if (ts === null || !SOURCE.test(file) || !existsSync(file)) return undefined
+    if (!fileNames.has(config)) fileNames.set(config, parsedFileNames(ts, config))
+
+    return fileNames.get(config)?.has(canonicalPath(file))
+  }
+  const owner = memo(file => ownerConfig(root, file, configs, owns))
   const relatives = new Map<string, { file: string | undefined }>()
   const canonicalRoot = canonicalPath(root)
   const parsed = memo((config): Parsed => {

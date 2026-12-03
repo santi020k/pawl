@@ -394,6 +394,46 @@ describe('the tsconfig that owns a file', () => {
 
     expect(summary(unbuiltWorkspacePackages(root, PACKAGES, null))).toEqual([['@a/core', ['@a/core']]])
   })
+
+  // The app project matches lib/task.ts with its wildcard, but TypeScript leaves its outDir out of
+  // it; the tools project lists the file in `files`, inside its own outDir, and maps @a/core to source.
+  const solution = (app: object): Files => ({
+    'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT },
+    'packages/app/src/a.ts': 'export const y = 1\n',
+    'packages/app/lib/task.ts': "import { x } from '@a/core'\n\nexport const z = x\n",
+    'packages/app/tsconfig.json': {
+      files: [],
+      references: [{ path: './tsconfig.app.json' }, { path: './tsconfig.tools.json' }]
+    },
+    'packages/app/tsconfig.app.json': app,
+    'packages/app/tsconfig.tools.json': {
+      compilerOptions: { module: 'nodenext', outDir: 'lib', paths: { '@a/core': ['../core/src/index.ts'] } },
+      files: ['lib/task.ts']
+    }
+  })
+
+  it("leaves a referenced project's outDir out of its wildcard, but not a file another lists", () => {
+    const root = pair(solution({ compilerOptions: { module: 'nodenext', outDir: 'lib' }, include: ['**/*'] }))
+
+    expect(both(root)).toEqual(same([]))
+  })
+
+  it('leaves out declarationDir too, from an extended tsconfig', () => {
+    const root = pair({
+      ...solution({ extends: './tsconfig.base.json', include: ['**/*'] }),
+      'packages/app/tsconfig.base.json': { compilerOptions: { module: 'nodenext', declarationDir: 'lib' } }
+    })
+
+    expect(both(root)).toEqual(same([]))
+  })
+
+  it('keeps the outDir in the wildcard once exclude is set', () => {
+    const root = pair(
+      solution({ compilerOptions: { module: 'nodenext', outDir: 'lib' }, include: ['**/*'], exclude: [] })
+    )
+
+    expect(both(root)).toEqual(same([['@a/core', ['@a/core']]]))
+  })
 })
 
 describe('a package in a project the consumer references', () => {

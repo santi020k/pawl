@@ -137,3 +137,30 @@ describe('check with since', () => {
     expect(exitCode(result)).toBe(2)
   })
 })
+
+describe('the files git ignores', () => {
+  const ignoring = (): string => {
+    const root = project({
+      '.gitignore': 'out/\nlocal.js\nnode_modules/\n',
+      'src/a.js': 'export const a = 1\n',
+      'local.js': 'export const local = 1\n',
+      'out/gen/b.js': 'export const b = 1\n',
+      'out/skip/c.js': 'export const c = 1\n',
+      'node_modules/pkg/index.js': 'export const pkg = 1\n'
+    })
+
+    git(root, 'init', '-q', '-b', 'main')
+
+    return root
+  }
+
+  it('are left out by default', () => {
+    expect(listFiles(ignoring()).sort()).toEqual(['.gitignore', 'src/a.js'])
+  })
+
+  it('are listed when asked, past node_modules and the folders the caller skips', () => {
+    const files = listFiles(ignoring(), { gitignored: true, skip: folder => folder === 'out/skip' })
+
+    expect(files.sort()).toEqual(['.gitignore', 'local.js', 'out/gen/b.js', 'src/a.js'])
+  })
+})

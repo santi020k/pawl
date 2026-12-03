@@ -277,7 +277,9 @@ export const check = async (options: CheckOptions): Promise<CheckResult> => {
   // Pawl's own scans also read agent rules files in the folders the default ignores skip.
   const ownIgnored = scanIgnores(root, policy, detection.ignores, scansReadIgnored)
   let cachedFiles: string[] | undefined
-  const repoFiles = (): string[] => (cachedFiles ??= listFiles(root))
+  // Under `gitignore: false` the engines check what git ignores too, so pawl lists it, past its own ignores.
+  const repoFiles = (): string[] =>
+    (cachedFiles ??= listFiles(root, policy.gitignore ? {} : { gitignored: true, skip: ignored }))
   const named = options.files ? namedScope(root, options.files, repoFiles) : gitScope(root, options, setup)
   const asked = options.scope === 'root' ? rootScope(named, repoFiles, detection.workspace.packages) : named
   const scoped = asked && {

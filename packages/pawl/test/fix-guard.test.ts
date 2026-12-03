@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process'
 import { chmodSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -108,6 +109,47 @@ describe('pawl fix, with the real Biome', { timeout: 60_000 }, () => {
     // What Biome finds in the file as it is now, not in the broken text.
     expect(own.some(finding => finding.engineRule === 'parse')).toBe(false)
     expect(own.map(finding => finding.rule)).toContain('unicorn/no-negated-condition')
+  })
+})
+
+describe('pawl fix with gitignore: false, with the real Biome', { timeout: 60_000 }, () => {
+  /** A git repo whose .gitignore lists src/ignored.js, which a fix of Biome's breaks. */
+  const ignoredBroken = async (gitignore: boolean): Promise<string> => {
+    const root = await initialized({
+      'pawl.config.json': { gitignore },
+      '.gitignore': 'src/ignored.js\n',
+      'src/ignored.js': NEGATED,
+      'src/kept.js': 'export const kept = 1\n'
+    })
+    const config = JSON.parse(readFileSync(join(root, 'biome.json'), 'utf8')) as Record<string, unknown>
+
+    write(root, {
+      'biome.json': { ...config, linter: { rules: { style: { noNegationElse: { level: 'error', fix: 'safe' } } } } }
+    })
+
+    const git = spawnSync('git', ['init', '-q'], { cwd: root, encoding: 'utf8' })
+
+    expect(git.status, git.stderr).toBe(0)
+
+    return root
+  }
+
+  it('puts back a git-ignored file the whole-repo fix broke, as the policy checks it', async () => {
+    const root = await ignoredBroken(false)
+    const result = await check({ root, fix: true })
+
+    expect(readFileSync(join(root, 'src/ignored.js'), 'utf8')).toBe(NEGATED)
+    expect(result.findings.filter(finding => finding.rule === FIX_ROLLED_BACK).map(finding => finding.file)).toEqual([
+      'src/ignored.js'
+    ])
+  })
+
+  it('leaves a git-ignored file alone when the policy reads the .gitignore', async () => {
+    const root = await ignoredBroken(true)
+    const result = await check({ root, fix: true })
+
+    expect(readFileSync(join(root, 'src/ignored.js'), 'utf8')).toBe(NEGATED)
+    expect(result.findings.filter(finding => finding.file === 'src/ignored.js')).toEqual([])
   })
 })
 

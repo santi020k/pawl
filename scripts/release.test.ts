@@ -1,16 +1,36 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { describe, it } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import {
+  apiChanges,
+  breakingAllowed,
+  type Cli,
+  type Contract,
   changelogSection,
+  cliChanges,
+  compareVersions,
   contentProblems,
+  contractBase,
+  contractChanges,
   firstPublishProblem,
   type NpmState,
+  nodeChanges,
   npmStateFrom,
+  type PolicyPackage,
+  policyPackageChanges,
   type ReleasePackage,
+  type RuleState,
+  rangeFloor,
   releaseBranchVersion,
   releaseNotes,
+  releaseVersion,
+  reportVersionChanges,
   type SourceInput,
+  type Standard,
+  schemaChanges,
   sourceProblems,
+  standardChanges,
   versionChanges
 } from './release.ts'
 
@@ -182,5 +202,594 @@ describe('releaseNotes', () => {
       notes,
       '## @santi020k/pawl@1.2.0\n\n### Minor Changes\n\n- A new rule.\n\n## @santi020k/pawl-policy@1.2.0\n\nNo changes recorded.'
     )
+  })
+})
+
+const ruleState = (overrides: Partial<RuleState> = {}): RuleState => ({
+  kind: 'catalog',
+  aliases: [],
+  level: 'off',
+  strict: 'off',
+  ...overrides
+})
+
+const standard = (rules: Readonly<Record<string, RuleState>>, packs: readonly string[] = ['react']): Standard => ({
+  rules: new Map(Object.entries(rules)),
+  packs
+})
+
+const baseRules: Readonly<Record<string, RuleState>> = {
+  'no-console': ruleState({ level: 'warn', strict: 'warn' }),
+  'no-unused-vars': ruleState({ level: 'error', strict: 'error', aliases: ['@typescript-eslint/no-unused-vars'] }),
+  // A nursery rule: on only under strict.
+  'no-floating-promises': ruleState({ strict: 'warn' }),
+  'pawl/hidden-characters': ruleState({ kind: 'own', level: 'error', strict: 'error' }),
+  'pawl/zod': ruleState({ kind: 'guard', level: 'error', strict: 'error' })
+}
+
+const baseStandard = standard(baseRules)
+
+/** The base rules with some replaced or added, and without those named in `drop`. */
+const changedRules = (
+  changes: Readonly<Record<string, RuleState>>,
+  drop: readonly string[] = []
+): Record<string, RuleState> =>
+  Object.fromEntries(Object.entries({ ...baseRules, ...changes }).filter(([name]) => !drop.includes(name)))
+
+describe('compareVersions', () => {
+  it('orders versions as semantic versioning does, with or without a v', () => {
+    assert.ok(compareVersions('0.9.0', '0.10.0') < 0)
+    assert.ok(compareVersions('v1.0.0', '0.99.99') > 0)
+    assert.equal(compareVersions('v1.2.3', '1.2.3'), 0)
+    assert.ok(compareVersions('1.0.0-beta.2', '1.0.0') < 0)
+    assert.ok(compareVersions('1.0.0-beta.2', '1.0.0-beta.10') < 0)
+  })
+
+  it('refuses what is not a version', () => {
+    assert.throws(() => compareVersions('1.2', '1.2.0'), /"1\.2" is not a version/)
+  })
+})
+
+describe('releaseVersion', () => {
+  it('is the version of the release branch a change goes into', () => {
+    assert.equal(releaseVersion('0.7.0', 'release/v0.8.0'), '0.8.0')
+  })
+
+  it('is the version in package.json for any other branch, or none', () => {
+    assert.equal(releaseVersion('0.7.0', 'main'), '0.7.0')
+    assert.equal(releaseVersion('0.7.0', undefined), '0.7.0')
+  })
+})
+
+describe('contractBase', () => {
+  const tags = ['v0.5.0', 'v0.7.0', 'v0.6.0', 'v1.0.0-beta.1', 'nightly', '']
+
+  it('is the newest release tag at or before the version', () => {
+    assert.equal(contractBase(tags, '0.8.0'), 'v0.7.0')
+    // The unreleased work on a branch that still has the last release's version.
+    assert.equal(contractBase(tags, '0.7.0'), 'v0.7.0')
+    assert.equal(contractBase(tags, '0.6.5'), 'v0.6.0')
+  })
+
+  it('skips prerelease tags and tags after the version', () => {
+    assert.equal(contractBase(tags, '1.0.0'), 'v0.7.0')
+    assert.equal(contractBase(['v1.0.0'], '1.0.0-rc.1'), undefined)
+  })
+
+  it('is undefined without a release tag', () => {
+    assert.equal(contractBase([], '0.8.0'), undefined)
+    assert.equal(contractBase(['v0.9.0'], '0.8.0'), undefined)
+  })
+})
+
+describe('breakingAllowed', () => {
+  it('allows a new major version from 1.0 on', () => {
+    assert.equal(breakingAllowed('1.4.2', '2.0.0'), true)
+    assert.equal(breakingAllowed('2.3.0', '3.0.0-beta.1'), true)
+  })
+
+  it('refuses every release up to and through 1.0', () => {
+    assert.equal(breakingAllowed('0.7.0', '0.8.0'), false)
+    assert.equal(breakingAllowed('0.8.0', '0.9.0'), false)
+    assert.equal(breakingAllowed('0.9.0', '1.0.0'), false)
+  })
+
+  it('refuses a minor or patch release', () => {
+    assert.equal(breakingAllowed('1.4.0', '1.5.0'), false)
+    assert.equal(breakingAllowed('2.0.0', '2.0.1'), false)
+  })
+})
+
+describe('standardChanges', () => {
+  it('accepts the same standard, a lower level and a new pack', () => {
+    assert.deepEqual(standardChanges(baseStandard, baseStandard), { problems: [], notes: [] })
+    const looser = standard(changedRules({ 'no-console': ruleState({ level: 'off', strict: 'warn' }) }), [
+      'react',
+      'vue'
+    ])
+    assert.deepEqual(standardChanges(baseStandard, looser), { problems: [], notes: [] })
+  })
+
+  it('accepts a new rule that starts off, and a rename that keeps the old name as an alias', () => {
+    const head = standard(
+      changedRules(
+        { 'no-new': ruleState(), 'no-log': ruleState({ level: 'warn', strict: 'warn', aliases: ['no-console'] }) },
+        ['no-console']
+      )
+    )
+    assert.deepEqual(standardChanges(baseStandard, head), { problems: [], notes: [] })
+  })
+
+  it('refuses a rule that rises in the standard', () => {
+    const head = standard(changedRules({ 'no-console': ruleState({ level: 'error', strict: 'warn' }) }))
+    assert.deepEqual(standardChanges(baseStandard, head).problems, [
+      '"no-console" goes from warn to error in the standard. A stricter level waits for a major release.'
+    ])
+  })
+
+  it('refuses a rule that rises only under strict, as a nursery rule does', () => {
+    const head = standard(changedRules({ 'no-floating-promises': ruleState({ strict: 'error' }) }))
+    assert.deepEqual(standardChanges(baseStandard, head).problems, [
+      '"no-floating-promises" goes from warn to error under strict: true. A stricter level waits for a major release.'
+    ])
+  })
+
+  it('follows a renamed rule to its old level', () => {
+    const head = standard(
+      changedRules({ 'no-log': ruleState({ level: 'error', strict: 'error', aliases: ['no-console'] }) }, [
+        'no-console'
+      ])
+    )
+    assert.deepEqual(standardChanges(baseStandard, head).problems, [
+      '"no-log" (was "no-console") goes from warn to error in the standard. A stricter level waits for a major release.',
+      '"no-log" (was "no-console") goes from warn to error under strict: true. A stricter level waits for a major release.'
+    ])
+  })
+
+  it('refuses a new rule that is on, in the standard or only under strict, as a nursery rule is', () => {
+    const head = standard({
+      ...baseRules,
+      'no-new': ruleState({ level: 'warn', strict: 'warn' }),
+      'no-nursery': ruleState({ strict: 'warn' }),
+      'pawl/new-scan': ruleState({ kind: 'own', level: 'error', strict: 'error' })
+    })
+    assert.deepEqual(standardChanges(baseStandard, head).problems, [
+      '"no-new" is new and at warn in the standard. A new rule starts off until a major release.',
+      '"no-new" is new and at warn under strict: true. A new rule starts off until a major release.',
+      '"no-nursery" is new and at warn under strict: true. A new rule starts off until a major release.',
+      '"pawl/new-scan" is new and at error in the standard. A new rule starts off until a major release.',
+      '"pawl/new-scan" is new and at error under strict: true. A new rule starts off until a major release.'
+    ])
+  })
+
+  it('notes a new guard, and refuses a guard that rises or is no longer opt-in', () => {
+    const head = standard(
+      changedRules({ 'pawl/openai': ruleState({ kind: 'guard', level: 'error', strict: 'error' }) })
+    )
+    const changes = standardChanges(baseStandard, head)
+    assert.deepEqual(changes.problems, [])
+    assert.match(changes.notes.join('\n'), /"pawl\/openai" is a new guard, at error/)
+    const optIn = standard({ 'pawl/opt-in': ruleState({ kind: 'guard' }) })
+    const onByDefault = standard({ 'pawl/opt-in': ruleState({ kind: 'guard', level: 'warn', strict: 'warn' }) })
+    assert.match(standardChanges(optIn, onByDefault).problems.join('\n'), /"pawl\/opt-in" goes from off to warn/)
+  })
+
+  it('refuses a rule name, an alias or a pack that is gone', () => {
+    const head = standard(
+      changedRules({ 'no-unused-vars': ruleState({ level: 'error', strict: 'error' }) }, ['pawl/hidden-characters']),
+      []
+    )
+    assert.deepEqual(standardChanges(baseStandard, head).problems, [
+      'The rule name "@typescript-eslint/no-unused-vars" is gone, so a policy that names it breaks. A rule that is renamed keeps its old name as an alias.',
+      'The rule name "pawl/hidden-characters" is gone, so a policy that names it breaks. A rule that is renamed keeps its old name as an alias.',
+      'The pack "react" is gone, so a policy that names it under "packs" breaks.'
+    ])
+  })
+})
+
+const policyPackage = (overrides: Partial<PolicyPackage> = {}): PolicyPackage => ({
+  levels: new Map([
+    ['no-console', 'warn'],
+    ['no-debugger', 'error'],
+    ['func-style', 'off']
+  ]),
+  overrides: [{ files: ['scripts/**'], rules: { 'no-console': 'off' } }],
+  locked: ['no-debugger'],
+  ...overrides
+})
+
+describe('policyPackageChanges', () => {
+  it('accepts the same policy, a lower level, a looser override and a lock taken off', () => {
+    assert.deepEqual(policyPackageChanges(policyPackage(), policyPackage()), [])
+    const looser = policyPackage({
+      levels: new Map([
+        ['no-console', 'off'],
+        ['no-debugger', 'warn'],
+        ['func-style', 'off']
+      ]),
+      overrides: [{ files: ['scripts/**', 'bin/**'], rules: { 'no-console': 'off' } }],
+      locked: []
+    })
+    assert.deepEqual(policyPackageChanges(policyPackage(), looser), [])
+  })
+
+  it('refuses a rule it turns on or raises', () => {
+    const head = policyPackage({
+      levels: new Map([
+        ['no-console', 'error'],
+        ['no-debugger', 'error'],
+        ['func-style', 'warn'],
+        ['no-alert', 'warn']
+      ])
+    })
+    assert.deepEqual(policyPackageChanges(policyPackage(), head), [
+      '@santi020k/pawl-policy takes "no-console" from warn to error.',
+      '@santi020k/pawl-policy takes "func-style" from off to warn.',
+      '@santi020k/pawl-policy takes "no-alert" from off to warn.'
+    ])
+  })
+
+  it('refuses an override that raises a rule, or that goes and leaves its files a higher level', () => {
+    const raised = policyPackage({ overrides: [{ files: ['scripts/**'], rules: { 'no-console': 'error' } }] })
+    assert.deepEqual(policyPackageChanges(policyPackage(), raised), [
+      '@santi020k/pawl-policy takes "no-console" from off to error for scripts/**.'
+    ])
+    assert.deepEqual(policyPackageChanges(policyPackage(), policyPackage({ overrides: [] })), [
+      '@santi020k/pawl-policy no longer sets "no-console" to off for scripts/**, so those files get warn.'
+    ])
+  })
+
+  it('refuses a new lock', () => {
+    assert.deepEqual(policyPackageChanges(policyPackage(), policyPackage({ locked: ['no-debugger', 'no-console'] })), [
+      '@santi020k/pawl-policy locks "no-console", so a repo that extends it can no longer loosen it.'
+    ])
+  })
+})
+
+/** An api.md as scripts/build-api.ts writes it. */
+const apiDocument = (
+  exports: Readonly<Record<string, string>>,
+  types: Readonly<Record<string, string>> = {},
+  internal = '- `src/x.ts`: `hidden`'
+): string => {
+  const section = (entries: Readonly<Record<string, string>>): string =>
+    Object.entries(entries)
+      .map(([heading, declaration]) => `### ${heading}\n\nFrom \`src/index.ts\`.\n\n\`\`\`ts\n${declaration}\n\`\`\``)
+      .join('\n\n')
+  return [
+    '# @santi020k/pawl public API',
+    '',
+    '## Exports',
+    '',
+    section(exports),
+    '',
+    '## Types the exports refer to',
+    '',
+    section(types),
+    '',
+    '## `@santi020k/pawl/internal`',
+    '',
+    internal,
+    ''
+  ].join('\n')
+}
+
+const baseExports: Readonly<Record<string, string>> = {
+  '`check`': 'export declare const check: (options: CheckOptions) => Promise<CheckResult>;',
+  '`Policy` (type)': 'export interface Policy {\n    strict: boolean;\n}',
+  '`VERSION`': 'export declare const VERSION: string;'
+}
+
+const baseTypes: Readonly<Record<string, string>> = {
+  '`CheckOptions`': 'interface CheckOptions {\n    root: string;\n}'
+}
+
+const baseApi = apiDocument(baseExports, baseTypes)
+
+describe('apiChanges', () => {
+  it('accepts the same API and a new export', () => {
+    assert.deepEqual(apiChanges(baseApi, baseApi), { problems: [], notes: [] })
+    const added = apiDocument({ ...baseExports, '`fix`': 'export declare const fix: () => Promise<void>;' }, baseTypes)
+    assert.deepEqual(apiChanges(baseApi, added), { problems: [], notes: [] })
+  })
+
+  it('refuses an export that is gone, or a value that is now a type only', () => {
+    const { '`VERSION`': version = '', ...kept } = baseExports
+    const head = apiDocument({ ...kept, '`VERSION` (type)': version }, baseTypes)
+    const base = apiDocument({ ...baseExports, '`gone`': 'export declare const gone: 1;' }, baseTypes)
+    assert.deepEqual(apiChanges(base, head).problems, [
+      '"VERSION" is now exported as a type only, so code that uses its value breaks.',
+      'The export "gone" of @santi020k/pawl is gone.'
+    ])
+  })
+
+  it('notes a declaration that changed, of an export or of a type the exports refer to', () => {
+    const head = apiDocument(
+      {
+        ...baseExports,
+        '`check`': 'export declare const check: (options: CheckOptions, extra?: boolean) => Promise<CheckResult>;'
+      },
+      { '`CheckOptions`': 'interface CheckOptions {\n    root: string;\n    files?: string[];\n}' }
+    )
+    const changes = apiChanges(baseApi, head)
+    assert.deepEqual(changes.problems, [])
+    assert.deepEqual(changes.notes, [
+      'The declaration of "check" changed. Check that it still takes what it took and gives what it gave.',
+      '"CheckOptions", a type the exports refer to, changed. Check that it still takes what it took.'
+    ])
+  })
+
+  it('reads only the stable entry: a type it refers to and an internal name may go', () => {
+    assert.deepEqual(apiChanges(baseApi, apiDocument(baseExports, {}, '')), { problems: [], notes: [] })
+  })
+})
+
+const configSchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    extends: { anyOf: [{ type: 'string' }, { $ref: '#' }] },
+    engine: { type: 'string', enum: ['auto', 'biome', 'oxlint', 'eslint'] },
+    style: {
+      type: 'object',
+      properties: { indent: { enum: [2, 4, 'tab'] }, quotes: { type: 'string', enum: ['single', 'double'] } }
+    },
+    rules: { type: 'object', additionalProperties: { type: 'string', enum: ['off', 'warn', 'error'] } },
+    overrides: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['files'],
+        properties: { files: { type: 'array', items: { type: 'string' } }, rules: { type: 'object' } }
+      }
+    }
+  }
+}
+
+/** The config schema with one part replaced. */
+const withProperty = (name: string, value: unknown): unknown => ({
+  ...configSchema,
+  properties: { ...configSchema.properties, [name]: value }
+})
+
+describe('schemaChanges', () => {
+  it('accepts the same schema, a new key, a new value and a list of values that is gone', () => {
+    assert.deepEqual(schemaChanges('pawl.config.schema.json', configSchema, configSchema), [])
+    assert.deepEqual(schemaChanges('pawl.config.schema.json', configSchema, withProperty('maxWarnings', {})), [])
+    const more = withProperty('engine', { type: 'string', enum: ['auto', 'biome', 'oxlint', 'eslint', 'next'] })
+    assert.deepEqual(schemaChanges('pawl.config.schema.json', configSchema, more), [])
+    assert.deepEqual(schemaChanges('pawl.config.schema.json', configSchema, withProperty('engine', {})), [])
+  })
+
+  it('refuses a key that is gone, at any depth', () => {
+    const { indent: _indent, ...styleKeys } = configSchema.properties.style.properties
+    const head = withProperty('style', { type: 'object', properties: styleKeys })
+    assert.deepEqual(schemaChanges('pawl.config.schema.json', configSchema, head), [
+      'pawl.config.schema.json: the key "style.indent" is gone.'
+    ])
+    const items = withProperty('overrides', {
+      type: 'array',
+      items: { type: 'object', required: ['files'], properties: { files: { type: 'array' } } }
+    })
+    assert.deepEqual(schemaChanges('pawl.config.schema.json', configSchema, items), [
+      'pawl.config.schema.json: the key "overrides[].rules" is gone.'
+    ])
+  })
+
+  it('refuses a value that is gone, in a key, a map or a choice', () => {
+    const head = {
+      ...configSchema,
+      properties: {
+        ...configSchema.properties,
+        engine: { anyOf: [{ enum: ['auto', 'biome'] }, { enum: ['eslint'] }] },
+        style: { type: 'object', properties: { indent: { enum: [2, 'tab'] }, quotes: { enum: ['single', 'double'] } } },
+        rules: { type: 'object', additionalProperties: { enum: ['off', 'error'] } }
+      }
+    }
+    assert.deepEqual(schemaChanges('pawl.config.schema.json', configSchema, head), [
+      'pawl.config.schema.json: "engine" no longer takes "oxlint".',
+      'pawl.config.schema.json: "style.indent" no longer takes 4.',
+      'pawl.config.schema.json: "rules.*" no longer takes "warn".'
+    ])
+  })
+
+  it('refuses a key that is now required', () => {
+    const head = withProperty('overrides', {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['files', 'rules'],
+        properties: { files: { type: 'array', items: { type: 'string' } }, rules: { type: 'object' } }
+      }
+    })
+    assert.deepEqual(schemaChanges('pawl.config.schema.json', configSchema, head), [
+      'pawl.config.schema.json: "overrides[].rules" is now required.'
+    ])
+    const newObject = withProperty('detect', { type: 'object', required: ['enabled'], properties: { enabled: {} } })
+    assert.deepEqual(schemaChanges('pawl.config.schema.json', configSchema, newObject), [])
+  })
+
+  it('reads the keys of a map of objects, as the baseline has them', () => {
+    const baseline = (tests: Readonly<Record<string, unknown>>): unknown => ({
+      type: 'object',
+      required: ['version'],
+      properties: {
+        version: { enum: [1] },
+        tests: { type: 'object', additionalProperties: { type: 'object', properties: tests } }
+      }
+    })
+    const counts = { assertions: { type: 'integer' }, skipped: { type: 'integer' } }
+    assert.deepEqual(schemaChanges('pawl.baseline.schema.json', baseline(counts), baseline(counts)), [])
+    assert.deepEqual(
+      schemaChanges('pawl.baseline.schema.json', baseline(counts), baseline({ assertions: { type: 'integer' } })),
+      ['pawl.baseline.schema.json: the key "tests.*.skipped" is gone.']
+    )
+  })
+})
+
+describe('reportVersionChanges', () => {
+  it('accepts the same version, and a base that had none', () => {
+    assert.deepEqual(reportVersionChanges(1, 1), [])
+    assert.deepEqual(reportVersionChanges(undefined, 1), [])
+  })
+
+  it('refuses a new version, or one that is gone', () => {
+    assert.match(reportVersionChanges(1, 2).join('\n'), /goes from reportVersion 1 to 2/)
+    assert.match(reportVersionChanges(1, undefined).join('\n'), /CHECK_REPORT_VERSION is gone/)
+  })
+})
+
+describe('rangeFloor', () => {
+  it('reads the oldest version a range allows', () => {
+    assert.equal(rangeFloor('>=22.18.0'), '22.18.0')
+    assert.equal(rangeFloor('>= 22'), '22.0.0')
+    assert.equal(rangeFloor('^20.19.0 || >=22.12.0'), '20.19.0')
+    assert.equal(rangeFloor('>=22.18.0 <25'), '22.18.0')
+    assert.equal(rangeFloor('*'), '0.0.0')
+  })
+
+  it('is undefined for a range it cannot read', () => {
+    assert.equal(rangeFloor('>22'), undefined)
+    assert.equal(rangeFloor('22.x'), undefined)
+    assert.equal(rangeFloor('>=22.18.0 || lts'), undefined)
+  })
+})
+
+describe('nodeChanges', () => {
+  const base = new Map([
+    ['@santi020k/pawl', '>=22.18.0'],
+    ['@santi020k/pawl-policy', '>=22.18.0']
+  ])
+
+  it('accepts the same floor, a lower one, and a package the base did not have', () => {
+    assert.deepEqual(nodeChanges(base, base), [])
+    assert.deepEqual(nodeChanges(base, new Map([['@santi020k/pawl', '^20.19.0 || >=22.12.0']])), [])
+    assert.deepEqual(nodeChanges(base, new Map([['@santi020k/new', '>=24.0.0']])), [])
+  })
+
+  it('refuses a raised floor, even within a line', () => {
+    assert.deepEqual(nodeChanges(base, new Map([['@santi020k/pawl', '>=24.0.0']])), [
+      '@santi020k/pawl raises its Node.js floor from 22.18.0 to 24.0.0. Dropping a Node.js version waits for a major release.'
+    ])
+    assert.equal(nodeChanges(base, new Map([['@santi020k/pawl-policy', '>=22.19.0']])).length, 1)
+  })
+
+  it('refuses a range it cannot compare', () => {
+    assert.match(nodeChanges(base, new Map([['@santi020k/pawl', '>22']])).join('\n'), /cannot compare/)
+  })
+})
+
+const cli = (overrides: Partial<Cli> = {}): Cli => ({
+  commands: ['init', 'check', 'baseline'],
+  flags: new Map([
+    ['changed', { type: 'boolean', short: undefined }],
+    ['since', { type: 'string', short: undefined }],
+    ['yes', { type: 'boolean', short: 'y' }]
+  ]),
+  formats: ['pretty', 'json'],
+  ...overrides
+})
+
+describe('cliChanges', () => {
+  it('accepts the same CLI, and new commands, flags and formats', () => {
+    assert.deepEqual(cliChanges(cli(), cli()), [])
+    const more = cli({
+      commands: ['init', 'check', 'baseline', 'upgrade'],
+      flags: new Map([...cli().flags, ['verbose', { type: 'boolean', short: 'V' }]]),
+      formats: ['pretty', 'json', 'sarif']
+    })
+    assert.deepEqual(cliChanges(cli(), more), [])
+  })
+
+  it('refuses a command, flag, one-letter flag or format that is gone, and a flag that takes another kind of value', () => {
+    const head = cli({
+      commands: ['init', 'check'],
+      flags: new Map([
+        ['changed', { type: 'string', short: undefined }],
+        ['yes', { type: 'boolean', short: undefined }]
+      ]),
+      formats: ['pretty']
+    })
+    assert.deepEqual(cliChanges(cli(), head), [
+      'The command "pawl baseline" is gone.',
+      '--changed was a boolean flag and is now a string one.',
+      'The flag --since is gone.',
+      '-y no longer stands for --yes.',
+      '--format json is gone.'
+    ])
+  })
+})
+
+const contractOf = (overrides: Partial<Contract> = {}): Contract => ({
+  version: '0.7.0',
+  standard: baseStandard,
+  policyPackage: policyPackage(),
+  api: baseApi,
+  config: configSchema,
+  baseline: undefined,
+  reportVersion: 1,
+  node: new Map([['@santi020k/pawl', '>=22.18.0']]),
+  cli: cli(),
+  ...overrides
+})
+
+describe('contractChanges', () => {
+  it('accepts a release that only adds', () => {
+    const head = contractOf({
+      version: '0.8.0',
+      standard: standard(changedRules({ 'no-new': ruleState() })),
+      baseline: { type: 'object', properties: { version: { enum: [1] } } },
+      cli: cli({ commands: ['init', 'check', 'baseline', 'upgrade'] })
+    })
+    assert.deepEqual(contractChanges(contractOf(), head), { problems: [], notes: [] })
+  })
+
+  it('lists every problem of every part at once', () => {
+    const head = contractOf({
+      standard: standard(changedRules({ 'no-console': ruleState({ level: 'error', strict: 'warn' }) })),
+      policyPackage: policyPackage({ locked: ['no-debugger', 'eqeqeq'] }),
+      api: apiDocument({ '`check`': 'export declare const check: (options: CheckOptions) => Promise<CheckResult>;' }),
+      config: withProperty('style', { type: 'object' }),
+      reportVersion: 2,
+      node: new Map([['@santi020k/pawl', '>=24.0.0']]),
+      cli: cli({ commands: ['init', 'check'] })
+    })
+    const { problems } = contractChanges(contractOf(), head)
+    for (const expected of [
+      /"no-console" goes from warn to error in the standard/,
+      /locks "eqeqeq"/,
+      /The export "Policy" of @santi020k\/pawl is gone/,
+      /the key "style.indent" is gone/,
+      /reportVersion 1 to 2/,
+      /floor from 22\.18\.0 to 24\.0\.0/,
+      /"pawl baseline" is gone/
+    ]) {
+      assert.match(problems.join('\n'), expected)
+    }
+  })
+
+  it('compares the baseline schema once the base has one, and refuses it gone', () => {
+    const schema = { type: 'object', properties: { version: { enum: [1] }, findings: {} } }
+    assert.deepEqual(contractChanges(contractOf({ baseline: schema }), contractOf({ baseline: schema })).problems, [])
+    assert.deepEqual(contractChanges(contractOf({ baseline: schema }), contractOf()).problems, [
+      'packages/pawl/pawl.baseline.schema.json is gone.'
+    ])
+  })
+
+  it('notes the parts a base too old cannot show, and refuses those the head lost', () => {
+    const old = contractChanges(contractOf({ api: undefined, cli: undefined, policyPackage: undefined }), contractOf())
+    assert.deepEqual(old.problems, [])
+    assert.equal(old.notes.length, 2)
+    const lost = contractChanges(contractOf(), contractOf({ api: undefined, cli: undefined }))
+    assert.equal(lost.problems.length, 2)
+  })
+})
+
+describe('the contract command', () => {
+  it('finds nothing gone or stricter against the commit it runs on', () => {
+    const script = fileURLToPath(new URL('release.ts', import.meta.url))
+    const result = spawnSync(process.execPath, [script, 'contract', 'HEAD'], { encoding: 'utf8' })
+    assert.equal(result.status, 0, result.stderr)
+    assert.match(result.stdout, /Nothing that \S+ promised is gone or stricter\./)
   })
 })

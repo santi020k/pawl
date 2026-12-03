@@ -16,6 +16,7 @@ import {
   literalBrackets,
   makeIgnore,
   orderedEngineScopes,
+  skippedFolders,
   toEngineGlob,
   toEslintIgnores
 } from '../../project/ignores.ts'
@@ -1098,36 +1099,10 @@ const PROCESSOR_WALK_LIMIT = 10_000
 
 /**
  * A test for a folder pawl skips, so the processor scope check does not walk it: one the defaults,
- * the root .gitignore or the policy ignores, as ESLint's config does, or whose files a pattern such
- * as `out/**` ignores. A `!` pattern that can reach below the folder, such as `!out/**\/keep.ts`
- * for `out/a`, keeps it in the walk; one that matches a name at any depth, such as `!.env.example`,
- * brings back files, not folders, and does not.
+ * the root .gitignore or the policy ignores, as ESLint's config does (see `skippedFolders`).
  */
-const skippedFolder = (options: EslintPlanOptions): ((dir: string) => boolean) => {
-  const patterns = allIgnores(options.root, options.policy, options.ignores)
-  const ignored = makeIgnore(patterns)
-  const reopened = patterns.flatMap(pattern =>
-    pattern.startsWith('!') && !pattern.startsWith('!**/') ? [pattern.slice(1).replace(/^\//, '')] : []
-  )
-  // A pattern can reach below the folder when each of the folder's names matches its part there.
-  const reaches = (pattern: string, dir: string): boolean => {
-    const parts = pattern.split('/')
-    const names = dir.split('/')
-
-    for (const [index, name] of names.entries()) {
-      const part = parts[index]
-
-      if (part === undefined) return false
-      if (part === '**') return true
-      if (!/[*?[{]/.test(part) && part !== name) return false
-    }
-
-    return parts.length > names.length
-  }
-  const reopens = (dir: string): boolean => reopened.some(pattern => reaches(pattern, dir))
-
-  return dir => (ignored(dir) || ignored(`${dir}/pawl-walk-probe`)) && !reopens(dir)
-}
+const skippedFolder = (options: EslintPlanOptions): ((dir: string) => boolean) =>
+  skippedFolders(allIgnores(options.root, options.policy, options.ignores))
 
 /**
  * Reject real host-shaped directories, including ignored or empty ones that could gain physical

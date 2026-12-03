@@ -368,6 +368,37 @@ export const ignoreMatcher = (
 ): ((file: string) => boolean) => makeIgnore(allIgnores(root, policy, detected))
 
 /**
+ * A test for a folder a walk can skip under `patterns`: one they ignore, or whose files a pattern
+ * such as `out/**` ignores. A `!` pattern that can reach below the folder, such as `!out/**\/keep.ts`
+ * for `out/a`, keeps it in the walk, so the file matcher decides each file there; one that matches
+ * a name at any depth, such as `!.env.example`, brings back files, not folders, and does not.
+ */
+export const skippedFolders = (patterns: readonly string[]): ((dir: string) => boolean) => {
+  const ignored = makeIgnore(patterns)
+  const reopened = patterns.flatMap(pattern =>
+    pattern.startsWith('!') && !pattern.startsWith('!**/') ? [pattern.slice(1).replace(/^\//, '')] : []
+  )
+  // A pattern can reach below the folder when each of the folder's names matches its part there.
+  const reaches = (pattern: string, dir: string): boolean => {
+    const parts = pattern.split('/')
+    const names = dir.split('/')
+
+    for (const [index, name] of names.entries()) {
+      const part = parts[index]
+
+      if (part === undefined) return false
+      if (part === '**') return true
+      if (!/[*?[{]/.test(part) && part !== name) return false
+    }
+
+    return parts.length > names.length
+  }
+  const reopens = (dir: string): boolean => reopened.some(pattern => reaches(pattern, dir))
+
+  return dir => (ignored(dir) || ignored(`${dir}/pawl-walk-probe`)) && !reopens(dir)
+}
+
+/**
  * Match files against pawl globs. The last pattern that matches decides, so a `!` pattern
  * re-includes a file an earlier one ignored, as in .gitignore.
  */

@@ -337,6 +337,34 @@ describe('the files the real Prettier is given', { timeout: 60_000 }, () => {
     expect(unformatted(await runPrettier({ root, ignore, files: ['generated'] }))).toEqual(['generated/keep.js'])
   })
 
+  it('take back a file in a folder git ignores when the policy does not follow the .gitignore', async () => {
+    const root = fixture()
+
+    write(root, {
+      '.gitignore': 'generated/\n',
+      'pawl.config.json': {
+        engine: 'eslint',
+        formatter: 'prettier',
+        gitignore: false,
+        ignore: ['generated', '!generated/keep.js', 'src/legacy/*.js']
+      },
+      'generated/keep.js': 'export const   k = {a:1}\n'
+    })
+
+    const git = spawnSync('git', ['init', '-q'], { cwd: root, encoding: 'utf8' })
+
+    expect(git.status, git.stderr).toBe(0)
+
+    const ignore = configIgnores(await loadPolicy(root))
+
+    // generated/ is ignored by git and by the policy, but the policy's "!" reaches into it.
+    expect(unformatted(await runPrettier({ root, ignore, gitignore: false }))).toEqual([
+      'generated/keep.js',
+      'src/legacy/keep.ts',
+      'src/s.js'
+    ])
+  })
+
   it('pass over a skipped file that is named, without an error', async () => {
     const result = await check({ root: fixture(), files: ['generated/g.js', '.changeset/c.md', 'src/s.js'] })
 

@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { check } from '../src/check/check.ts'
 import { exitCode } from '../src/check/result.ts'
 import { changedFiles, changedSince, listFiles, SinceError } from '../src/project/files.ts'
+import { skippedFolders } from '../src/project/ignores.ts'
 import { project, write } from './helpers.ts'
 
 const git = (root: string, ...args: string[]): void => {
@@ -162,5 +163,32 @@ describe('the files git ignores', () => {
     const files = listFiles(ignoring(), { gitignored: true, skip: folder => folder === 'out/skip' })
 
     expect(files.sort()).toEqual(['.gitignore', 'local.js', 'out/gen/b.js', 'src/a.js'])
+  })
+})
+
+describe('the folders a policy ignores, in the walk of what git ignores', () => {
+  it('are entered when a "!" pattern reaches below them, and the others are not', () => {
+    const root = project({
+      '.gitignore': 'out/\n',
+      'src/a.js': 'export const a = 1\n',
+      'out/keep/x.js': 'export const x = 1\n',
+      'out/other/y.js': 'export const y = 1\n',
+      'out/node_modules/pkg/z.js': 'export const z = 1\n'
+    })
+
+    git(root, 'init', '-q', '-b', 'main')
+
+    const skip = skippedFolders(['out', '!out/keep/x.js'])
+
+    expect(skip('out')).toBe(false)
+    expect(skip('out/keep')).toBe(false)
+    expect(skip('out/other')).toBe(true)
+    // A "!" that matches a name at any depth brings back files, not folders.
+    expect(skippedFolders(['out', '!x.js'])('out')).toBe(true)
+    expect(listFiles(root, { gitignored: true, skip }).sort()).toEqual(['.gitignore', 'out/keep/x.js', 'src/a.js'])
+    expect(listFiles(root, { gitignored: true, skip: skippedFolders(['out']) }).sort()).toEqual([
+      '.gitignore',
+      'src/a.js'
+    ])
   })
 })

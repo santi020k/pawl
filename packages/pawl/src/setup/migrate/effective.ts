@@ -399,6 +399,18 @@ export const compareEffective = async ({
 
     return now
   }
+  /**
+   * What a sample should end up with for a rule: what `wantedValue` says, or pawl's own value where
+   * the old config sets nothing for the rule on that file, which is off where pawl sets nothing
+   * either. Nothing for a file pawl does not lint. A level the policy writes for other files must not reach this one, so it is compared too.
+   */
+  const targetValue = (index: number, name: string): Value | undefined => {
+    if (oldValues[index]?.has(name)) return wantedValue(index, name)
+
+    const pawl = before[index]
+
+    return pawl && (pawl.get(name) ?? OFF)
+  }
   const names = [...new Set(oldValues.flatMap(values => [...values.keys()]))].sort()
   let changed: EffectiveResult['changed'] = []
   let sameCount = 0
@@ -425,7 +437,7 @@ export const compareEffective = async ({
     carried = 0
 
     for (const name of names) {
-      const target = oldValues.map((_, index) => (absent.get(name)?.has(index) ? undefined : wantedValue(index, name)))
+      const target = oldValues.map((_, index) => (absent.get(name)?.has(index) ? undefined : targetValue(index, name)))
       const base = before.map(values => values?.get(name) ?? OFF)
       const differs = (index: number): boolean => {
         const wanted = target[index]
@@ -436,7 +448,7 @@ export const compareEffective = async ({
       const differing = samples.flatMap((_, index) => (differs(index) ? [index] : []))
 
       if (differing.length === 0) {
-        if (target.some(value => value && value.level !== 'off')) sameCount += 1
+        if (samples.some((_, index) => oldValues[index]?.has(name) && target[index]?.level !== 'off')) sameCount += 1
 
         continue
       }
@@ -568,14 +580,14 @@ export const compareEffective = async ({
     cannotRun.clear()
 
     for (const [index] of samples.entries()) {
-      for (const name of oldValues[index]?.keys() ?? []) {
-        const value = wantedValue(index, name)
+      for (const name of names) {
+        const value = targetValue(index, name)
         const now = after[index]?.get(name)
 
         if (!value) continue
 
         if (now === undefined) {
-          if (value.level !== 'off') cannotRun.add(name)
+          if (value.level !== 'off' && oldValues[index]?.has(name)) cannotRun.add(name)
 
           continue
         }
@@ -649,12 +661,12 @@ export const compareEffective = async ({
       const name = key.slice(0, key.indexOf('\0'))
       const kind = samples[items[0]?.index ?? 0]?.kind ?? 0
       const ofKind = samples.flatMap((sample, other) =>
-        sample.kind === kind && wantedValue(other, name) && !absent.get(name)?.has(other) ? [other] : []
+        sample.kind === kind && targetValue(other, name) && !absent.get(name)?.has(other) ? [other] : []
       )
       const tally = new Map<string, { value: Value; count: number }>()
 
       for (const other of ofKind) {
-        const value = wantedValue(other, name) as Value
+        const value = targetValue(other, name) as Value
         const id = JSON.stringify(sortedKeys(value))
 
         tally.set(id, { value, count: (tally.get(id)?.count ?? 0) + 1 })

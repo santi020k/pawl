@@ -407,6 +407,58 @@ describe('migrating a config too scoped to replay', { timeout: 120_000 }, () => 
       expect(await resolved(after, file), file).toEqual(await resolved(before, file))
   })
 
+  it('keeps a rule one folder turns on away from files the old config says nothing about it for', async () => {
+    const filler = Array.from({ length: 24 }, () => "{ files: ['**/*.js'], rules: { 'no-debugger': 'error' } }")
+    const root = project({
+      'package.json': { name: 'effective-unnamed', private: true, type: 'module' },
+      'eslint.config.js': `export default [
+  { files: ['src/**/*.js'], rules: { 'no-shadow': 'error' } },
+  ${filler.join(',\n  ')}
+]\n`,
+      'src/a.js': 'export const a = 1\n',
+      'scripts/b.js': 'export const b = 1\n'
+    })
+
+    link(root, { eslint: true })
+
+    const before = new ESLint({ cwd: root })
+    const migration = await planMigrate({ root })
+    const after = await pawlEngine(root, migration.policy)
+
+    expect(migration.effective?.entries).toBeGreaterThan(24)
+    expect(migration.samples).toEqual(expect.arrayContaining(['src/a.js', 'scripts/b.js']))
+    // Pawl leaves no-shadow off, and the old config names it only for src.
+    expect(await level(before, 'scripts/b.js', 'no-shadow')).toBe('off')
+    expect(migration.policy.rules?.['no-shadow']).toBeUndefined()
+    expect(migration.effective?.stricter).not.toContain('no-shadow')
+
+    for (const file of ['src/a.js', 'src/future.js', 'scripts/b.js', 'scripts/future.js'])
+      expect(await level(after, file, 'no-shadow'), file).toBe(await level(before, file, 'no-shadow'))
+  })
+
+  it('still writes a root level where every file the old config names the rule for wants it', async () => {
+    const filler = Array.from({ length: 24 }, () => "{ files: ['**/*.js'], rules: { 'no-debugger': 'error' } }")
+    const root = project({
+      'package.json': { name: 'effective-named-everywhere', private: true, type: 'module' },
+      'eslint.config.js': `export default [
+  { files: ['**/*.js'], rules: { 'no-shadow': 'error' } },
+  ${filler.join(',\n  ')}
+]\n`,
+      'src/a.js': 'export const a = 1\n',
+      'scripts/b.js': 'export const b = 1\n'
+    })
+
+    link(root, { eslint: true })
+
+    const migration = await planMigrate({ root })
+    const after = await pawlEngine(root, migration.policy)
+
+    expect(migration.policy.rules?.['no-shadow']).toBe('error')
+
+    for (const file of ['src/a.js', 'scripts/b.js', 'lib/future.js'])
+      expect(await level(after, file, 'no-shadow'), file).toBe('error')
+  })
+
   it('refuses adoptStandard together with a policy to extend', async () => {
     await expect(planMigrate({ root: fixture(), extends: './company.js', adoptStandard: true })).rejects.toThrow(
       /--adopt-standard/

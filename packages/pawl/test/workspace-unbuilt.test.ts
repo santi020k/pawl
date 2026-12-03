@@ -2607,7 +2607,8 @@ describe('types and type arguments in a .tsx file', () => {
 
   it.each([
     ['a generic function type', 'export type Identity = <T>(value: T) => T\n'],
-    ['a quoted > in type arguments', "declare function Select<T>(props: {}): null\nexport const v = <Select<'>'> />\n"]
+    ['a quoted > in type arguments', "declare function Select<T>(props: {}): null\nexport const v = <Select<'>'> />\n"],
+    ['a generic function return type', 'export function factory(): <T>(value: T) => T { return x => x }\n']
   ])('leave an import after %s to the scan', (_, head) => {
     const root = pair({
       ...core,
@@ -2616,6 +2617,21 @@ describe('types and type arguments in a .tsx file', () => {
     })
 
     expect(both(root)).toEqual(same([['@a/core', ['@a/core']]]))
+  })
+})
+
+describe('JSX after a type alias or a value named type in a .tsx file', () => {
+  it.each([
+    ['a value named type', "const type = 'button'\nexport const kind = type\n"],
+    ['an object type', 'type Props = {}\n']
+  ])('is still JSX after %s, whose text is no import', (_, head) => {
+    const root = pair({
+      'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT },
+      'packages/app/src/a.ts': 'export const a = 1\n',
+      'packages/app/src/view.tsx': `${head}export const view = <div>require('@a/core')</div>\n`
+    })
+
+    expect(both(root)).toEqual(same([]))
   })
 })
 

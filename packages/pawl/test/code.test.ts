@@ -345,3 +345,71 @@ describe('the head of an if or a loop', () => {
     }
   )
 })
+
+describe('return types in a .tsx file', () => {
+  const jsx = (text: string): string => codeOf(text, { jsx: true })
+  const after = "export const load = () => import('@a/core')\n"
+
+  it.each([
+    'export function factory(): <T>(value: T) => T { return x => x }\n',
+    'function factory(): { make: <T>(value: T) => T } { return { make: x => x } }\n',
+    'function factory(): <T>(value: T) => T\n{\n  return x => x\n}\n',
+    'const factory = (seed: number): <T>(value: T) => T => x => x\n',
+    'class Maker {\n  factory(): <T>(value: T) => T {\n    return x => x\n  }\n}\n',
+    'const maker = { factory(): <T>(value: T) => T { return x => x } }\n'
+  ])('have no JSX, and code after them stays: %j', head => {
+    const text = `${head}${after}`
+
+    expect(jsx(text)).toBe(text)
+  })
+
+  it.each([
+    "function view(): string { return '' }\nconst view = <T>require('x')</T>\n",
+    "function view(): View { return <T>require('x')</T> }\n",
+    "const view = ready ? (a) : <T>require('x')</T>\n",
+    "const view = ready ? f(a) : <T>require('x')</T>\n",
+    "const view = a ? b ? c : (d) : <T>require('x')</T>\n"
+  ])('end at the body, and a conditional is no return type: %j', text => {
+    expect(jsx(text)).not.toContain("require('x')")
+  })
+})
+
+describe('the end of a type alias in a .tsx file', () => {
+  const jsx = (text: string): string => codeOf(text, { jsx: true })
+
+  it.each([
+    "const type = 'button'\nconst kind = type\nconst view = <div>require('@a/core')</div>\n",
+    "const kind = type; const view = <div>require('@a/core')</div>\n",
+    "type Props = {}\nconst view = <div>require('@a/core')</div>\n",
+    "type Props = { label: string }\nconst view = <div>require('@a/core')</div>\n",
+    "type List = Array<string>\nconst view = <div>require('@a/core')</div>\n",
+    "type Many =\n  | { a: string }\n  | <T>(v: T) => T\nconst view = <div>require('@a/core')</div>\n",
+    "type Both = { a: string }\n  & { make: <T>(v: T) => T }\nconst view = <div>require('@a/core')</div>\n",
+    "type Pick<T> = T extends string\n  ? <U>(v: U) => U\n  : never\nconst view = <div>require('@a/core')</div>\n"
+  ])('comes before a later declaration, so its JSX is read: %j', text => {
+    const code = jsx(text)
+
+    expect(code).not.toContain("require('@a/core')")
+    expect(code).toHaveLength(text.length)
+  })
+
+  it.each([
+    "type Many =\n  | { a: string }\n  | <T>(v: T) => T\nexport const load = () => import('@a/core')\n",
+    "export type Fn = <T>(v: T) => T\nexport const load = () => import('@a/core')\n",
+    "declare type Fn = <T>(v: T) => T\nexport const load = () => import('@a/core')\n",
+    "run()\ntype Fn = <T>(v: T) => T\nexport const load = () => import('@a/core')\n"
+  ])('goes on over a union, an intersection or a conditional, and a declared alias is one: %j', text => {
+    expect(jsx(text)).toBe(text)
+  })
+
+  it.each(['type A={}\n', 'type A=B\n|', 'type\n', 'type A=', 'function f():<', 'f():{', 'a?(b):<', '(a):b=>'])(
+    'is found in linear time: %j',
+    unit => {
+      const text = unit.repeat(200_000)
+      const started = performance.now()
+
+      expect(codeOf(text, { jsx: true })).toHaveLength(text.length)
+      expect(performance.now() - started).toBeLessThan(2000)
+    }
+  )
+})

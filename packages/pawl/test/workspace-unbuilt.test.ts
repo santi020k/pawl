@@ -1087,6 +1087,38 @@ describe('a check of part of a workspace', () => {
   })
 })
 
+describe('a method named import, require or from', () => {
+  const core = { 'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT } }
+  const scan = (source: string) => {
+    const root = pair({ ...core, 'packages/app/src/a.ts': source })
+
+    return { whole: both(root), narrowed: reachedBoth(root, ['packages/app/src/a.ts']) }
+  }
+  const none = { whole: same([]), narrowed: { fallback: [], typescript: [] } }
+  const reached = {
+    whole: same([['@a/core', ['@a/core']]]),
+    narrowed: { fallback: ['@a/core'], typescript: ['@a/core'] }
+  }
+
+  it.each([
+    ["const registry = { import(name: string) { return name } }\nexport const r = registry.import('@a/core')\n"],
+    [
+      "declare const registry: { import(name: string): string } | undefined\nexport const r = registry?.import('@a/core')\n"
+    ],
+    ["declare const mock: { require(name: string): unknown }\nexport const r = mock. /* c */ require('@a/core')\n"],
+    ["export const letters = Array.from('@a/core')\n"]
+  ])('imports no module: %s', source => {
+    expect(scan(source)).toEqual(none)
+  })
+
+  it.each([
+    ["export const load = () => import('@a/core')\n"],
+    ["import core = require('@a/core')\n\nexport const y = core\n"]
+  ])('leaves a real import() or require() an import: %s', source => {
+    expect(scan(source)).toEqual(reached)
+  })
+})
+
 describe('comments and template literals', () => {
   const unbuiltCore = { 'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT } }
 

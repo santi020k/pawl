@@ -198,6 +198,9 @@ export const codeOf = (
   // character. What a string or template follows decides whether it names a module.
   let last = ''
   let beforeLast = ''
+  // The token before those two: a `.` there makes `import(` or `require(` a method call, as
+  // `registry.import(` or `mock?.require(`, which names no module.
+  let thirdLast = ''
   // A line ends between the last token and the next, in whitespace or a comment: no `++`, `--` or
   // non-null `!` can follow a value across it, as automatic semicolon insertion rules.
   let lineBreak = false
@@ -239,6 +242,7 @@ export const codeOf = (
   // A binding pattern or a definitely assigned name, as `let x!`, was the last token, so a `:` is an annotation.
   let bindingEnds = false
   const token = (value: string): void => {
+    thirdLast = beforeLast
     beforeLast = last
     last = value
     lineBreak = false
@@ -435,10 +439,12 @@ export const codeOf = (
 
     token(char)
   }
-  // Right after `import(` or `require(`, as a module specifier is.
-  const inCall = (): boolean => last === '(' && (beforeLast === 'import' || beforeLast === 'require')
-  // Right after `from`, `import` or one of those calls.
-  const afterSpecifierWord = (): boolean => last === 'from' || last === 'import' || inCall()
+  // Right after `import(` or `require(`, as a module specifier is: not a method of that name, as
+  // `registry.import(`, after a `.` or `?.`.
+  const inCall = (): boolean =>
+    last === '(' && (beforeLast === 'import' || beforeLast === 'require') && thirdLast !== '.'
+  // Right after `from`, `import` or one of those calls, none of them a property, as `Array.from`.
+  const afterSpecifierWord = (): boolean => ((last === 'from' || last === 'import') && beforeLast !== '.') || inCall()
   const skip = (from: number, to: number): void => {
     if (to <= from) return
 

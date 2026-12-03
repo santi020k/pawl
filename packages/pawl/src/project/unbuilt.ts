@@ -1543,6 +1543,20 @@ const modeAfter = (text: string, end: number): Usage | undefined => {
  * search, not a parse: a quoted import in a string also counts. A template literal counts only as
  * what `import(` or `require(` takes, and only without a `${}` part.
  */
+/**
+ * True when the word a match starts with is a property, after a `.` or `?.`, not a keyword or a
+ * call of `require`: a spread's `...` is none.
+ */
+const isMember = (code: string, at: number): boolean => {
+  let index = at - 1
+
+  // Back over the whitespace before the word; `code` has its comments blanked already. Each run is
+  // read once, as it lies between two matches.
+  while (index >= 0 && /\s/.test(code[index] ?? '')) index--
+
+  return code[index] === '.' && code[index - 1] !== '.'
+}
+
 const importsIn = (text: string, code: string): Import[] => {
   const found: Import[] = []
 
@@ -1550,6 +1564,9 @@ const importsIn = (text: string, code: string): Import[] => {
     const specifier = match[4] ?? ''
 
     if (match[3] === '`' && (!match[2] || specifier.includes('${'))) continue
+    // A method or property of that name, as `registry.import('x')`, `mock?.require('x')` or
+    // `Array.from('x')`, names no module.
+    if (isMember(code, match.index)) continue
 
     let usage: Usage = 'static'
 

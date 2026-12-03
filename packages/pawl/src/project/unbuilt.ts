@@ -1242,8 +1242,11 @@ const resolution = (ctx: Context, file: string, specifier: string, usage: Usage,
     copy === undefined && ctx.resolution(config).sourceRedirect ? projectsIn(ctx, config, workspace.dir) : []
   // A type reference is resolved without `paths`: only the selected package's own type entry counts.
   const rules = reference === undefined ? ctx.resolution(config) : { ...ctx.resolution(config), paths: {} }
-  // TypeScript reads paths first, so a copy only decides an import that paths does not map.
-  const fromCopy = copy !== undefined && pathTargets(rules.paths, specifier).length === 0
+  // TypeScript reads paths first, so a copy only decides an import that no `paths` target resolves:
+  // a pattern that matches but leads to no file passes the import on to node_modules.
+  const fromCopy =
+    copy !== undefined &&
+    !pathTargets(rules.paths, specifier).some(target => fileAt(resolve(rules.pathsBase, target), rules) !== undefined)
   const failed: Answer = fromCopy ? { ok: false, installedCopy: true } : { ok: false }
   const byRules = (): Answer => {
     const found = resolvesByRules(ctx, read, name, specifier, rules, kind, esm, projects)

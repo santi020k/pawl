@@ -566,6 +566,25 @@ describe('the answer for an import', () => {
     })
   })
 
+  // A paths pattern that matches every bare name, whose target for @a/core/feature is no file.
+  const catchAll = { compilerOptions: { module: 'nodenext', paths: { '*': ['./src/*'] } } }
+
+  it('is no build either when a paths pattern matches the subpath but leads to no file', () => {
+    const root = feature()
+
+    write(root, { 'packages/app/tsconfig.json': catchAll })
+
+    expect(both(root)).toEqual(same([]))
+  })
+
+  it('is the build of that subpath through the same paths pattern, for an importer linked to the workspace', () => {
+    const root = feature({ 'packages/other/node_modules/@a/core': 'packages/core' })
+
+    write(root, { 'packages/other/tsconfig.json': catchAll })
+
+    expect(both(root, [...PACKAGES, 'packages/other'])).toEqual(same([['@a/core', ['@a/core/feature']]]))
+  })
+
   it('reads the workspace package for an importer the install links to it', () => {
     const root = published({ ...publishedBuild, ...other }, { 'packages/other/node_modules/@a/core': 'packages/core' })
 

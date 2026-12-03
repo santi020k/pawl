@@ -3,7 +3,7 @@
 import { dirname } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { canonicalName, getRule } from '../../catalog/rules.ts'
-import type { OverrideInput } from '../../types.ts'
+import type { Level, OverrideInput } from '../../types.ts'
 import { isRecord, sameJson } from '../../utils/json.ts'
 import { plural } from '../../utils/text.ts'
 import {
@@ -317,6 +317,17 @@ export const readMigrationScopes = async (
 
     const realIgnores = skipped.filter(pattern => !isVirtual(pattern))
     const looser: string[] = []
+    /** The strictest level an earlier entry gives a rule on any of these files. */
+    const levelBefore = (name: string, scope: string[] | undefined): Level =>
+      blocks.reduce<Level>((strictest, block) => {
+        if (scope !== undefined && block.files !== undefined && disjoint(block.files, scope)) return strictest
+
+        return Object.entries(block.rules).reduce<Level>(
+          (level, [raw, value]) =>
+            policyName(raw) === policyName(name) && rank(toLevel(value)) > rank(level) ? toLevel(value) : level,
+          strictest
+        )
+      }, 'off')
 
     for (const [name, value] of Object.entries(ownRules)) {
       const formatting = isFormatting(name, context, core) || IMPORT_SORTING.has(name)
@@ -329,8 +340,10 @@ export const readMigrationScopes = async (
 
       if (formatting) continue
 
-      // Still replayed in order, so the sampled files cannot carry the looser level everywhere.
-      if (realIgnores.length > 0 && toLevel(value) !== 'error') {
+      // An override cannot skip the ignored files, so it covers them too. That is fine where the
+      // entry raises the level, as from off to warn; where it lowers what an earlier entry set for
+      // some of its files, it is left out, so no file gets looser. Still replayed in order.
+      if (realIgnores.length > 0 && rank(toLevel(value)) < rank(levelBefore(name, files))) {
         looser.push(name)
         names.add(policyName(name))
 

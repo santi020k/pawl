@@ -168,6 +168,25 @@ describe('migration preserves ESLint file scopes', { timeout: 60_000 }, () => {
     expect(migration.leftOut.join('\n')).not.toContain('changed only their level')
   })
 
+  it('keeps a level an entry with local ignores raises, and leaves out one it lowers', async () => {
+    const { before, after, migration } = await migrate(
+      fixture(
+        `export default [
+  { rules: { 'no-debugger': 'error' } },
+  { files: ['src/**/*.js'], ignores: ['src/generated/**'], rules: { 'no-console': 'warn', 'no-debugger': 'warn' } }
+]\n`,
+        { 'src/generated/out.js': 'export const out = 1\n' }
+      )
+    )
+
+    expect(await resolvedRule(before, 'src/index.js', 'no-console')).toEqual(expect.arrayContaining([1]))
+    await expectSame(before, after, ['src/index.js', 'src/future.js', 'lib/other.js'], ['no-console'])
+    // The ignored files get the raised level too; the lowered one is left out, so none is looser.
+    expect(await resolvedRule(after, 'src/generated/out.js', 'no-console')).toEqual(expect.arrayContaining([1]))
+    expect(await resolvedRule(after, 'src/index.js', 'no-debugger')).toEqual(expect.arrayContaining([2]))
+    expect(migration.leftOut.join('\n')).toContain('looser ones (no-debugger)')
+  })
+
   it('treats an ignored dot folder as real files, not code blocks inside other files', async () => {
     const { before, after, migration } = await migrate(
       fixture(

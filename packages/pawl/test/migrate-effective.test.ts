@@ -485,6 +485,35 @@ describe('migrating a config too scoped to replay', { timeout: 120_000 }, () => 
       expect(await level(after, file, 'no-alert'), file).toBe(await level(before, file, 'no-alert'))
   })
 
+  it('makes up a file for each alternative of a brace pattern no sample is in', async () => {
+    const filler = Array.from({ length: 24 }, () => "{ files: ['**/*.js'], rules: { 'no-debugger': 'error' } }")
+    const root = project({
+      'package.json': { name: 'effective-braces', private: true, type: 'module' },
+      'eslint.config.js': `export default [
+  { rules: { 'no-alert': 'error' } },
+  { files: ['{future,legacy,src}/**/*.js'], rules: { 'no-alert': 'off' } },
+  ${filler.join(',\n  ')}
+]\n`,
+      'src/index.js': 'export const value = 1\n',
+      'lib/index.js': 'export const lib = 1\n'
+    })
+
+    link(root, { eslint: true })
+
+    const before = new ESLint({ cwd: root })
+    const migration = await planMigrate({ root })
+    const after = await pawlEngine(root, migration.policy)
+
+    expect(migration.effective?.entries).toBeGreaterThan(24)
+    // src has a real sample; the other two alternatives get one each.
+    expect(migration.samples).toEqual(expect.arrayContaining(['future/x.js', 'legacy/x.js']))
+    expect(migration.leftOut.join('\n')).not.toContain('matched no sampled file')
+    expect(await level(before, 'legacy/a.js', 'no-alert')).toBe('off')
+
+    for (const file of ['src/index.js', 'lib/index.js', 'future/a.js', 'legacy/a.js', 'legacy/deep/b.js'])
+      expect(await level(after, file, 'no-alert'), file).toBe(await level(before, file, 'no-alert'))
+  })
+
   it('makes up no file for a scope the old config ignores, and lists one no file can stand for', async () => {
     const filler = Array.from({ length: 24 }, () => "{ files: ['**/*.js'], rules: { 'no-debugger': 'error' } }")
     const root = project({

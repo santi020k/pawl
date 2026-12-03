@@ -590,7 +590,7 @@ export const planMigrate = async ({
 
     const reader = new eslint.Reader({ cwd: root })
     const folders = projectFolders(root, detection, files)
-    const groups = await pickGroupSamples(root, folders, readsFile(reader))
+    const groups = await pickGroupSamples(root, folders, readsFile(reader), files)
     // A scope no sampled file is in, such as one for files that do not exist yet, is compared on a
     // made-up file, so what it sets is kept for the files it will have.
     const standIns = await standInSamples(files, folders, groups.samples, readsFile(reader))

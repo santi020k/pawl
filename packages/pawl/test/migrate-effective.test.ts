@@ -485,6 +485,75 @@ describe('migrating a config too scoped to replay', { timeout: 120_000 }, () => 
       expect(await level(after, file, 'no-alert'), file).toBe(await level(before, file, 'no-alert'))
   })
 
+  it('samples a scope apart from the neighbours of its folder and kind, so it does not reach them', async () => {
+    const filler = Array.from({ length: 24 }, () => "{ files: ['**/*.js'], rules: { 'no-debugger': 'error' } }")
+    const root = project({
+      'package.json': { name: 'effective-scope-neighbours', private: true, type: 'module' },
+      'eslint.config.js': `export default [
+  { rules: { 'no-console': 'error' } },
+  { files: ['src/generated/**/*.js'], rules: { 'no-console': 'off' } },
+  ${filler.join(',\n  ')}
+]\n`,
+      // Listed first, so it would take the only sample of src's JavaScript files.
+      'src/generated/a.js': 'export const a = 1\n',
+      'src/index.js': 'export const value = 1\n'
+    })
+
+    link(root, { eslint: true })
+
+    const before = new ESLint({ cwd: root })
+    const migration = await planMigrate({ root })
+    const after = await pawlEngine(root, migration.policy)
+
+    expect(migration.effective?.entries).toBeGreaterThan(24)
+    expect(migration.samples).toEqual(expect.arrayContaining(['src/generated/a.js', 'src/index.js']))
+    expect(await level(before, 'src/index.js', 'no-console')).toBe('error')
+
+    for (const file of [
+      'src/index.js',
+      'src/future.js',
+      'src/generated/a.js',
+      'src/generated/deep/b.js',
+      'lib/other.js'
+    ])
+      expect(await level(after, file, 'no-console'), file).toBe(await level(before, file, 'no-console'))
+  })
+
+  it('names a scope for every folder from the folder of the sample it was found in', async () => {
+    const filler = Array.from({ length: 24 }, () => "{ files: ['**/*.js'], rules: { 'no-debugger': 'error' } }")
+    const root = project({
+      'package.json': { name: 'effective-scope-everywhere', private: true, type: 'module' },
+      'eslint.config.js': `export default [
+  { rules: { 'no-console': 'error' } },
+  { files: ['**/generated/**/*.js'], rules: { 'no-console': 'off' } },
+  { files: ['lib/**/*.js'], rules: { 'no-console': 'warn' } },
+  ${filler.join(',\n  ')}
+]\n`,
+      'src/generated/a.js': 'export const a = 1\n',
+      'src/index.js': 'export const value = 1\n',
+      'lib/generated/b.js': 'export const b = 1\n',
+      'lib/index.js': 'export const lib = 1\n'
+    })
+
+    link(root, { eslint: true })
+
+    const before = new ESLint({ cwd: root })
+    const migration = await planMigrate({ root })
+    const after = await pawlEngine(root, migration.policy)
+
+    // The generated scope of src does not reach lib, which sets its own level first.
+    expect(JSON.stringify(migration.policy.overrides)).not.toContain('"**/generated/**/*.js"')
+
+    for (const file of [
+      'src/index.js',
+      'src/generated/a.js',
+      'src/generated/c.js',
+      'lib/index.js',
+      'lib/generated/b.js'
+    ])
+      expect(await level(after, file, 'no-console'), file).toBe(await level(before, file, 'no-console'))
+  })
+
   it('makes up a file for each alternative of a brace pattern no sample is in', async () => {
     const filler = Array.from({ length: 24 }, () => "{ files: ['**/*.js'], rules: { 'no-debugger': 'error' } }")
     const root = project({

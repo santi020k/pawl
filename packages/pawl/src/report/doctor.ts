@@ -223,7 +223,11 @@ const readsTypes = (config: readonly Record<string, unknown>[]): boolean => {
 const defaultProjectHints = async (project: Project, typed: boolean): Promise<string[]> => {
   if (!typed) return []
 
-  const { allow, untyped } = splitDefaultProject(await outsideTsconfig(project.root))
+  const { root, policy, detection } = project
+  const { allow, untyped, undecided } = splitDefaultProject(
+    await outsideTsconfig(root),
+    ignoreMatcher(root, policy, detection.ignores)
+  )
   const hints: string[] = []
 
   if (allow.length > 0)
@@ -234,6 +238,11 @@ const defaultProjectHints = async (project: Project, typed: boolean): Promise<st
   if (untyped.length > 0)
     hints.push(
       `${untyped.join(', ')} ${untyped.length === 1 ? 'is' : 'are'} in no tsconfig, past the ${DEFAULT_PROJECT_LIMIT} files typescript-eslint's default project takes, so ESLint lints ${untyped.length === 1 ? 'it' : 'them'} without type-aware rules. Add ${untyped.length === 1 ? 'it' : 'them'} to a tsconfig.`
+    )
+
+  if (undecided.length > 0)
+    hints.push(
+      `${undecided.join(', ')} ${undecided.length === 1 ? 'is' : 'are'} in no tsconfig's include, and the program is too large for pawl to follow its imports to tell whether one takes ${undecided.length === 1 ? 'it' : 'them'} in, so ESLint lints ${undecided.length === 1 ? 'it' : 'them'} without type-aware rules. Add ${undecided.length === 1 ? 'it' : 'them'} to a tsconfig, such as a tsconfig.node.json the root tsconfig references.`
     )
 
   return hints

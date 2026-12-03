@@ -309,7 +309,7 @@ interface Build {
   packRules: Map<string, Rules>
   packBlocks: PackBlock[]
   needsTypes: boolean
-  /** Root config files no tsconfig includes, past the default project's limit, linted without types. */
+  /** Root config files no tsconfig includes past the default project's limit, or pawl could not place: linted untyped. */
   untypedRootConfigs: string[]
   coveredByBiome: string[]
   notEnforced: EslintPlan['notEnforced']
@@ -592,13 +592,17 @@ const baseConfigs = async (build: Build): Promise<FlatConfig[]> => {
   })
 
   if (tseslint) {
-    // Root config files no tsconfig includes go to typescript-eslint's default project, up to its limit.
-    const { allow, untyped } = splitDefaultProject(
-      build.needsTypes ? await outsideTsconfig(root, options.pluginRoots) : []
-    )
+    // Root config files no tsconfig includes go to typescript-eslint's default project, up to its
+    // limit. The ones ESLint ignores take no place; the ones pawl cannot place are linted untyped.
+    const { allow, untyped, undecided } = build.needsTypes
+      ? splitDefaultProject(
+          await outsideTsconfig(root, options.pluginRoots),
+          makeIgnore(allIgnores(root, policy, options.ignores))
+        )
+      : { allow: [], untyped: [], undecided: [] }
     const projectService = allow.length > 0 ? { allowDefaultProject: allow } : true
 
-    build.untypedRootConfigs = untyped
+    build.untypedRootConfigs = [...untyped, ...undecided]
     config.push({
       name: 'pawl/typescript',
       files: TS_FILES,

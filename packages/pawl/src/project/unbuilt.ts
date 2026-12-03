@@ -1167,6 +1167,24 @@ interface Copy {
 }
 
 /**
+ * True when an import of a workspace package in a file can be a self-reference, which TypeScript
+ * resolves through the package's own `exports` before it looks in node_modules: the nearest
+ * package.json to the file is the package's own, the package has `exports`, and the file's
+ * resolution reads them.
+ */
+const selfReference = (ctx: Context, file: string, workspace: Workspace): boolean => {
+  if (exportsOf(workspace.manifest) === undefined) return false
+  if (!ctx.resolution(ctx.config(join(ctx.root, file))).packageExports) return false
+
+  for (let dir = toPosix(dirname(file)); ; dir = toPosix(dirname(dir))) {
+    const folder = dir === '.' ? '' : dir
+
+    if (ctx.manifest(folder) !== undefined) return folder === workspace.dir
+    if (folder === '') return false
+  }
+}
+
+/**
  * The copies of a workspace package an import in a file can find, in the order TypeScript tries
  * them: the package in each node_modules folder from the file's folder up, as a published version
  * an install put there or a link to the workspace folder. Empty when none is installed.
@@ -1246,7 +1264,13 @@ const resolution = (ctx: Context, file: string, specifier: string, usage: Usage,
   // node_modules or links to the workspace folder: it reads the first that leads to types. Without
   // any, the workspace package itself, as for an import of a package from its own files.
   const installed = installedCopies(ctx, file, name, workspace)
-  const copies = installed.length > 0 ? installed : [{ package: workspace, own: true }]
+  // A file of the package that names it by its own name reads it through its own `exports` first,
+  // as TypeScript resolves a self-reference before node_modules, wherever an install put other copies.
+  const self = selfReference(ctx, file, workspace) ? [{ package: workspace, own: true }] : []
+  const copies =
+    installed.length > 0
+      ? [...self, ...installed.filter(copy => !(self.length > 0 && copy.own))]
+      : [{ package: workspace, own: true }]
   // Unless the tsconfig turns the redirect off, a referenced project's source stands for its declarations.
   const projects =
     copies.some(copy => copy.own) && ctx.resolution(config).sourceRedirect ? projectsIn(ctx, config, workspace.dir) : []

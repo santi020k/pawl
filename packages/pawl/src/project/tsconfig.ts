@@ -31,6 +31,8 @@ export interface Resolution {
   sourceRedirect: boolean
   /** The `moduleSuffixes` TypeScript tries before each extension, `['']` by default. */
   moduleSuffixes: string[]
+  /** The project's TypeScript version, which picks a package's `typesVersions` range. */
+  version: string
   /** Whether TypeScript reads `exports` (`resolvePackageJsonExports`), and `imports` (`resolvePackageJsonImports`). */
   packageExports: boolean
   packageImports: boolean
@@ -251,9 +253,10 @@ export const resolutionKind = (moduleResolution: unknown, module: unknown, major
 /**
  * A tsconfig's `customConditions`, `paths` and `baseUrl`, and its resolution, with those of every
  * file it extends, by path or by package. `paths` targets are relative to the effective `baseUrl`,
- * or else to the file that sets `paths`. `major` is the project's TypeScript major version.
+ * or else to the file that sets `paths`. `version` is the project's TypeScript version.
  */
-export const configResolution = (file: string, cache: ConfigCache, major: number): Resolution => {
+export const configResolution = (file: string, cache: ConfigCache, version: string): Resolution => {
+  const major = Number.parseInt(version, 10) || 7
   let conditions: unknown = []
   let moduleResolution: unknown
   let module: unknown
@@ -303,6 +306,7 @@ export const configResolution = (file: string, cache: ConfigCache, major: number
     rootDirs,
     sourceRedirect: !disableRedirect,
     moduleSuffixes: moduleSuffixes.length > 0 ? moduleSuffixes : [''],
+    version,
     // The old resolution reads neither and Node resolution always both. As in TypeScript 6, only
     // bundler resolution lets `resolvePackageJsonExports` and `resolvePackageJsonImports` turn them off.
     packageExports: kind === 'node16' || (kind === 'bundler' && packageExports !== false),

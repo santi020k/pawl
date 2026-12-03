@@ -371,9 +371,12 @@ const isFile = (path: string): boolean => {
   }
 }
 
+/** What a file lookup needs from a tsconfig: its `moduleSuffixes`, and the TypeScript version for `typesVersions`. */
+type Lookup = Pick<Resolution, 'moduleSuffixes' | 'version'>
+
 /** The file TypeScript reads for a path: the first of `candidatesOf` that exists. */
-const fileAt = (path: string, suffixes?: readonly string[], depth = 0): string | undefined => {
-  const candidates = candidatesOf(path, suffixes)
+const fileAt = (path: string, lookup?: Lookup, depth = 0): string | undefined => {
+  const candidates = candidatesOf(path, lookup?.moduleSuffixes)
   const written = WRITTEN.exec(path)?.[0] ?? ''
 
   if (written !== '') return candidates.find(isFile)
@@ -384,7 +387,7 @@ const fileAt = (path: string, suffixes?: readonly string[], depth = 0): string |
 
   if (found !== undefined) return found
 
-  const folder = folderEntry(path, suffixes, depth)
+  const folder = folderEntry(path, lookup, depth)
 
   if (folder !== undefined) return folder.file
 
@@ -403,7 +406,7 @@ const MAX_FOLDER_DEPTH = 4
  */
 const folderEntry = (
   folder: string,
-  suffixes: readonly string[] | undefined,
+  lookup: Lookup | undefined,
   depth: number
 ): { file: string | undefined } | undefined => {
   if (depth >= MAX_FOLDER_DEPTH) return undefined
@@ -412,29 +415,29 @@ const folderEntry = (
 
   if (!isRecord(manifest)) return undefined
 
-  const mapped = typesVersionsTargets(manifest, '.', ASSUMED_TYPESCRIPT)
+  const mapped = typesVersionsTargets(manifest, '.', lookup?.version ?? ASSUMED_TYPESCRIPT)
 
   if (mapped !== undefined)
-    return { file: mapped.map(target => fileAt(resolve(folder, target), suffixes, depth + 1)).find(Boolean) }
+    return { file: mapped.map(target => fileAt(resolve(folder, target), lookup, depth + 1)).find(Boolean) }
 
   const entry = [manifest.typings, manifest.types, manifest.main].find(
     (field): field is string => typeof field === 'string'
   )
-  const file = entry === undefined ? undefined : fileAt(resolve(folder, entry), suffixes, depth + 1)
+  const file = entry === undefined ? undefined : fileAt(resolve(folder, entry), lookup, depth + 1)
 
   return file === undefined ? undefined : { file }
 }
 
 /** The source or declaration file TypeScript reads for a path, when the file it reads is one. */
-const typesAt = (path: string, suffixes?: readonly string[]): string | undefined => {
-  const found = fileAt(path, suffixes)
+const typesAt = (path: string, lookup?: Lookup): string | undefined => {
+  const found = fileAt(path, lookup)
 
   return found !== undefined && SOURCE.test(found) ? found : undefined
 }
 
 /** The file TypeScript reads for a path, when it is JavaScript, which has no types of its own. */
-const javascriptAt = (path: string, suffixes?: readonly string[]): string | undefined => {
-  const found = fileAt(path, suffixes)
+const javascriptAt = (path: string, lookup?: Lookup): string | undefined => {
+  const found = fileAt(path, lookup)
 
   return found !== undefined && JAVASCRIPT.test(found) ? found : undefined
 }
@@ -741,7 +744,7 @@ const context = (root: string, packages: readonly string[], ts: TypeScriptResolv
 
     return parent === dir ? undefined : packageType(parent)
   })
-  const resolution = memo(config => configResolution(config, configs, major))
+  const resolution = memo(config => configResolution(config, configs, version))
   const owner = memo(file => ownerConfig(root, file, configs))
   const relatives = new Map<string, { file: string | undefined }>()
   const canonicalRoot = canonicalPath(root)
@@ -955,7 +958,7 @@ const resolvesByRules = (
   projects: readonly ReferencedProject[]
 ): string | undefined => {
   const aliased = pathTargets(resolution.paths, specifier)
-    .map(target => typesAt(resolve(resolution.pathsBase, target), resolution.moduleSuffixes))
+    .map(target => typesAt(resolve(resolution.pathsBase, target), resolution))
     .find(target => target !== undefined)
 
   if (aliased !== undefined) return aliased
@@ -970,12 +973,10 @@ const resolvesByRules = (
 
     const full = join(ctx.root, workspace.dir, path)
 
-    const suffixes = resolution.moduleSuffixes
-
     return (
-      typesAt(full, suffixes) ??
+      typesAt(full, resolution) ??
       redirectedSource(full, projects) ??
-      (declared ? undefined : javascriptAt(full, suffixes))
+      (declared ? undefined : javascriptAt(full, resolution))
     )
   }
   const first = (targets: readonly string[]): string | undefined =>
@@ -1441,9 +1442,9 @@ const readCode = (ctx: Context, file: string): { text: string; code: string } | 
  * location, the longest when several do. Absolute. Undefined when there is none.
  */
 const relativeByRules = (path: string, specifier: string, resolution: Resolution): string | undefined => {
-  const { rootDirs, moduleSuffixes } = resolution
+  const { rootDirs } = resolution
   const candidate = resolve(dirname(path), specifier)
-  const found = fileAt(candidate, moduleSuffixes)
+  const found = fileAt(candidate, resolution)
 
   if (found !== undefined || rootDirs.length === 0) return found
 
@@ -1457,7 +1458,7 @@ const relativeByRules = (path: string, specifier: string, resolution: Resolution
 
   return rootDirs
     .filter(root => root !== holder)
-    .map(root => fileAt(join(root, below), moduleSuffixes))
+    .map(root => fileAt(join(root, below), resolution))
     .find(next => next !== undefined)
 }
 
@@ -1471,7 +1472,7 @@ const pathsFile = (ctx: Context, file: string, specifier: string): string | unde
   const resolution = ctx.resolution(ctx.config(join(ctx.root, file)))
 
   const aliased = pathTargets(resolution.paths, specifier)
-    .map(path => fileAt(resolve(resolution.pathsBase, path), resolution.moduleSuffixes))
+    .map(path => fileAt(resolve(resolution.pathsBase, path), resolution))
     .find(found => found !== undefined)
 
   // Then `baseUrl`, which TypeScript also reads before node_modules.
@@ -1480,7 +1481,7 @@ const pathsFile = (ctx: Context, file: string, specifier: string): string | unde
 
 /** The file TypeScript finds for a bare name below the tsconfig's `baseUrl`, when one is set. */
 const baseUrlFile = (resolution: Resolution, specifier: string): string | undefined =>
-  resolution.baseUrl === undefined ? undefined : fileAt(join(resolution.baseUrl, specifier), resolution.moduleSuffixes)
+  resolution.baseUrl === undefined ? undefined : fileAt(join(resolution.baseUrl, specifier), resolution)
 
 /** The type roots of a tsconfig: its `typeRoots`, else each `node_modules/@types` from its folder up. */
 const typeRootsOf = (config: string, resolution: Resolution): string[] =>
@@ -1599,7 +1600,7 @@ const typeReferencePackage = (
     // type package that is no workspace package is read through its own entry, as a folder is.
     return selection(
       holding(candidate, true) ?? (ctx.byName.has(typesName) ? typesName : undefined),
-      fileAt(candidate, resolution.moduleSuffixes)
+      fileAt(candidate, resolution)
     )
   }
 
@@ -1929,16 +1930,16 @@ const importsTargets = (
   ctx: Context,
   file: string,
   { specifier, usage }: Import
-): { folder: string; targets: string[]; suffixes: readonly string[] } => {
+): { folder: string; targets: string[]; lookup?: Lookup } => {
   const found = importsEntry(ctx, file, specifier)
 
-  if (found === undefined) return { folder: '', targets: [], suffixes: [''] }
+  if (found === undefined) return { folder: '', targets: [] }
 
   const config = ctx.config(join(ctx.root, file))
   const parsed = ctx.parsed(config)
 
   // `resolvePackageJsonImports: false` turns `#` imports off.
-  if (!ctx.resolution(config).packageImports) return { folder: '', targets: [], suffixes: [''] }
+  if (!ctx.resolution(config).packageImports) return { folder: '', targets: [] }
 
   const esm = isEsm(ctx, parsed, join(ctx.root, file), usage)
   const match = found.entry.match
@@ -1947,7 +1948,7 @@ const importsTargets = (
   return {
     folder: found.folder,
     targets: targets.map(target => (match === undefined ? target : target.replaceAll('*', match))),
-    suffixes: ctx.resolution(config).moduleSuffixes
+    lookup: ctx.resolution(config)
   }
 }
 
@@ -1958,13 +1959,13 @@ const importsTargets = (
  * built yet. Undefined when it maps to a file, or to nothing.
  */
 const importsPackage = (ctx: Context, file: string, imported: Import): string | undefined => {
-  const { folder, targets, suffixes } = importsTargets(ctx, file, imported)
+  const { folder, targets, lookup } = importsTargets(ctx, file, imported)
   let fallback: string | undefined
 
   // As TypeScript does, a target that resolves to nothing passes to the next one.
   for (const target of targets) {
     if (target.startsWith('./')) {
-      if (fileAt(join(ctx.root, folder, target), suffixes) !== undefined) return undefined
+      if (fileAt(join(ctx.root, folder, target), lookup) !== undefined) return undefined
 
       continue
     }
@@ -1997,11 +1998,11 @@ const subpathImport = (
   usage: Usage,
   canonicalRoot: string
 ): string | undefined => {
-  const { folder, targets, suffixes } = importsTargets(ctx, file, { specifier, usage })
+  const { folder, targets, lookup } = importsTargets(ctx, file, { specifier, usage })
 
   // The first target that leads to a source file in the repo, as TypeScript tries them in turn.
   for (const target of targets) {
-    const source = target.startsWith('./') ? fileAt(join(ctx.root, folder, target), suffixes) : undefined
+    const source = target.startsWith('./') ? fileAt(join(ctx.root, folder, target), lookup) : undefined
     const found = source === undefined ? undefined : repoFile(canonicalRoot, source)
 
     if (found !== undefined) return found
@@ -2062,7 +2063,7 @@ const aliasFollower = (
 
     for (const source of [
       ...pathTargets(resolution.paths, specifier).map(target =>
-        fileAt(resolve(resolution.pathsBase, target), resolution.moduleSuffixes)
+        fileAt(resolve(resolution.pathsBase, target), resolution)
       ),
       baseUrlFile(resolution, specifier)
     ]) {

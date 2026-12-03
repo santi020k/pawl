@@ -67,6 +67,28 @@ Work for the next version can start before the current one is out: create its `r
 
 The workflow publishes only what is missing, so a failed run is fixed with "Re-run failed jobs" on that same run, which keeps the release commit. Do not merge anything else into `main` until the release run is green; the workflow refuses to release a later commit that carries new changesets. A published version or tag is never replaced: fix a bad release with a new version. To roll back, deprecate the version with `npm deprecate` and release a fix.
 
+### What a release keeps
+
+From 0.8.0 on, a release adds and fixes only: it keeps what the last release promised, as the [versioning page](apps/docs/src/content/docs/reference/versioning.md) describes. Only a major release from 1.0 on, such as 1.4.0 to 2.0.0, may break it, so 0.8.0, 0.9.0 and 1.0.0 may not. CI checks every pull request with the contract guard, and you can run it yourself:
+
+```sh
+node scripts/release.ts contract                              # against the last release
+node scripts/release.ts contract release/v0.7.0               # against any ref
+node scripts/release.ts contract --release release/v2.0.0     # for the release a branch goes into
+```
+
+It compares the working tree with the newest `v<major>.<minor>.<patch>` tag at or before the version being released. That version is the one of the release branch the pull request goes into, or is, and otherwise the one in `packages/pawl/package.json`. It needs the tags: run `git fetch --tags` when it cannot find the last release. It fails, and lists every problem, when:
+
+- The standard gets stricter: a rule turns on or rises from `off` to `warn` to `error`, in the default standard or under `strict: true`; a new rule, including one of pawl's own scans, does not start off in both; or a rule name, an alias or a pack that a policy can name is gone. Each version's own code works out its levels, so nursery rules, technology tags and guards count as the check sees them. A new guard is only a note: a minor release may add what a library retired, and its notes must name it.
+- `@santi020k/pawl-policy` turns a rule on, raises a level, raises one for the files of an override, or locks a rule. Both versions of the policy are read by the working tree's pawl, so only the policy's own changes count.
+- An export of `@santi020k/pawl` in `packages/pawl/api.md` is gone, or is now exported as a type only. A declaration that changed is a note to check by hand.
+- A key or an allowed value of `pawl.config.schema.json` or `pawl.baseline.schema.json` is gone, or a key became required.
+- `CHECK_REPORT_VERSION` changed, the `engines.node` floor of a package rose, or a command, a flag, a one-letter flag or a `--format` value is gone.
+
+For a major release from 1.0 on, it lists the same changes and passes: name each one in the release notes and in the [upgrade guide](apps/docs/src/content/docs/guide/upgrade.md).
+
+A release pull request also runs every pack against its plugin at the oldest version the pack's range allows, the floors the versioning page promises: `pnpm --filter @santi020k/pawl run build`, then `node scripts/check-pack-plugins.ts floor`. The newest plugin versions stay in the weekly engine canary.
+
 ### Plugin stores at v1
 
 Publish the Pawl agent plugin to the Claude and Codex stores as part of the Pawl v1.0.0 launch. The v0.5.0 release includes the shared skill, platform manifests and local marketplace installation; store submission and publication are deferred to v1.
@@ -97,7 +119,7 @@ npm trusted publishing cannot create a package, so a new package gets a placehol
 
 If a Release run stops because a package is not on npm, do steps 1 and 2 for it, then choose "Re-run failed jobs" on that run.
 
-The `npm` and `docs-production` environments on GitHub allow only the `main` branch; `docs-production` holds the Cloudflare secrets described in [apps/docs/README.md](apps/docs/README.md#deploy). Protect `main` so that it takes pull requests only and requires the CI checks.
+The `npm` and `docs-production` environments on GitHub allow only the `main` branch; `docs-production` holds the Cloudflare secrets described in [apps/docs/README.md](apps/docs/README.md#deploy). Protect `main` so that it takes pull requests only and requires the CI checks: Required checks (Node 22) and (Node 24), Language tools (macOS), Windows and Pack plugins (floor), the list `REQUIRED_CHECKS` in `release.yml` keeps.
 
 ### The changelog page
 

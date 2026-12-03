@@ -2386,6 +2386,64 @@ describe('copies of a package in node_modules folders further up', () => {
   })
 })
 
+describe('a package that imports itself by its own name', () => {
+  const PACKAGES_HERE = ['packages/core', 'packages/util', 'packages/app']
+  const ignored = makeIgnore(['**/dist/**'])
+  // @a/core@2's tests import @a/core; its built declaration re-exports the unbuilt @a/util, and an
+  // independent, built @a/core@1 is installed at the root, which packages/app finds.
+  const root = (): string =>
+    pair(
+      {
+        'packages/util/package.json': { name: '@a/util', type: 'module', exports: TYPED_EXPORT },
+        'packages/core/package.json': {
+          name: '@a/core',
+          version: '2.0.0',
+          type: 'module',
+          exports: TYPED_EXPORT,
+          dependencies: { '@a/util': 'workspace:*' }
+        },
+        'packages/core/src/index.ts': "export * from '@a/util'\n",
+        'packages/core/dist/index.d.ts': "export * from '@a/util'\n",
+        'packages/core/test/index.test.ts': "import { x } from '@a/core'\n\nexport const y = x\n",
+        'packages/app/package.json': { name: 'app', type: 'module', dependencies: { '@a/core': '^1.0.0' } },
+        'node_modules/@a/core/package.json': {
+          name: '@a/core',
+          version: '1.0.0',
+          type: 'module',
+          exports: TYPED_EXPORT
+        },
+        'node_modules/@a/core/dist/index.d.ts': 'export declare const x: number\n'
+      },
+      UTIL_LINKED
+    )
+  const run = (files: readonly string[]) => {
+    const at = root()
+    const scan = (typescript: null | undefined) => {
+      const whole = unbuiltWorkspacePackages(at, PACKAGES_HERE, typescript, undefined, { ignored })
+      const narrowed = importedBy(at, files, whole, PACKAGES_HERE, undefined, typescript, { ignored })
+
+      return { whole: summary(whole), narrowed: narrowed.map(entry => entry.name) }
+    }
+    const fallback = scan(null)
+
+    linkTypescript(at)
+
+    return { fallback, typescript: scan(undefined) }
+  }
+
+  it('reads its own declaration through its exports, before the copy an install put above it', () => {
+    const expected = { whole: [['@a/util', ['@a/util']]], narrowed: ['@a/util'] }
+
+    expect(run(['packages/core/test/index.test.ts'])).toEqual({ fallback: expected, typescript: expected })
+  })
+
+  it('leaves a file of another package to the installed copy', () => {
+    const expected = { whole: [['@a/util', ['@a/util']]], narrowed: [] }
+
+    expect(run(['packages/app/src/a.ts'])).toEqual({ fallback: expected, typescript: expected })
+  })
+})
+
 describe('a package a tsconfig loads through types', () => {
   it('is imported by every file under that tsconfig, in both scans', () => {
     const root = pair({

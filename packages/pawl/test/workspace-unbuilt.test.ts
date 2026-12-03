@@ -439,6 +439,33 @@ describe('the tsconfig that owns a file', () => {
   })
 })
 
+describe('a jsconfig.json', () => {
+  const core = { 'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT } }
+  // Maps @a/core to its source, which needs no build, as tsconfig paths do.
+  const mapped = (to: string) => ({ compilerOptions: { module: 'nodenext', paths: { '@a/core': [to] } } })
+
+  it('is the project of a folder without a tsconfig.json, whose paths need no build', () => {
+    const root = pair({ ...core, 'jsconfig.json': mapped('./packages/core/src/index.ts') })
+
+    rmSync(join(root, 'tsconfig.json'))
+
+    expect(both(root)).toEqual(same([]))
+    expect(reachedBoth(root, ['packages/app/src/a.ts'])).toEqual({ fallback: [], typescript: [] })
+  })
+
+  it('gives way to a tsconfig.json in the same folder', () => {
+    const root = pair({ ...core, 'jsconfig.json': mapped('./packages/core/src/index.ts') })
+
+    expect(both(root)).toEqual(same([['@a/core', ['@a/core']]]))
+  })
+
+  it("of a nested package comes before the root's tsconfig.json", () => {
+    const root = pair({ ...core, 'packages/app/jsconfig.json': mapped('../core/src/index.ts') })
+
+    expect(both(root)).toEqual(same([]))
+  })
+})
+
 describe('a package in a project the consumer references', () => {
   const files = {
     'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT },

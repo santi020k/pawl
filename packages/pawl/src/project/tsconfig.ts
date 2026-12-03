@@ -450,6 +450,20 @@ const includedByRules = (file: string, config: string, cache: ConfigCache): bool
   return !strings(exclude.value).some(pattern => patternMatches(exclude.dir, pattern, file))
 }
 
+/**
+ * The config of a folder's project, as tsserver, and so typescript-eslint's project service, looks
+ * for one: its tsconfig.json, else its jsconfig.json, which TypeScript reads with its own defaults,
+ * `allowJs` among them, from the file's name. Undefined when it has neither.
+ */
+export const projectConfigIn = (dir: string): string | undefined =>
+  [join(dir, 'tsconfig.json'), join(dir, 'jsconfig.json')].find(existsSync)
+
+/**
+ * The config of the project at the root: its tsconfig.json or jsconfig.json (see
+ * `projectConfigIn`), else the tsconfig.json it would have.
+ */
+export const rootProjectConfig = (root: string): string => projectConfigIn(root) ?? join(root, 'tsconfig.json')
+
 /** The tsconfig file a project reference names: the file, or the tsconfig.json of the folder. */
 const referencedConfig = (dir: string, path: string): string | undefined => {
   const target = resolve(dir, path)
@@ -459,7 +473,8 @@ const referencedConfig = (dir: string, path: string): string | undefined => {
 
 /**
  * The tsconfig that owns a file, as the TypeScript language service finds it: the nearest
- * tsconfig.json from the file's folder up to the root, or the root's. When that one is a solution
+ * tsconfig.json or jsconfig.json (see `projectConfigIn`) from the file's folder up to the root, or
+ * the root's tsconfig.json. When that one is a solution
  * config that does not include the file itself, such as `{ "files": [], "references": [...] }`,
  * the first project it references, at any depth, that does. `file` is absolute. `owns` answers
  * whether a tsconfig includes a file when the project's TypeScript can tell, from the file list it
@@ -480,9 +495,9 @@ export const ownerConfig = (
 
     if (below.startsWith('../') || below === '..' || isAbsolute(below)) break
 
-    const candidate = join(dir, 'tsconfig.json')
+    const candidate = projectConfigIn(dir)
 
-    if (existsSync(candidate)) {
+    if (candidate !== undefined) {
       nearest = candidate
       break
     }

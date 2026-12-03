@@ -1208,6 +1208,64 @@ describe('root config files that no tsconfig includes', () => {
     expect(await outsideTsconfig(nested, [pluginRoot])).toEqual(VITEST_OUTSIDE)
   })
 
+  it('read allowJs as TypeScript does, where checkJs turns it on unless it is set to false', async () => {
+    const withJs = (compilerOptions: Record<string, unknown>): string => {
+      const root = rootConfigs(['src'], ['vite.config.ts', 'vitest.config.ts'])
+
+      write(root, {
+        'tsconfig.json': {
+          compilerOptions: {
+            strict: true,
+            noEmit: true,
+            module: 'preserve',
+            maxNodeModuleJsDepth: 1,
+            ...compilerOptions
+          },
+          include: ['src']
+        },
+        'src/index.ts': "export * from 'wrapper'\n",
+        'node_modules/wrapper/package.json': { name: 'wrapper', version: '1.0.0', main: 'index.js' },
+        'node_modules/wrapper/index.js': "export * from '../../vite.config.js'\n"
+      })
+
+      return root
+    }
+    const bothOutside = { outside: ['vite.config.ts', 'vitest.config.ts'], undecided: [] }
+
+    expect(await outsideTsconfig(withJs({ checkJs: true }), [pluginRoot])).toEqual(VITEST_OUTSIDE)
+    expect(await outsideTsconfig(withJs({ checkJs: true, allowJs: false }), [pluginRoot])).toEqual(bothOutside)
+    expect(await outsideTsconfig(withJs({}), [pluginRoot])).toEqual(bothOutside)
+  })
+
+  it('follow JavaScript outside the repo that no package installs, past the installed JavaScript limit', async () => {
+    const parent = project({
+      'shared/bridge.js': "export * from '../repo/vite.config.js'\n",
+      'repo/package.json': { name: 'root-configs', type: 'module' },
+      'repo/src/index.ts': "export * from '../../shared/bridge.js'\n",
+      'repo/vite.config.ts': 'export const plugins: string[] = []\n',
+      'repo/vitest.config.ts': FLOATING
+    })
+    const root = join(parent, 'repo')
+    const tsconfig = (allowJs: boolean) => ({
+      'tsconfig.json': {
+        compilerOptions: { strict: true, noEmit: true, module: 'preserve', allowJs },
+        include: ['src']
+      }
+    })
+
+    write(root, tsconfig(true))
+
+    expect(await outsideTsconfig(root, [pluginRoot])).toEqual(VITEST_OUTSIDE)
+
+    // Without allowJs TypeScript takes in no JavaScript, wherever it is.
+    write(root, tsconfig(false))
+
+    expect(await outsideTsconfig(root, [pluginRoot])).toEqual({
+      outside: ['vite.config.ts', 'vitest.config.ts'],
+      undecided: []
+    })
+  })
+
   it('follow imports in the mode TypeScript uses, as a # import under an import condition', async () => {
     const root = rootConfigs(['src'], ['vite.config.ts', 'vitest.config.ts'])
 

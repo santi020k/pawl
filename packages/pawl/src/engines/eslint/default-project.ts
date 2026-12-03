@@ -82,8 +82,24 @@ export const rootConfigFiles = (root: string): string[] => {
     .sort()
 }
 
-/** A JavaScript file, which TypeScript takes in from an installed package only as `maxNodeModuleJsDepth` allows. */
-const INSTALLED_JS = /\.[cm]?jsx?$/
+/** A JavaScript file: TypeScript takes one in only with `allowJs`, and from a package only as deep as `maxNodeModuleJsDepth`. */
+const JS_FILE = /\.[cm]?jsx?$/
+
+/** `allowJs` as TypeScript reads it: when it is not set, `checkJs` turns it on. */
+const allowsJs = (options: unknown): boolean =>
+  isRecord(options) && (options.allowJs === undefined ? options.checkJs === true : options.allowJs === true)
+
+/** A resolved import: the file, and whether TypeScript found it as an installed package (`isExternalLibraryImport`). */
+interface Resolved {
+  path: string
+  external: boolean
+}
+
+/** The file a resolution names, with TypeScript's flag for an installed package. */
+const resolvedFile = (resolution: unknown): Resolved[] =>
+  isRecord(resolution) && typeof resolution.resolvedFileName === 'string'
+    ? [{ path: resolution.resolvedFileName, external: resolution.isExternalLibraryImport === true }]
+    : []
 
 /** How many files pawl reads following imports from a tsconfig's root files. */
 const PROGRAM_FILE_LIMIT = 20_000
@@ -119,14 +135,13 @@ const importedFiles = (ts: TypeScriptApi, roots: readonly string[], options: unk
 
     return !below.startsWith('../') && !isAbsolute(below) && !below.split('/').includes('node_modules')
   }
-  // TypeScript takes in installed JavaScript only with `allowJs`, and only as deep in node_modules
-  // as `maxNodeModuleJsDepth` (0 by default): each import that lands in node_modules is one level.
+  // As TypeScript adds an imported file: JavaScript only with `allowJs`, and JavaScript of an installed
+  // package only as deep as `maxNodeModuleJsDepth` (0 by default). Each installed resolution is a level.
+  const allowJs = allowsJs(options)
   const jsDepth =
-    isRecord(options) && options.allowJs === true && typeof options.maxNodeModuleJsDepth === 'number'
-      ? options.maxNodeModuleJsDepth
-      : 0
-  const followed = (file: string, depth: number): boolean =>
-    inRepo(file) || !INSTALLED_JS.test(file) || (jsDepth > 0 && depth <= jsDepth)
+    isRecord(options) && typeof options.maxNodeModuleJsDepth === 'number' ? options.maxNodeModuleJsDepth : 0
+  const followed = (file: string, external: boolean, depth: number): boolean =>
+    !JS_FILE.test(file) || (allowJs && (!external || depth <= jsDepth))
   const queue = [...roots]
   // How deep in node_modules each file was reached, at the least: TypeScript keeps a file found
   // deeper than its JavaScript limit once it finds it again within the limit.
@@ -146,8 +161,8 @@ const importedFiles = (ts: TypeScriptApi, roots: readonly string[], options: unk
     if (text === undefined) continue
 
     const { modules, references } = fileImports(text, file)
-    const next = [
-      ...modules.flatMap(({ specifier, usage, typeReference }) => {
+    const next: Resolved[] = [
+      ...modules.flatMap(({ specifier, usage, typeReference }): Resolved[] => {
         try {
           const mode = importIsEsm(ts, options, file, usage) ? esmMode : commonjsMode
 
@@ -156,31 +171,27 @@ const importedFiles = (ts: TypeScriptApi, roots: readonly string[], options: unk
             if (typeof resolveReference !== 'function') return []
 
             const result: unknown = resolveReference(specifier, file, options, ts.sys, undefined, undefined, mode)
-            const reference =
-              isRecord(result) && isRecord(result.resolvedTypeReferenceDirective)
-                ? result.resolvedTypeReferenceDirective.resolvedFileName
-                : undefined
 
-            return typeof reference === 'string' ? [reference] : []
+            return isRecord(result) ? resolvedFile(result.resolvedTypeReferenceDirective) : []
           }
 
           const result: unknown = resolveName(specifier, file, options, ts.sys, undefined, undefined, mode)
-          const module = isRecord(result) && isRecord(result.resolvedModule) ? result.resolvedModule : undefined
 
-          return typeof module?.resolvedFileName === 'string' ? [module.resolvedFileName] : []
+          return isRecord(result) ? resolvedFile(result.resolvedModule) : []
         } catch {
           return []
         }
       }),
-      ...references.map(path => resolve(dirname(file), path))
+      ...references.map(path => ({ path: resolve(dirname(file), path), external: false }))
     ]
 
-    for (const path of next.map(entry => canonicalPath(resolve(entry)))) {
+    for (const { path: entry, external } of next) {
+      const path = canonicalPath(resolve(entry))
       // Past the JavaScript limit every depth reads alike, so a file is reached again at most a few times.
-      const reached = Math.min(inRepo(path) ? depth : depth + 1, jsDepth + 1)
+      const reached = Math.min(external ? depth + 1 : depth, jsDepth + 1)
       const known = depths.get(path)
 
-      if ((known !== undefined && known <= reached) || !followed(path, reached) || !existsSync(path)) continue
+      if ((known !== undefined && known <= reached) || !followed(path, external, reached) || !existsSync(path)) continue
 
       depths.set(path, reached)
       queue.push(path)

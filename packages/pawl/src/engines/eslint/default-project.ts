@@ -85,19 +85,26 @@ export const rootConfigFiles = (root: string): string[] => {
 /** How many files pawl reads following imports from a tsconfig's root files. */
 const PROGRAM_FILE_LIMIT = 20_000
 
+/** The files a walk reached, and whether it read every file it found or stopped at its limit. */
+interface Walk {
+  files: Set<string>
+  complete: boolean
+}
+
 /**
  * The files of the repo a TypeScript program takes in through imports from its root files: each
  * module specifier and `/// <reference path>` the unbuilt check's scan finds (see `fileImports`),
  * resolved with the tsconfig's options in the mode TypeScript uses for that import (see
  * `importIsEsm`), followed when it lands in the repo outside node_modules. Up to
  * `PROGRAM_FILE_LIMIT` files, as absolute paths with forward slashes. Empty without the API.
+ * Incomplete when the limit stopped it with files left to read, whose imports it never saw.
  */
-const importedFiles = (ts: TypeScriptApi, roots: readonly string[], options: unknown, root: string): Set<string> => {
+const importedFiles = (ts: TypeScriptApi, roots: readonly string[], options: unknown, root: string): Walk => {
   const found = new Set<string>()
   const resolveName = ts.resolveModuleName
   const resolveReference = ts.resolveTypeReferenceDirective
 
-  if (typeof resolveName !== 'function') return found
+  if (typeof resolveName !== 'function') return { files: found, complete: true }
 
   const esmMode = enumValue(ts.ModuleKind, 'ESNext', 99)
   const commonjsMode = enumValue(ts.ModuleKind, 'CommonJS', 1)
@@ -110,9 +117,13 @@ const importedFiles = (ts: TypeScriptApi, roots: readonly string[], options: unk
   }
   const queue = [...roots]
   const seen = new Set(queue.map(file => canonicalPath(file)))
+  let complete = true
 
   for (const file of queue) {
-    if (seen.size > PROGRAM_FILE_LIMIT) break
+    if (seen.size > PROGRAM_FILE_LIMIT) {
+      complete = false
+      break
+    }
 
     const text = readText(file)
 
@@ -157,7 +168,7 @@ const importedFiles = (ts: TypeScriptApi, roots: readonly string[], options: unk
     }
   }
 
-  return found
+  return { files: found, complete }
 }
 
 /**
@@ -199,11 +210,13 @@ const referenceConfig = (path: string): string => (path.endsWith('.json') ? path
 
 /**
  * Every file the tsconfig at `path` and the projects it references include, as absolute paths with
- * forward slashes. Undefined when TypeScript cannot read one of them.
+ * forward slashes. Undefined when TypeScript cannot read one of them. Incomplete when a walk of the
+ * imports stopped at its limit: a file missing from the set may still be in a program.
  */
-const projectFiles = (ts: TypeScriptApi, path: string, root: string): Set<string> | undefined => {
+const projectFiles = (ts: TypeScriptApi, path: string, root: string): Walk | undefined => {
   const files = new Set<string>()
   const seen = new Set<string>()
+  let complete = true
   const visit = (config: string, depth: number): boolean => {
     if (seen.has(config) || depth > MAX_REFERENCE_DEPTH) return true
 
@@ -226,7 +239,11 @@ const projectFiles = (ts: TypeScriptApi, path: string, root: string): Set<string
     for (const file of roots) files.add(canonicalPath(resolve(file)))
 
     // A file a root file imports is in the program too, as `src/index.ts` importing `../vite.config.ts`.
-    for (const file of importedFiles(ts, roots, parsed.options, root)) files.add(file)
+    const walk = importedFiles(ts, roots, parsed.options, root)
+
+    for (const file of walk.files) files.add(file)
+
+    complete &&= walk.complete
 
     const references = Array.isArray(parsed.projectReferences) ? parsed.projectReferences : []
 
@@ -238,51 +255,89 @@ const projectFiles = (ts: TypeScriptApi, path: string, root: string): Set<string
     )
   }
 
-  return visit(path, 0) ? files : undefined
+  if (!visit(path, 0)) return undefined
+
+  return { files, complete }
 }
 
+/** Where the root config files stand against the TypeScript projects, as names relative to the root. */
+export interface RootConfigs {
+  /** In no TypeScript project. */
+  outside: string[]
+  /**
+   * Not reached before the walk of a program's imports stopped at its limit: maybe in a program,
+   * maybe not. typescript-eslint refuses a default-project file a program also has, and cannot
+   * parse a file in neither, so ESLint lints these without type information.
+   */
+  undecided: string[]
+}
+
+const NONE: RootConfigs = { outside: [], undecided: [] }
+
 /**
- * The root config files that no TypeScript project includes, as names relative to the root. The
- * project service looks for each file's nearest tsconfig.json: at the root, that is the root's own,
- * and the projects it references. Empty when the project's TypeScript cannot answer, so no file is
- * handed to the default project that a tsconfig also includes, which typescript-eslint refuses.
- * TypeScript is looked up from the root, then from each of `others`.
+ * The root config files that no TypeScript project includes. The project service looks for each
+ * file's nearest tsconfig.json: at the root, that is the root's own, and the projects it references.
+ * None when the project's TypeScript cannot answer, so no file is handed to the default project that
+ * a tsconfig also includes, which typescript-eslint refuses. TypeScript is looked up from the root,
+ * then from each of `others`.
  */
-export const outsideTsconfig = async (root: string, others: readonly string[] = []): Promise<string[]> => {
-  if (rootConfigFiles(root).length === 0) return []
+export const outsideTsconfig = async (root: string, others: readonly string[] = []): Promise<RootConfigs> => {
+  if (rootConfigFiles(root).length === 0) return NONE
 
   return outsideWith(root, (await importVia(root, others, 'typescript')).module)
 }
 
 /** The root config files outside every TypeScript project, as `outsideTsconfig` finds them with a loaded TypeScript. */
-const outsideWith = (root: string, typescript: unknown): string[] => {
+const outsideWith = (root: string, typescript: unknown): RootConfigs => {
   const candidates = rootConfigFiles(root)
 
-  if (candidates.length === 0 || !isTypeScriptApi(typescript)) return []
+  if (candidates.length === 0 || !isTypeScriptApi(typescript)) return NONE
 
-  const files = projectFiles(typescript, join(root, 'tsconfig.json'), root)
+  const walk = projectFiles(typescript, join(root, 'tsconfig.json'), root)
 
-  if (!files) return []
+  if (!walk) return NONE
 
-  return candidates.filter(name => !files.has(canonicalPath(resolve(root, name))))
+  const missing = candidates.filter(name => !walk.files.has(canonicalPath(resolve(root, name))))
+
+  // A file the walk never reached may be imported by one it did not read, so it is not known to be outside.
+  return walk.complete ? { outside: missing, undecided: [] } : { outside: [], undecided: missing }
 }
 
 /**
  * `outsideTsconfig` without waiting, for an engine's inspection: the project's TypeScript is
- * required from the root, as Node would load it there. Empty when it cannot be loaded.
+ * required from the root, as Node would load it there. None when it cannot be loaded.
  */
-export const outsideTsconfigSync = (root: string): string[] => {
-  if (rootConfigFiles(root).length === 0) return []
+export const outsideTsconfigSync = (root: string): RootConfigs => {
+  if (rootConfigFiles(root).length === 0) return NONE
 
   try {
     return outsideWith(root, createRequire(join(root, 'package.json'))('typescript'))
   } catch {
-    return []
+    return NONE
   }
 }
 
-/** The files the default project takes, and the ones past its limit, which are linted untyped. */
-export const splitDefaultProject = (files: readonly string[]): { allow: string[]; untyped: string[] } => ({
-  allow: files.slice(0, DEFAULT_PROJECT_LIMIT),
-  untyped: files.slice(DEFAULT_PROJECT_LIMIT)
-})
+/** How ESLint reads the root config files no TypeScript project is known to include. */
+export interface DefaultProjectSplit {
+  /** Handed to typescript-eslint's default project. */
+  allow: string[]
+  /** In no tsconfig, past the default project's limit: linted without type information. */
+  untyped: string[]
+  /** Not known to be in a tsconfig or not (see `RootConfigs`): linted without type information. */
+  undecided: string[]
+}
+
+/**
+ * The files the default project takes, the ones past its limit, and the ones pawl could not place.
+ * The files the policy ignores are left out first, as ESLint never reads them, so they take none of
+ * the default project's places.
+ */
+export const splitDefaultProject = (configs: RootConfigs, ignored: (file: string) => boolean): DefaultProjectSplit => {
+  const outside = configs.outside.filter(file => !ignored(file))
+
+  return {
+    allow: outside.slice(0, DEFAULT_PROJECT_LIMIT),
+    untyped: outside.slice(DEFAULT_PROJECT_LIMIT),
+    undecided: configs.undecided.filter(file => !ignored(file))
+  }
+}

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EngineError } from '../src/engines/engine.ts'
 import {
   availableMemory,
@@ -60,6 +60,15 @@ const stack = (frames: number): string =>
   ].join('\n')
 
 describe('the heap ESLint runs with', () => {
+  // The defaults read the user's NODE_OPTIONS, so a heap set where the tests run must not reach them.
+  beforeEach(() => {
+    vi.stubEnv('NODE_OPTIONS', undefined)
+  })
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
   it('is half the memory, within 2 and 16 GiB, and never more than three quarters of it', () => {
     expect(heapSize(16 * GIB)).toBe(8192)
     expect(heapSize(4 * GIB)).toBe(2048)
@@ -102,6 +111,18 @@ describe('the heap ESLint runs with', () => {
     }
   )
 
+  it('reads the NODE_OPTIONS of the process when it is given none', () => {
+    expect(eslintNodeOptions(undefined, 16 * GIB, 4096)).toBe('--max-old-space-size=8192')
+
+    vi.stubEnv('NODE_OPTIONS', '--conditions=dev')
+
+    expect(eslintNodeOptions(undefined, 16 * GIB, 4096)).toBe('--conditions=dev --max-old-space-size=8192')
+
+    vi.stubEnv('NODE_OPTIONS', '--max-old-space-size=4096')
+
+    expect(eslintNodeOptions(undefined, 16 * GIB, 4096)).toBeUndefined()
+  })
+
   it('reads the size back from NODE_OPTIONS', () => {
     expect(heapLimit('--conditions=dev --max-old-space-size=12288')).toBe(12_288)
     expect(heapLimit('--max_old_space_size 4096')).toBe(4096)
@@ -118,8 +139,20 @@ describe('the heap ESLint runs with', () => {
 
     const options = readFileSync(join(root, 'node-options.txt'), 'utf8')
 
-    // What pawl would add, or the user's own NODE_OPTIONS when it adds nothing.
-    expect(options).toBe(eslintNodeOptions() ?? process.env.NODE_OPTIONS ?? '')
+    // What pawl would add, or nothing when it adds nothing: the tests run with no NODE_OPTIONS.
+    expect(options).toBe(eslintNodeOptions() ?? '')
+  })
+
+  it("leaves the user's own heap setting as it reaches the ESLint process", async () => {
+    vi.stubEnv('NODE_OPTIONS', '--max-old-space-size=3072')
+
+    const root = fakeEslint(
+      "require('node:fs').writeFileSync('node-options.txt', process.env.NODE_OPTIONS ?? '')\nprocess.stdout.write('[]')\n"
+    )
+
+    await runEslint({ root })
+
+    expect(readFileSync(join(root, 'node-options.txt'), 'utf8')).toBe('--max-old-space-size=3072')
   })
 })
 

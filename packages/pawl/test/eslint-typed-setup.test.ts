@@ -1,10 +1,15 @@
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, symlinkSync } from 'node:fs'
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { check } from '../src/check/check.ts'
 import { exitCode } from '../src/check/result.ts'
-import { outsideTsconfig, outsideTsconfigSync, rootConfigFiles } from '../src/engines/eslint/default-project.ts'
+import {
+  outsideTsconfig,
+  outsideTsconfigSync,
+  rootConfigFiles,
+  splitDefaultProject
+} from '../src/engines/eslint/default-project.ts'
 import { eslint as eslintEngine } from '../src/engines/eslint/engine.ts'
 import { crashingRuleWarnings } from '../src/engines/eslint/known-issues.ts'
 import { eslintPlan } from '../src/engines/eslint/plan.ts'
@@ -1073,6 +1078,7 @@ describe('workspace packages whose types are not built', () => {
 
 describe('root config files that no tsconfig includes', () => {
   const CONFIGS = ['vitest.config.ts', 'playwright.config.mts', 'vite.config.cts']
+  const VITEST_OUTSIDE = { outside: ['vitest.config.ts'], undecided: [] }
 
   const rootConfigs = (include: string[], configs: readonly string[] = CONFIGS): string =>
     project({
@@ -1091,12 +1097,14 @@ describe('root config files that no tsconfig includes', () => {
   })
 
   it('leave out the files a tsconfig or a project it references includes', async () => {
-    expect(await outsideTsconfig(rootConfigs(['src']), [pluginRoot])).toEqual([
-      'playwright.config.mts',
-      'vite.config.cts',
-      'vitest.config.ts'
-    ])
-    expect(await outsideTsconfig(rootConfigs(['src', '*.ts', '*.mts', '*.cts']), [pluginRoot])).toEqual([])
+    expect(await outsideTsconfig(rootConfigs(['src']), [pluginRoot])).toEqual({
+      outside: ['playwright.config.mts', 'vite.config.cts', 'vitest.config.ts'],
+      undecided: []
+    })
+    expect(await outsideTsconfig(rootConfigs(['src', '*.ts', '*.mts', '*.cts']), [pluginRoot])).toEqual({
+      outside: [],
+      undecided: []
+    })
 
     const referenced = rootConfigs(['src'])
 
@@ -1106,7 +1114,10 @@ describe('root config files that no tsconfig includes', () => {
       'tsconfig.node.json': { compilerOptions: { composite: true }, include: ['vitest.config.ts'] }
     })
 
-    expect(await outsideTsconfig(referenced, [pluginRoot])).toEqual(['playwright.config.mts', 'vite.config.cts'])
+    expect(await outsideTsconfig(referenced, [pluginRoot])).toEqual({
+      outside: ['playwright.config.mts', 'vite.config.cts'],
+      undecided: []
+    })
   })
 
   it('leave out a config a source the tsconfig includes imports, which is in its program', async () => {
@@ -1117,11 +1128,11 @@ describe('root config files that no tsconfig includes', () => {
       'src/index.ts': "import config from '../vite.config'\n\nexport const value = config\n"
     })
 
-    expect(await outsideTsconfig(root, [pluginRoot])).toEqual(['vitest.config.ts'])
+    expect(await outsideTsconfig(root, [pluginRoot])).toEqual(VITEST_OUTSIDE)
 
     linkTypescript(root)
 
-    expect(outsideTsconfigSync(root)).toEqual(['vitest.config.ts'])
+    expect(outsideTsconfigSync(root)).toEqual(VITEST_OUTSIDE)
   })
 
   it('follow imports in the mode TypeScript uses, as a # import under an import condition', async () => {
@@ -1137,11 +1148,11 @@ describe('root config files that no tsconfig includes', () => {
       'src/index.ts': "import config from '#config'\n\nexport const value = config\n"
     })
 
-    expect(await outsideTsconfig(root, [pluginRoot])).toEqual(['vitest.config.ts'])
+    expect(await outsideTsconfig(root, [pluginRoot])).toEqual(VITEST_OUTSIDE)
 
     linkTypescript(root)
 
-    expect(outsideTsconfigSync(root)).toEqual(['vitest.config.ts'])
+    expect(outsideTsconfigSync(root)).toEqual(VITEST_OUTSIDE)
   })
 
   it('leave out a config a type package the program loads by itself imports', async () => {
@@ -1155,11 +1166,11 @@ describe('root config files that no tsconfig includes', () => {
       'types/custom/index.d.ts': "import config from '../../vite.config.js'\n\nexport type Config = typeof config\n"
     })
 
-    expect(await outsideTsconfig(root, [pluginRoot])).toEqual(['vitest.config.ts'])
+    expect(await outsideTsconfig(root, [pluginRoot])).toEqual(VITEST_OUTSIDE)
 
     linkTypescript(root)
 
-    expect(outsideTsconfigSync(root)).toEqual(['vitest.config.ts'])
+    expect(outsideTsconfigSync(root)).toEqual(VITEST_OUTSIDE)
   })
 
   it('leave out a config a type package a reference directive reaches imports', async () => {
@@ -1174,15 +1185,15 @@ describe('root config files that no tsconfig includes', () => {
       'types/custom/index.d.ts': "import config from '../../vite.config.js'\n\nexport type Config = typeof config\n"
     })
 
-    expect(await outsideTsconfig(root, [pluginRoot])).toEqual(['vitest.config.ts'])
+    expect(await outsideTsconfig(root, [pluginRoot])).toEqual(VITEST_OUTSIDE)
 
     linkTypescript(root)
 
-    expect(outsideTsconfigSync(root)).toEqual(['vitest.config.ts'])
+    expect(outsideTsconfigSync(root)).toEqual(VITEST_OUTSIDE)
   })
 
   it('are none when TypeScript cannot be found to tell', async () => {
-    expect(await outsideTsconfig(rootConfigs(['src']))).toEqual([])
+    expect(await outsideTsconfig(rootConfigs(['src']))).toEqual({ outside: [], undecided: [] })
   })
 
   it.each([
@@ -1252,4 +1263,138 @@ describe('root config files that no tsconfig includes', () => {
       "playwright.config.mts, vite.config.cts, vitest.config.ts are in no tsconfig, so ESLint reads them with typescript-eslint's default project, which is slower. Add them to a tsconfig, such as a tsconfig.node.json the root tsconfig references."
     )
   }, 60_000)
+
+  it('take the default project in order, past its limit or unplaced, leaving out what ESLint ignores', () => {
+    const ignored = (file: string): boolean => file.startsWith('a')
+    const outside = [...Array.from({ length: 8 }, (_, index) => `a${index}.config.ts`), 'vite.config.ts']
+
+    expect(splitDefaultProject({ outside, undecided: [] }, ignored)).toEqual({
+      allow: ['vite.config.ts'],
+      untyped: [],
+      undecided: []
+    })
+    // Nothing ignored: the files that sort first take every place, and the last one is linted untyped.
+    expect(splitDefaultProject({ outside, undecided: [] }, () => false)).toEqual({
+      allow: outside.slice(0, 8),
+      untyped: ['vite.config.ts'],
+      undecided: []
+    })
+    // A file pawl could not place never takes a place, and an ignored one is not reported at all.
+    expect(
+      splitDefaultProject({ outside: ['vite.config.ts'], undecided: ['a0.config.ts', 'vitest.config.ts'] }, ignored)
+    ).toEqual({ allow: ['vite.config.ts'], untyped: [], undecided: ['vitest.config.ts'] })
+    expect(splitDefaultProject({ outside: [], undecided: [] }, ignored)).toEqual({
+      allow: [],
+      untyped: [],
+      undecided: []
+    })
+  })
+
+  describe('that the policy ignores', () => {
+    const IGNORED = Array.from({ length: 8 }, (_, index) => `a${index}.config.ts`)
+    const configs = [...IGNORED, 'vite.config.ts']
+    /** The blocks that name the file, as the one that lints it without type information does. */
+    const naming = (config: readonly Record<string, unknown>[], file: string): unknown[] =>
+      config.filter(block => JSON.stringify(block.files ?? []).includes(file)).map(block => block.name)
+    const planWith = async (root: string, ignore: string[]) =>
+      eslintPlan({
+        root,
+        policy: mergeLayers([
+          { source: 'repo', input: { ignore, rules: { '@typescript-eslint/no-floating-promises': 'error' } } }
+        ]),
+        biomeActive: false,
+        typescript: true,
+        pluginRoots: [pluginRoot]
+      })
+
+    it('take none of the default project places', async () => {
+      const root = rootConfigs(['src'], configs)
+      const plan = await planWith(root, ['a*.config.ts'])
+
+      expect(plan.config.find(entry => entry.name === 'pawl/typescript')?.languageOptions).toMatchObject({
+        parserOptions: { projectService: { allowDefaultProject: ['vite.config.ts'] } }
+      })
+      expect(naming(plan.config, 'vite.config.ts')).toEqual([])
+    }, 60_000)
+
+    it('still take them when the policy does not ignore them, which pushes the checked config past the limit', async () => {
+      const root = rootConfigs(['src'], configs)
+      const plan = await planWith(root, [])
+
+      expect(plan.config.find(entry => entry.name === 'pawl/typescript')?.languageOptions).toMatchObject({
+        parserOptions: { projectService: { allowDefaultProject: IGNORED } }
+      })
+      expect(naming(plan.config, 'vite.config.ts')).not.toEqual([])
+    }, 60_000)
+
+    it('are left out of the doctor hints', async () => {
+      const root = rootConfigs(['src'], configs)
+
+      write(root, { 'pawl.config.json': { engine: 'eslint', ignore: ['a*.config.ts'] } })
+      link(root, { eslint: true })
+      linkTypescript(root)
+
+      const report = await doctor(root)
+
+      expect(report.limitations).toContain(
+        "vite.config.ts is in no tsconfig, so ESLint reads it with typescript-eslint's default project, which is slower. Add it to a tsconfig, such as a tsconfig.node.json the root tsconfig references."
+      )
+      expect(report.limitations.filter(line => line.includes('a0.config.ts'))).toEqual([])
+      expect(report.limitations.filter(line => line.includes('past the 8 files'))).toEqual([])
+    }, 60_000)
+  })
+
+  describe('in a program too large to follow its imports', () => {
+    /** More root files than the walk reads, with the first importing vite.config.ts. */
+    const largeProgram = (): string => {
+      const root = project({
+        'package.json': { name: 'large-program', type: 'module' },
+        'tsconfig.json': {
+          compilerOptions: { strict: true, noEmit: true, module: 'preserve' },
+          include: ['src', 'vitest.config.ts']
+        },
+        'vite.config.ts': FLOATING,
+        'vitest.config.ts': FLOATING,
+        'playwright.config.ts': FLOATING
+      })
+
+      mkdirSync(join(root, 'src'))
+      writeFileSync(join(root, 'src/a.ts'), "import config from '../vite.config'\n\nexport const value = config\n")
+
+      for (let index = 0; index < 20_001; index++) writeFileSync(join(root, `src/f${index}.ts`), '')
+
+      return root
+    }
+
+    it('are not known to be outside it, so none goes to the default project', async () => {
+      const root = largeProgram()
+
+      // vitest.config.ts is a root file, so it is in the program; the walk never read src/a.ts.
+      expect(await outsideTsconfig(root, [pluginRoot])).toEqual({
+        outside: [],
+        undecided: ['playwright.config.ts', 'vite.config.ts']
+      })
+
+      linkTypescript(root)
+
+      expect(outsideTsconfigSync(root)).toEqual({ outside: [], undecided: ['playwright.config.ts', 'vite.config.ts'] })
+
+      const plan = await planFor(root, { '@typescript-eslint/no-floating-promises': 'error' })
+
+      expect(plan.config.find(entry => entry.name === 'pawl/typescript')?.languageOptions).toMatchObject({
+        parserOptions: { projectService: true }
+      })
+      // ESLint lints them without type information, so typescript-eslint is never asked about them.
+      expect(plan.config.some(block => JSON.stringify(block.files ?? []).includes('vite.config.ts'))).toBe(true)
+
+      write(root, { 'pawl.config.json': { engine: 'eslint' } })
+      link(root, { eslint: true })
+
+      const report = await doctor(root)
+
+      expect(report.limitations).toContain(
+        "playwright.config.ts, vite.config.ts are in no tsconfig's include, and the program is too large for pawl to follow its imports to tell whether one takes them in, so ESLint lints them without type-aware rules. Add them to a tsconfig, such as a tsconfig.node.json the root tsconfig references."
+      )
+    }, 120_000)
+  })
 })

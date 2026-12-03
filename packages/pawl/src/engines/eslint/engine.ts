@@ -27,13 +27,15 @@ export const unbuiltIssue = (project: Project): SetupIssue | undefined => {
   if (project.detection.workspace.packages.length === 0 || !typedLinting(project)) return undefined
 
   const { root, policy, detection } = project
-  // The root config files past typescript-eslint's default project limit, which ESLint lints untyped.
-  const overflow = new Set(splitDefaultProject(outsideTsconfigSync(root)).untyped)
+  const ignored = ignoreMatcher(root, policy, detection.ignores)
+  // The root config files ESLint lints untyped: past the default project's limit, or not placed.
+  const { untyped, undecided } = splitDefaultProject(outsideTsconfigSync(root), ignored)
+  const overflow = new Set([...untyped, ...undecided])
 
   return issueFor(
     'ESLint',
     workspaceUnbuilt(root, detection.workspace, 'ESLint', {
-      ignored: ignoreMatcher(root, policy, detection.ignores),
+      ignored,
       // ESLint lints these without types, so their imports read no package's types.
       untyped: file => isUntypedToolConfig(file) || overflow.has(file)
     })

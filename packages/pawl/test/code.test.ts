@@ -742,3 +742,56 @@ describe('identifiers beyond ASCII', () => {
     expect(performance.now() - started).toBeLessThan(2000)
   })
 })
+
+describe('annotations of binding patterns and other bindings in a .tsx file', () => {
+  const jsx = (text: string): string => codeOf(text, { jsx: true })
+  const after = "export const load = () => import('@a/core')\n"
+
+  it.each([
+    'export const {id}: {id: <T>(value: T) => T} = {id: x => x};\n',
+    'const [first]: [<T>(value: T) => T] = [x => x]\n',
+    'let {a: {b}}: {a: {b: <T>(v: T) => T}} = value\n',
+    'const use = ({id}: {id: <T>(v: T) => T}) => id\n',
+    'function use([id]: [<T>(v: T) => T]) {}\n',
+    'function use(a: number, {b}: {b: <T>(v: T) => T}) {}\n',
+    'function use(...rest: Array<<T>(v: T) => T>) {}\n',
+    'function use(...[a]: [<T>(v: T) => T]) {}\n',
+    'try { run() } catch (error: <T>(v: T) => T) {}\n',
+    'await using handle: <T>(v: T) => T = open()\n',
+    'using handle: <T>(v: T) => T = open()\n',
+    'declare const id: <T>(v: T) => T\n',
+    'let id!: <T>(v: T) => T\n',
+    'class Store {\n  accessor id: <T>(v: T) => T = x => x\n}\n',
+    'abstract class Store {\n  abstract id: <T>(v: T) => T\n  readonly other: <T>(v: T) => T\n  override third!: <T>(v: T) => T\n  declare fourth: <T>(v: T) => T\n}\n',
+    'class Store {\n  constructor(private readonly id: <T>(v: T) => T, public other: <T>(v: T) => T) {}\n}\n'
+  ])('have a type, not JSX, and code after them stays: %j', head => {
+    const code = jsx(`${head}${after}`)
+
+    expect(code).toContain(after)
+    expect(code).toMatch(/<T>\((?:v|value): T\) => T/)
+  })
+
+  it.each([
+    "const view = {a} ? b : <X>require('x')</X>\n",
+    "let x = {a}\nconst view = x ? {a} : <X>require('x')</X>\n",
+    "const view = ready ? [a] : <X>require('x')</X>\n",
+    "const view = f({a: <X>require('x')</X>})\n",
+    "const view = f(ready ? {a} : <X>require('x')</X>)\n",
+    "const view = ready ? f([a]) : <X>require('x')</X>\n",
+    "const view = f(ready ? a.b : <X>require('x')</X>)\n",
+    "const view = f(...items, ready ? a : <X>require('x')</X>)\n"
+  ])('leave JSX after an object literal or an array in an expression alone: %j', text => {
+    expect(jsx(text)).not.toContain("require('x')")
+  })
+
+  it.each(['const{', 'const[', '({', '(...[', 'let a!:', '...', 'f({a},', 'using a:<'])(
+    'are read in linear time: %j',
+    unit => {
+      const text = unit.repeat(200_000)
+      const started = performance.now()
+
+      expect(codeOf(text, { jsx: true })).toHaveLength(text.length)
+      expect(performance.now() - started).toBeLessThan(2000)
+    }
+  )
+})

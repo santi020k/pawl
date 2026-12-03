@@ -110,7 +110,19 @@ type Frame =
 const CONTROL: ReadonlySet<string> = new Set(['if', 'while', 'for', 'with'])
 
 /** The keywords before a name that a `:` annotates with a type, as in `let value: <T>(x: T) => T`. */
-const DECLARATIONS: ReadonlySet<string> = new Set(['let', 'const', 'var'])
+const DECLARATIONS: ReadonlySet<string> = new Set(['let', 'const', 'var', 'using'])
+
+/** The tokens before a parameter's name or pattern: `(`, `,`, a rest's `...`, or a parameter property's modifier. */
+const PARAMETER_BEFORE: ReadonlySet<string> = new Set([
+  '(',
+  ',',
+  '...',
+  'public',
+  'private',
+  'protected',
+  'readonly',
+  'override'
+])
 
 /** The tokens before a `type` keyword that starts a statement, as `type Name = string` does. */
 const STATEMENT_BEFORE: ReadonlySet<string> = new Set([';', '{', '}', 'export', 'declare'])
@@ -195,7 +207,9 @@ export const codeOf = (
   // that a `:` after its `)` starts a return type. A `{` is marked `members` when it holds the
   // members of an interface, a class or an object type, whose `:` gives a member its type.
   // Inside a type, `<` opens type arguments or parameters too, so a `,` or `=` in them stays in it.
-  const brackets: ('control' | 'function' | 'arrow' | 'members' | '(' | '[' | '{' | '<')[] = []
+  // A `{` or `[` is marked `pattern` when it is the pattern of a declaration or a parameter, so that a
+  // `:` after its close gives the pattern a type, as in `const {id}: Props = props`.
+  const brackets: ('control' | 'function' | 'arrow' | 'members' | 'pattern' | '(' | '[' | '{' | '<')[] = []
   // The depth of brackets at which an `interface` or a `class` waits for the `{` of its body.
   let bodyHead: number | undefined
   // A member of the innermost `members` brace has an initializer, as `x = ready ? a : b` in a class.
@@ -222,6 +236,8 @@ export const codeOf = (
   let argumentsExtend = false
   // What the next `(` holds, after the type arguments of a function's name, as `function f<T>(`.
   let parenNext: 'function' | 'arrow' | '(' | undefined
+  // A binding pattern or a definitely assigned name, as `let x!`, was the last token, so a `:` is an annotation.
+  let bindingEnds = false
   const token = (value: string): void => {
     beforeLast = last
     last = value
@@ -230,6 +246,7 @@ export const codeOf = (
     typeKeyword = false
     returnNext = undefined
     parenNext = undefined
+    bindingEnds = false
   }
   // An expression can start here: at the start, after a keyword that begins an expression, and
   // after punctuation that is not the end of a value. After a name, a number or `)` it cannot.
@@ -279,7 +296,17 @@ export const codeOf = (
 
     if (inside !== '(' && inside !== 'function' && inside !== 'arrow') return false
 
-    return (name && (beforeLast === '(' || beforeLast === ',')) || (last === '?' && endsWord(beforeLast))
+    return (name && PARAMETER_BEFORE.has(beforeLast)) || (last === '?' && endsWord(beforeLast))
+  }
+  // A `{` or `[` here starts a binding pattern: after `const`, `let` or `var`, or as a parameter.
+  const patternStarts = (): boolean => {
+    const inside = brackets.at(-1)
+    const parameter = inside === '(' || inside === 'function' || inside === 'arrow'
+
+    return (
+      (DECLARATIONS.has(last) && last !== 'using' && beforeLast !== '.') ||
+      (parameter && (last === '(' || last === ',' || last === '...'))
+    )
   }
   // One punctuation character of code, kept track of: the brackets it opens and closes, and the
   // start and end of a type it marks.
@@ -327,7 +354,7 @@ export const codeOf = (
     } else if (char === '(') {
       brackets.push(parenNext ?? parenKind())
     } else if (char === '[') {
-      brackets.push(char)
+      brackets.push(patternStarts() ? 'pattern' : char)
     } else if (char === '{') {
       // The body of a function after its return type, as `(): T {`; a `{` after `:` or `|` is an object type.
       if (typed?.kind !== 'alias' && typedHere() && typeWhole()) typed = undefined
@@ -337,7 +364,8 @@ export const codeOf = (
 
       if (bodyHead === brackets.length) bodyHead = undefined
 
-      brackets.push(members ? 'members' : char)
+      if (members) brackets.push('members')
+      else brackets.push(patternStarts() ? 'pattern' : char)
 
       if (members) initializer = false
     } else if (char === ')' || char === ']' || char === '}') {
@@ -358,6 +386,13 @@ export const codeOf = (
       if (opened === 'function' || opened === 'arrow') {
         token(char)
         returnNext = opened
+
+        return
+      }
+
+      if (opened === 'pattern') {
+        token(char)
+        bindingEnds = true
 
         return
       }
@@ -386,7 +421,7 @@ export const codeOf = (
       // A `:` in a class head is none, as `{ class: 1 }` shows.
       bodyHead = undefined
 
-      const annotation = annotates()
+      const annotation = annotates() || bindingEnds
       const returns = returnNext
 
       token(char)
@@ -736,8 +771,16 @@ export const codeOf = (
       } else if (char === '!' && next !== '=' && !expressionStarts() && !lineBreak) {
         // `!` after a value on the same line is TypeScript's non-null assertion, as in `value! / 2`,
         // and ends the value; before an operand or on a new line it is a logical not, as in `!/re/`.
+        // After a declared name, as `let x!: T`, it asserts definite assignment, and a type follows.
+        const definite = DECLARATIONS.has(beforeLast) && endsWord(last)
+
         token('postfix')
+        bindingEnds = definite
         index++
+      } else if (char === '.' && next === '.' && text[index + 2] === '.') {
+        // A spread or a rest parameter's `...`, as one token.
+        token('...')
+        index += 3
       } else {
         if (LINE_END.test(char)) {
           lineBreak = true

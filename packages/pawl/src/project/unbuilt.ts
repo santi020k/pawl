@@ -1702,11 +1702,12 @@ const typeReferencePackage = (
   usage: Usage
 ): { name: string } | { file: string } | undefined => {
   const canonicalRoot = canonicalPath(ctx.root)
-  // A workspace package by name, or a file of the repo outside every one, as a local type package is.
+  // A workspace package by name, or a file outside every one, as a local type package is.
   const selection = (workspaceName: string | undefined, path: string | undefined) => {
     if (workspaceName !== undefined) return { name: workspaceName }
 
-    const local = path === undefined ? undefined : repoFile(canonicalRoot, path)
+    // An installed declaration counts too when it can lead to a workspace package (see `traversable`).
+    const local = path === undefined ? undefined : traversable(ctx, canonicalRoot, path)
 
     return local === undefined ? undefined : { file: local }
   }

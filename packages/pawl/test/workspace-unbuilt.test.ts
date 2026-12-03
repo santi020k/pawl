@@ -2478,6 +2478,63 @@ describe('a local type package', () => {
   })
 })
 
+describe('an installed type package that re-exports a workspace package', () => {
+  const files = (app: Files): Files => ({
+    'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT },
+    'node_modules/@types/wrapper/package.json': {
+      name: '@types/wrapper',
+      version: '1.0.0',
+      types: './index.d.ts',
+      dependencies: { '@a/core': '*' }
+    },
+    'node_modules/@types/wrapper/index.d.ts': "export { x } from '@a/core'\n",
+    ...app
+  })
+  const run = (root: string) => {
+    const scan = (typescript: null | undefined) => {
+      const whole = unbuiltWorkspacePackages(root, PACKAGES, typescript)
+      const narrowed = importedBy(root, ['packages/app/src/a.ts'], whole, PACKAGES, undefined, typescript)
+
+      return { whole: summary(whole), narrowed: narrowed.map(entry => entry.name) }
+    }
+    const fallback = scan(null)
+
+    linkTypescript(root)
+
+    return { fallback, typescript: scan(undefined) }
+  }
+
+  it.each([
+    ['types entry', { types: ['wrapper'] }, 'export const a = 1\n'],
+    ['reference directive', {}, '/// <reference types="wrapper" />\nexport const a = 1\n']
+  ])('is read for what its declaration imports, by a %s', (_, types, source) => {
+    const root = pair(
+      files({
+        'tsconfig.json': { compilerOptions: { strict: true, module: 'nodenext', ...types } },
+        'packages/app/src/a.ts': source
+      }),
+      { 'node_modules/@a/core': 'packages/core' }
+    )
+    const expected = { whole: [['@a/core', ['@a/core']]], narrowed: ['@a/core'] }
+
+    expect(run(root)).toEqual({ fallback: expected, typescript: expected })
+  })
+
+  it('needs nothing once the workspace package is built', () => {
+    const root = pair(
+      files({
+        ...BUILT,
+        'tsconfig.json': { compilerOptions: { strict: true, module: 'nodenext', types: ['wrapper'] } },
+        'packages/app/src/a.ts': 'export const a = 1\n'
+      }),
+      { 'node_modules/@a/core': 'packages/core' }
+    )
+    const none = { whole: [], narrowed: [] }
+
+    expect(run(root)).toEqual({ fallback: none, typescript: none })
+  })
+})
+
 describe('JSX text in a .tsx file', () => {
   it('is no import, as code shown in a <pre>', () => {
     const root = pair({

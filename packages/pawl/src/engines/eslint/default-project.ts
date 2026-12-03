@@ -211,14 +211,22 @@ const referenceConfig = (path: string): string => (path.endsWith('.json') ? path
 /**
  * Every file the tsconfig at `path` and the projects it references include, as absolute paths with
  * forward slashes. Undefined when TypeScript cannot read one of them. Incomplete when a walk of the
- * imports stopped at its limit: a file missing from the set may still be in a program.
+ * imports stopped at its limit, or a reference lay past `MAX_REFERENCE_DEPTH`: a file missing from
+ * the set may still be in a program.
  */
 const projectFiles = (ts: TypeScriptApi, path: string, root: string): Walk | undefined => {
   const files = new Set<string>()
   const seen = new Set<string>()
   let complete = true
   const visit = (config: string, depth: number): boolean => {
-    if (seen.has(config) || depth > MAX_REFERENCE_DEPTH) return true
+    if (seen.has(config)) return true
+
+    // A project past the depth pawl follows may include a root config, so the walk cannot tell.
+    if (depth > MAX_REFERENCE_DEPTH) {
+      complete = false
+
+      return true
+    }
 
     seen.add(config)
 
@@ -239,11 +247,14 @@ const projectFiles = (ts: TypeScriptApi, path: string, root: string): Walk | und
     for (const file of roots) files.add(canonicalPath(resolve(file)))
 
     // A file a root file imports is in the program too, as `src/index.ts` importing `../vite.config.ts`.
-    const walk = importedFiles(ts, roots, parsed.options, root)
+    // Under `noResolve` TypeScript adds no file through an import or a reference: only the roots are in.
+    if (!(isRecord(parsed.options) && parsed.options.noResolve === true)) {
+      const walk = importedFiles(ts, roots, parsed.options, root)
 
-    for (const file of walk.files) files.add(file)
+      for (const file of walk.files) files.add(file)
 
-    complete &&= walk.complete
+      complete &&= walk.complete
+    }
 
     const references = Array.isArray(parsed.projectReferences) ? parsed.projectReferences : []
 

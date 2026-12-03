@@ -1344,6 +1344,59 @@ describe('root config files that no tsconfig includes', () => {
     }, 60_000)
   })
 
+  it('count only the root files of a project with noResolve, which takes in no import', async () => {
+    const root = rootConfigs(['src'], ['vite.config.ts', 'vitest.config.ts'])
+
+    write(root, {
+      'tsconfig.json': {
+        compilerOptions: { strict: true, noEmit: true, module: 'preserve', noResolve: true },
+        files: ['src/index.ts']
+      },
+      'src/index.ts':
+        '/// <reference path="../vitest.config.ts" />\nimport config from \'../vite.config\'\n\nexport const value = config\n'
+    })
+
+    expect(await outsideTsconfig(root, [pluginRoot])).toEqual({
+      outside: ['vite.config.ts', 'vitest.config.ts'],
+      undecided: []
+    })
+
+    // Without noResolve the import and the reference take both configs into the program.
+    write(root, {
+      'tsconfig.json': { compilerOptions: { strict: true, noEmit: true, module: 'preserve' }, files: ['src/index.ts'] }
+    })
+
+    expect(await outsideTsconfig(root, [pluginRoot])).toEqual({ outside: [], undecided: [] })
+  })
+
+  it('are undecided when a project that may include them is past the reference depth pawl follows', async () => {
+    /** A chain of `depth` referenced projects below the root tsconfig, the last including vitest.config.ts. */
+    const chain = (depth: number): string => {
+      const root = rootConfigs(['src'], ['vite.config.ts', 'vitest.config.ts'])
+      const name = (level: number): string => (level === 0 ? 'tsconfig.json' : `tsconfig.${level}.json`)
+
+      write(
+        root,
+        Object.fromEntries(
+          Array.from({ length: depth + 1 }, (_, level) => [
+            name(level),
+            level === depth
+              ? { compilerOptions: { composite: true }, include: ['vitest.config.ts'] }
+              : { compilerOptions: { composite: true }, files: [], references: [{ path: `./${name(level + 1)}` }] }
+          ])
+        )
+      )
+
+      return root
+    }
+
+    expect(await outsideTsconfig(chain(3), [pluginRoot])).toEqual({ outside: ['vite.config.ts'], undecided: [] })
+    expect(await outsideTsconfig(chain(9), [pluginRoot])).toEqual({
+      outside: [],
+      undecided: ['vite.config.ts', 'vitest.config.ts']
+    })
+  })
+
   describe('in a program too large to follow its imports', () => {
     /** More root files than the walk reads, with the first importing vite.config.ts. */
     const largeProgram = (): string => {

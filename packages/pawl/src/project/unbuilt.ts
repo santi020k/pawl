@@ -2303,8 +2303,13 @@ const aliasFollower = (
 
     if (specifier.startsWith('#')) return subpathImport(ctx, file, specifier, usage, canonicalRoot)
 
-    // An installed package: its declarations are read when they can lead to a workspace package.
-    if (!SCHEME.test(specifier) && PACKAGE_NAME.test(name) && nodeModulesFolder(dirname(path), name) !== undefined)
+    // An installed package, or only its `@types` package: its declarations are read when they can
+    // lead to a workspace package.
+    if (
+      !SCHEME.test(specifier) &&
+      PACKAGE_NAME.test(name) &&
+      [name, typesPackageName(name)].some(installed => nodeModulesFolder(dirname(path), installed) !== undefined)
+    )
       return installedDeclaration(ctx, file, specifier, usage, canonicalRoot)
 
     if (rootNames.has(name) || dependencyNames(ctx.manifest(packageDirOf(ctx.packages, file))).includes(name)) return

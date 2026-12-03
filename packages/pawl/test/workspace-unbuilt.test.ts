@@ -2575,6 +2575,19 @@ describe('an installed type package that re-exports a workspace package', () => 
     expect(run(root)).toEqual({ fallback: expected, typescript: expected })
   })
 
+  it('is read for an ordinary import of a package installed only as its types', () => {
+    const root = pair(
+      files({
+        'tsconfig.json': { compilerOptions: { strict: true, module: 'nodenext', types: [] } },
+        'packages/app/src/a.ts': "export { x } from 'wrapper'\n"
+      }),
+      { 'node_modules/@a/core': 'packages/core' }
+    )
+    const expected = { whole: [['@a/core', ['@a/core']]], narrowed: ['@a/core'] }
+
+    expect(run(root)).toEqual({ fallback: expected, typescript: expected })
+  })
+
   it('needs nothing once the workspace package is built', () => {
     const root = pair(
       files({

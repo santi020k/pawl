@@ -10,7 +10,8 @@ import {
   newSuppressions,
   parseBaseline,
   readBaseline,
-  type Suppression
+  type Suppression,
+  writeBaseline
 } from '../src/check/baseline.ts'
 import { type TestFile, testCounts, WEAKER_TESTS, weakerTests } from '../src/check/tests.ts'
 import { defaultPolicy } from '../src/policy/merge.ts'
@@ -145,10 +146,19 @@ describe('the baseline schema', () => {
     expect(manifest.exports['./baseline.schema.json']).toBe('./pawl.baseline.schema.json')
   })
 
-  it('accepts the baseline this version writes', () => {
-    const written = createBaseline(SAMPLE_FINDINGS, SAMPLE_SUPPRESSIONS, testCounts(SAMPLE_TESTS))
+  it('is named first in the baseline this version writes, which matches it', () => {
+    const root = project()
+    const baseline = createBaseline(SAMPLE_FINDINGS, SAMPLE_SUPPRESSIONS, testCounts(SAMPLE_TESTS))
 
-    expect(schemaProblems(BASELINE_SCHEMA, written, 'baseline')).toEqual([])
+    writeBaseline(root, baseline)
+
+    const written = readFileSync(join(root, BASELINE_FILE), 'utf8')
+    const json: unknown = JSON.parse(written)
+
+    expect(BASELINE_SCHEMA.$id).toBe('https://unpkg.com/@santi020k/pawl/pawl.baseline.schema.json')
+    expect(written).toBe(`${JSON.stringify({ $schema: BASELINE_SCHEMA.$id, ...baseline }, null, 2)}\n`)
+    expect(schemaProblems(BASELINE_SCHEMA, json, 'baseline')).toEqual([])
+    expect(readBaseline(root)).toEqual(baseline)
   })
 
   it.each([
@@ -159,6 +169,7 @@ describe('the baseline schema', () => {
       'test counts without assertions',
       { version: 1, findings: {}, suppressions: {}, tests: { 'a.test.ts': { skipped: 0 } } }
     ],
+    ['a $schema that is not a string', { $schema: 1, version: 1, findings: {}, suppressions: {} }],
     ['an unknown key', { version: 1, findings: {}, suppressions: {}, ignored: [] }]
   ])('refuses %s', (_, baseline) => {
     expect(schemaProblems(BASELINE_SCHEMA, baseline, 'baseline')).not.toEqual([])

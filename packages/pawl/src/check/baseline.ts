@@ -28,13 +28,16 @@ export interface Baseline {
 
 const COUNT: JsonSchema = { type: 'integer', minimum: 0 }
 
+/** Where the baseline's JSON schema is published. The baseline names it, so an editor checks the file. */
+const SCHEMA_URL = 'https://unpkg.com/@santi020k/pawl/pawl.baseline.schema.json'
+
 /**
  * The JSON schema of `.pawl/baseline.json`. The format is frozen: a later pawl reads every
  * baseline an earlier one wrote, and `test/baseline-formats.test.ts` holds one from each release.
  */
 export const BASELINE_SCHEMA: JsonSchema = {
   $schema: 'http://json-schema.org/draft-07/schema#',
-  $id: 'https://unpkg.com/@santi020k/pawl/pawl.baseline.schema.json',
+  $id: SCHEMA_URL,
   title: 'pawl baseline',
   description:
     'Findings, disable comments and test counts a project already had, written by "pawl baseline": https://pawl.santi020k.com/guide/ratchet/',
@@ -42,6 +45,7 @@ export const BASELINE_SCHEMA: JsonSchema = {
   required: ['version', 'findings', 'suppressions'],
   additionalProperties: false,
   properties: {
+    $schema: { type: 'string', description: 'The JSON schema of this file, for editors. Pawl ignores it.' },
     version: { description: 'The format of the file. Always 1.', enum: [1] },
     findings: {
       type: 'object',
@@ -211,7 +215,12 @@ export const unreadableBaseline = (root: string): SetupIssue | undefined =>
       }
     : undefined
 
-export const writeBaseline = (root: string, baseline: Baseline): void => writeJson(join(root, BASELINE_FILE), baseline)
+/**
+ * Write the baseline, with `$schema` first. Every release since 0.1.0 reads past a key it does not
+ * know, so an earlier pawl still reads the file.
+ */
+export const writeBaseline = (root: string, baseline: Baseline): void =>
+  writeJson(join(root, BASELINE_FILE), { $schema: SCHEMA_URL, ...baseline })
 
 /** Find every comment that switches a check off. */
 export const scanSuppressions = (

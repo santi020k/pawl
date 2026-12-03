@@ -7,6 +7,10 @@
   "required": ["version", "findings", "suppressions"],
   "additionalProperties": false,
   "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "The JSON schema of this file, for editors. Pawl ignores it."
+    },
     "version": {
       "description": "The format of the file. Always 1.",
       "enum": [1]

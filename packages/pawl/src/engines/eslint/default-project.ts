@@ -82,7 +82,7 @@ export const rootConfigFiles = (root: string): string[] => {
     .sort()
 }
 
-/** A JavaScript file, which TypeScript does not take in from an installed package. */
+/** A JavaScript file, which TypeScript takes in from an installed package only as `maxNodeModuleJsDepth` allows. */
 const INSTALLED_JS = /\.[cm]?jsx?$/
 
 /** How many files pawl reads following imports from a tsconfig's root files. */
@@ -119,17 +119,27 @@ const importedFiles = (ts: TypeScriptApi, roots: readonly string[], options: unk
 
     return !below.startsWith('../') && !isAbsolute(below) && !below.split('/').includes('node_modules')
   }
-  // TypeScript takes in no JavaScript from node_modules by default (`maxNodeModuleJsDepth` is 0).
-  const followed = (file: string): boolean => inRepo(file) || !INSTALLED_JS.test(file)
+  // TypeScript takes in installed JavaScript only with `allowJs`, and only as deep in node_modules
+  // as `maxNodeModuleJsDepth` (0 by default): each import that lands in node_modules is one level.
+  const jsDepth =
+    isRecord(options) && options.allowJs === true && typeof options.maxNodeModuleJsDepth === 'number'
+      ? options.maxNodeModuleJsDepth
+      : 0
+  const followed = (file: string, depth: number): boolean =>
+    inRepo(file) || !INSTALLED_JS.test(file) || (jsDepth > 0 && depth <= jsDepth)
   const queue = [...roots]
-  const seen = new Set(queue.map(file => canonicalPath(file)))
+  // How deep in node_modules each file was reached, at the least: TypeScript keeps a file found
+  // deeper than its JavaScript limit once it finds it again within the limit.
+  const depths = new Map(queue.map(file => [canonicalPath(file), 0]))
   let complete = true
 
   for (const file of queue) {
-    if (seen.size > PROGRAM_FILE_LIMIT) {
+    if (depths.size > PROGRAM_FILE_LIMIT) {
       complete = false
       break
     }
+
+    const depth = depths.get(canonicalPath(file)) ?? 0
 
     const text = readText(file)
 
@@ -166,9 +176,13 @@ const importedFiles = (ts: TypeScriptApi, roots: readonly string[], options: unk
     ]
 
     for (const path of next.map(entry => canonicalPath(resolve(entry)))) {
-      if (seen.has(path) || !followed(path) || !existsSync(path)) continue
+      // Past the JavaScript limit every depth reads alike, so a file is reached again at most a few times.
+      const reached = Math.min(inRepo(path) ? depth : depth + 1, jsDepth + 1)
+      const known = depths.get(path)
 
-      seen.add(path)
+      if ((known !== undefined && known <= reached) || !followed(path, reached) || !existsSync(path)) continue
+
+      depths.set(path, reached)
       queue.push(path)
 
       if (inRepo(path)) found.add(path)

@@ -382,12 +382,14 @@ export const codeOf = (
 
       return end
     }
-    const nameEnd = word(at + 1)
+    // Whitespace and comments may come after the `<` too, as in `< /* c */ T,>`.
+    const nameStart = pastTrivia(text, at + 1)
+    const nameEnd = word(nameStart)
 
-    if (nameEnd === at + 1) return false
+    if (nameEnd === nameStart) return false
 
     const after = pastTrivia(text, nameEnd)
-    const name = text.slice(at + 1, nameEnd)
+    const name = text.slice(nameStart, nameEnd)
 
     if (MODIFIERS.has(name) && after > nameEnd && word(after) > after) return true
 
@@ -402,11 +404,12 @@ export const codeOf = (
   // Type arguments or parameters start at `at`, not a `<<` shift: `<` and a name that `>` or `,`
   // follows, past whitespace and comments, or type parameters, as in `identity<<T>(x: T) => T>`.
   const typeListAt = (at: number): boolean => {
-    let nameEnd = at + 1
+    const nameStart = pastTrivia(text, at + 1)
+    let nameEnd = nameStart
 
     while (nameEnd < text.length && WORD.test(text[nameEnd] ?? '')) nameEnd++
 
-    if (nameEnd === at + 1) return false
+    if (nameEnd === nameStart) return false
 
     const after = text[pastTrivia(text, nameEnd)]
 
@@ -622,12 +625,16 @@ export const codeOf = (
       expressionStarts() &&
       !typeNext &&
       typed === undefined &&
-      JSX_START.test(next ?? '') &&
+      JSX_START.test(text[pastTrivia(text, index + 1)] ?? '') &&
       !typeParameters(index)
     ) {
+      // Whitespace and comments may come after the `<`, as in `< /* c */ div>`; they are no code.
+      const start = pastTrivia(text, index + 1)
+
+      skip(index + 1, start)
       closing = false
       mode = 'tag'
-      index = pastTagName(index + 1)
+      index = pastTagName(start)
     } else if (char === '/' && expressionStarts()) {
       let end = index + 1
       let inClass = false

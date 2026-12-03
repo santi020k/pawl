@@ -537,6 +537,41 @@ describe('comments in a look-ahead of a .tsx file', () => {
   it('leave <T /* comment */>text</T> JSX', () => {
     expect(jsx("const view = <T /* comment */>require('x')</T>\n")).not.toContain("require('x')")
   })
+
+  it.each([
+    'export const id = < /* c */ T,>(v: T): T => v\n',
+    'export const id = < // c\n T,>(v: T): T => v\n',
+    'export const id = < /* c */ const T,>(v: T): T => v\n',
+    'export const id = < /* c */ T extends unknown>(v: T): T => v\n',
+    'export const all = identity<< /* c */ T>(x: T) => T>(x => x)\n'
+  ])('are skipped right after the <: %j', head => {
+    const code = jsx(`${head}${after}`)
+
+    expect(code).toMatch(/\(\w: T\)(?:: T)? => \w/)
+    expect(code).toContain(after)
+  })
+
+  it.each([
+    "const view = < /* c */ div>require('x')</div>\n",
+    "const view = < // c\n div>require('x')</div>\n",
+    "const view = < /* c */ T>require('x')</T>\n",
+    "const view = < /* c */ >require('x')</>\n"
+  ])('leave JSX with a comment right after the < as JSX: %j', text => {
+    const code = jsx(`${text}${after}`)
+
+    expect(code).not.toContain("require('x')")
+    expect(code).not.toContain('/* c */')
+    expect(code).toContain("import('@a/core')")
+    expect(code).toHaveLength(text.length + after.length)
+  })
+
+  it.each(['< ', '< /**/', '< //\n', '<< /**/'])('right after the < are read in linear time: %j', unit => {
+    const text = unit.repeat(200_000)
+    const started = performance.now()
+
+    expect(codeOf(text, { jsx: true })).toHaveLength(text.length)
+    expect(performance.now() - started).toBeLessThan(2000)
+  })
 })
 
 describe('type arguments after a value in a .tsx file', () => {

@@ -581,6 +581,72 @@ describe('the answer for an import', () => {
   })
 })
 
+describe('an installed package whose declarations re-export a workspace package', () => {
+  const wrapper = {
+    name: 'wrapper',
+    version: '1.0.0',
+    type: 'module',
+    types: './index.d.ts',
+    dependencies: { '@a/core': '*' }
+  }
+  const files = (at: string, core: Files = {}): Files => ({
+    'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT },
+    'packages/app/package.json': { name: 'app', type: 'module', dependencies: { wrapper: '^1.0.0' } },
+    'packages/app/src/a.ts': "export * from 'wrapper'\n",
+    [`${at}/package.json`]: wrapper,
+    [`${at}/index.d.ts`]: "export * from './core.js'\n",
+    [`${at}/core.d.ts`]: "export * from '@a/core'\n",
+    ...core
+  })
+  // As npm installs it, in the app's node_modules beside the link to @a/core.
+  const npm = (core?: Files): string => pair(files('packages/app/node_modules/wrapper', core))
+  // As pnpm installs it: the app links to the store, where @a/core is linked beside it.
+  const pnpm = (core?: Files): string =>
+    pair(files('node_modules/.pnpm/wrapper@1.0.0/node_modules/wrapper', core), {
+      'packages/app/node_modules/wrapper': 'node_modules/.pnpm/wrapper@1.0.0/node_modules/wrapper',
+      'node_modules/.pnpm/wrapper@1.0.0/node_modules/@a/core': 'packages/core'
+    })
+  const run = (root: string) => {
+    const scan = (typescript: null | undefined) => {
+      const whole = unbuiltWorkspacePackages(root, PACKAGES, typescript)
+      const narrowed = importedBy(root, ['packages/app/src/a.ts'], whole, PACKAGES, undefined, typescript)
+
+      return { whole: summary(whole), narrowed: narrowed.map(entry => entry.name) }
+    }
+    const fallback = scan(null)
+
+    linkTypescript(root)
+
+    return { fallback, typescript: scan(undefined) }
+  }
+  const reached = { whole: [['@a/core', ['@a/core']]], narrowed: ['@a/core'] }
+  const none = { whole: [], narrowed: [] }
+
+  it.each([
+    ['npm', npm],
+    ['pnpm', pnpm]
+  ])('reach it through them, as %s installs them', (_, install) => {
+    expect(run(install())).toEqual({ fallback: reached, typescript: reached })
+  })
+
+  it.each([
+    ['npm', npm],
+    ['pnpm', pnpm]
+  ])('need nothing once it is built, as %s installs them', (_, install) => {
+    expect(run(install(BUILT))).toEqual({ fallback: none, typescript: none })
+  })
+
+  it('do not block a narrowed check at an import of theirs pawl cannot place, as a peer left to the app', () => {
+    const root = npm({
+      'packages/app/node_modules/wrapper/core.d.ts': "export * from 'missing-peer'\n",
+      'packages/app/src/b.ts': "export * from '@a/core'\n"
+    })
+    const whole = { whole: [['@a/core', ['@a/core']]], narrowed: [] }
+
+    expect(run(root)).toEqual({ fallback: whole, typescript: whole })
+  })
+})
+
 describe('bare specifiers pawl places without TypeScript', () => {
   const PACKAGES_HERE = ['packages/core', 'packages/app']
   const root = (entry: string, files: Files = {}): string =>

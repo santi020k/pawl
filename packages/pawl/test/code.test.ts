@@ -105,7 +105,33 @@ describe('regular expressions and division', () => {
     expect(code).toContain("import('@a/core')")
   })
 
-  it.each(['++', '--', '!', 'a++', 'a!', '!/', '++/', 'a++/'])(
+  it.each([
+    ["count\n++/a'b/.lastIndex; import('@a/core')\n", "a'b"],
+    ["count\n--/a'b/.lastIndex; import('@a/core')\n", "a'b"],
+    ["count\r\n++/a'b/.lastIndex; import('@a/core')\n", "a'b"],
+    ["count // the count\n++/a'b/.lastIndex; import('@a/core')\n", "a'b"],
+    ["count /* the\n count */ ++/a'b/.lastIndex; import('@a/core')\n", "a'b"],
+    ["value\n!/a'b/.test(x); import('@a/core')\n", "a'b"],
+    ["const s = 'open\n++/a'b/.lastIndex; import('@a/core')\n", "a'b"]
+  ])('read ++, -- or ! on a new line after a value as prefix, as semicolon insertion does: %j', (text, body) => {
+    const code = codeOf(text)
+
+    expect(code).not.toContain(body)
+    expect(code).toHaveLength(text.length)
+    expect(code).toContain("import('@a/core')")
+  })
+
+  it.each([
+    "let count = 4; const half = count /* one */ ++ / 2; import('@a/core')\n",
+    "const half = value /* not null */ ! / 2; import('@a/core')\n"
+  ])('keep a postfix operator after a value on the same line, past a comment: %j', text => {
+    const code = codeOf(text)
+
+    expect(code).toContain(' / 2; ')
+    expect(code).toContain("import('@a/core')")
+  })
+
+  it.each(['\n++', 'a\n++/', 'a/*\n*/++/', 'a\n!/'])(
     'are read in linear time after postfix and prefix operators: %j',
     unit => {
       const text = unit.repeat(200_000)

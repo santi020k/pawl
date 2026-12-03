@@ -27,6 +27,9 @@ const VALUE_END: ReadonlySet<string> = new Set([')', ']', '"', "'", '`'])
 /** The strings of an import attribute that set its resolution mode, which a scan of imports reads. */
 const ATTRIBUTE_WORDS: ReadonlySet<string> = new Set(['resolution-mode', 'import', 'require'])
 
+/** A line terminator, as automatic semicolon insertion counts one. */
+const LINE_END = /[\n\r\u2028\u2029]/
+
 /** A character of an identifier or keyword. */
 const WORD = /[\w$]/
 /** A run of text with every character but line ends turned into a space, so offsets and lines stay. */
@@ -74,9 +77,13 @@ export const codeOf = (
   // character. What a string or template follows decides whether it names a module.
   let last = ''
   let beforeLast = ''
+  // A line ends between the last token and the next, in whitespace or a comment: no `++`, `--` or
+  // non-null `!` can follow a value across it, as automatic semicolon insertion rules.
+  let lineBreak = false
   const token = (value: string): void => {
     beforeLast = last
     last = value
+    lineBreak = false
   }
   // An expression can start here: at the start, after a keyword that begins an expression, and
   // after punctuation that is not the end of a value. After a name, a number or `)` it cannot.
@@ -253,6 +260,8 @@ export const codeOf = (
       const end = text.indexOf('*/', index + 2)
       const to = end === -1 ? text.length : end + 2
 
+      if (LINE_END.test(text.slice(index, to))) lineBreak = true
+
       skip(index, to)
       index = to
     } else if (char === '"' || char === "'") {
@@ -267,6 +276,8 @@ export const codeOf = (
 
       index = end + 1
       token(char)
+      // An unclosed string ends at its line's end, which the pass has read past.
+      lineBreak = text[end] === '\n'
     } else if (char === '`') {
       keep = inCall()
       mode = 'template'
@@ -311,6 +322,8 @@ export const codeOf = (
       index = end + 1
       // A value: a `/` after it divides.
       token('regex')
+      // Without its closing slash it ends at its line's end, which the pass has read past.
+      lineBreak = text[end] === '\n'
     } else {
       const top = open.at(-1)
 
@@ -326,17 +339,18 @@ export const codeOf = (
         token(text.slice(index, end))
         index = end
       } else if ((char === '+' || char === '-') && next === char) {
-        // `++` or `--`: after a value it is postfix and ends the value, as in `count++ / 2`; before
-        // an operand it is prefix, and an expression goes on after it.
-        token(expressionStarts() ? char + char : 'postfix')
+        // `++` or `--`: after a value on the same line it is postfix and ends the value, as in
+        // `count++ / 2`; before an operand, or on a new line, it is prefix, and an expression goes on.
+        token(expressionStarts() || lineBreak ? char + char : 'postfix')
         index += 2
-      } else if (char === '!' && next !== '=' && !expressionStarts()) {
-        // `!` after a value is TypeScript's non-null assertion, as in `value! / 2`, and ends the
-        // value; before an operand it is a logical not, as in `!/re/.test(x)`.
+      } else if (char === '!' && next !== '=' && !expressionStarts() && !lineBreak) {
+        // `!` after a value on the same line is TypeScript's non-null assertion, as in `value! / 2`,
+        // and ends the value; before an operand or on a new line it is a logical not, as in `!/re/`.
         token('postfix')
         index++
       } else {
-        if (!/\s/.test(char)) token(char)
+        if (LINE_END.test(char)) lineBreak = true
+        else if (!/\s/.test(char)) token(char)
 
         index++
       }

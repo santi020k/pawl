@@ -68,6 +68,10 @@
   
   Migration: remove workarounds that are now the default, such as `options: { '@typescript-eslint/prefer-nullish-coalescing': [{ ignorePrimitives: { string: true } }] }`, `biomeOptions: { 'biome:style/useImportType': { style: 'auto' } }`, a `testRunners.node` entry that only lists `node:test` files (ESLint only; keep it where Oxlint lints), and an override that turns `@next/next/no-img-element` off in packages that do not use Next. To keep rejecting every `void`, set `options: { 'no-void': [{ allowAsStatement: false }] }`, or turn on `biome:complexity/noVoid`. To keep inline `type` specifiers, set `biomeOptions: { '@typescript-eslint/consistent-type-imports': { style: 'inlineType' } }` and the matching ESLint `fixStyle`.
 
+### Patch Changes
+
+- `pawl migrate` keeps the `!` re-inclusions of the old config's ignores, in order, instead of dropping them. Before, `generated/**/*` then `!generated/keep.js` migrated as `generated` alone, so pawl skipped `keep.js`, which ESLint checked. A re-inclusion ESLint ignores, because an earlier pattern skips the whole folder, as `vendor/**` does for `!vendor/own.js`, is left out as before.
+
 ## 0.6.0
 
 ### Minor Changes

@@ -92,7 +92,7 @@ A project's `biome.json` extends the standard through the package's Biome entry 
 { "extends": ["@santi020k/pawl/biome"] }
 ```
 
-The policy's JSON schema is `@santi020k/pawl/schema.json`.
+The policy's JSON schema is `@santi020k/pawl/schema.json`, and the baseline's is `@santi020k/pawl/baseline.schema.json`, which `pawl baseline` names in the file's `$schema`.
 
 Technology presets live under `@santi020k/pawl/biome/<technology>`: `react`, `next`, `react-native`, `qwik`, `solid`, `vue`, `svelte`, `astro`, `tailwind`, `tanstack-query`, `drizzle`, `playwright` and `turbo`. See [Monorepos](/guide/monorepos/) for how `init` uses them.
 

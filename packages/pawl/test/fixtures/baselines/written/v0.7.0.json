@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "findings": {
+    "src/api/users.ts": {
+      "@typescript-eslint/no-explicit-any": 2
+    },
+    "src/server.ts": {
+      "eqeqeq": 1,
+      "no-console": 2
+    }
+  },
+  "suppressions": {
+    "src/legacy.ts": 3,
+    "src/server.ts": 1
+  },
+  "tests": {
+    "src/api/users.test.ts": {
+      "assertions": 5,
+      "skipped": 0,
+      "masks": 0
+    },
+    "src/server.test.ts": {
+      "assertions": 12,
+      "skipped": 1,
+      "masks": 2
+    }
+  }
+}

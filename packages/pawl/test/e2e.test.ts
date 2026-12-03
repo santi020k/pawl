@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, it as test } from 'vitest'
-import { BASELINE_FILE } from '../src/check/baseline.ts'
+import { BASELINE_FILE, BASELINE_SCHEMA } from '../src/check/baseline.ts'
 import { check } from '../src/check/check.ts'
 import { formatAgent } from '../src/check/output.ts'
 import { exitCode } from '../src/check/result.ts'
@@ -73,6 +73,7 @@ describe('a real project, with the real Biome', { timeout: 60_000 }, () => {
     })
     expect(baselined).toBe(3)
     expect(json(root, BASELINE_FILE)).toEqual({
+      $schema: BASELINE_SCHEMA.$id,
       version: 1,
       findings: { 'src/old.ts': { '@typescript-eslint/no-explicit-any': 1, eqeqeq: 1, 'no-var': 1 } },
       suppressions: { 'src/old.ts': 1 },
@@ -1146,7 +1147,13 @@ describe('Biome rule domains, with the real Biome', { timeout: 60_000 }, () => {
     link(root)
     await init(root, { editor: false })
     expect(json(root, 'biome.json')).toEqual({ extends: [BIOME_PRESET] })
-    expect(json(root, BASELINE_FILE)).toEqual({ version: 1, findings: {}, suppressions: {}, tests: {} })
+    expect(json(root, BASELINE_FILE)).toEqual({
+      $schema: BASELINE_SCHEMA.$id,
+      version: 1,
+      findings: {},
+      suppressions: {},
+      tests: {}
+    })
   })
 })
 

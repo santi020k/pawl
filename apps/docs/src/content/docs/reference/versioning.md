@@ -37,7 +37,7 @@ The range `init` writes for pawl, such as `^1.0.0`, takes minor and patch releas
 
 ### The files pawl reads
 
-- `.pawl/baseline.json`. A baseline that one 1.x release writes, every later 1.x release reads, and it keeps allowing the same findings.
+- `.pawl/baseline.json`, in the format [`@santi020k/pawl/baseline.schema.json`](/guide/ratchet/#the-baseline) describes. A baseline that one 1.x release writes, every later 1.x release reads, and it keeps allowing the same findings. Baselines written by 0.1 to 0.7 are read too, and pawl's tests hold one from each.
 - The hooks `init` writes for Git and for coding agents keep working after an update. `init` may write them differently in a minor release; running it again updates them.
 
 The files pawl generates, such as `biome.json`, `.oxlintrc.json` and `.pawl/rules/`, are pawl's to rewrite. Their contents are not covered, but after a minor or patch update, `pawl check` keeps passing on files an earlier 1.x release wrote. `pawl sync` brings them up to date when you want it to.

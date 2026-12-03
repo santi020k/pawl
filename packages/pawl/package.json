@@ -54,6 +54,7 @@
     "./biome/playwright": "./presets/playwright.biome.json",
     "./biome/turbo": "./presets/turbo.biome.json",
     "./schema.json": "./pawl.config.schema.json",
+    "./baseline.schema.json": "./pawl.baseline.schema.json",
     "./package.json": "./package.json"
   },
   "bin": {
@@ -63,6 +64,7 @@
     "dist",
     "presets",
     "pawl.config.schema.json",
+    "pawl.baseline.schema.json",
     "README.md"
   ],
   "scripts": {
@@ -73,7 +75,7 @@
     "oxlint-rules": "node scripts/build-oxlint-rules.ts && biome format --write src/engines/oxlint/rules.ts",
     "plugin-skill": "node scripts/build-plugin-skill.ts && biome format --write ../../plugins/pawl/skills/pawl/SKILL.md",
     "preset": "node scripts/build-preset.ts && biome format --write presets",
-    "schema": "node scripts/build-schema.ts && biome format --write pawl.config.schema.json",
+    "schema": "node scripts/build-schema.ts && biome format --write pawl.config.schema.json pawl.baseline.schema.json",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },

@@ -51,6 +51,7 @@ Review the baseline diff and commit it with the code fix. With the count lowered
 
 ```json title=".pawl/baseline.json"
 {
+  "$schema": "https://unpkg.com/@santi020k/pawl/pawl.baseline.schema.json",
   "version": 1,
   "findings": {
     "src/legacy.ts": {
@@ -69,6 +70,8 @@ Review the baseline diff and commit it with the code fix. With the count lowered
   }
 }
 ```
+
+The format is described by the JSON schema `@santi020k/pawl/baseline.schema.json` (`node_modules/@santi020k/pawl/pawl.baseline.schema.json`), and the `$schema` line names its published copy, so an editor can check the file. Pawl ignores that line: a baseline works with or without it. The format is frozen: every later release reads a baseline an earlier one wrote. See [Versioning and support](/reference/versioning/#the-files-pawl-reads).
 
 ## What fails
 

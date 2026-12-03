@@ -954,6 +954,61 @@ describe('imports the scan used to miss', () => {
   })
 })
 
+describe('an import of a subpath the package does not export', () => {
+  // Every declaration is missing, so a build would fix any subpath the package does export.
+  const exports = {
+    ...TYPED_EXPORT,
+    './public/*': { types: './dist/public/*.d.ts', default: './dist/public/*.js' },
+    './public/secret': null,
+    './gone': null,
+    './cjs-only': { import: null, require: { types: './dist/cjs.d.ts', default: './dist/cjs.js' } }
+  }
+  const scan = (files: Files) =>
+    both(pair({ 'packages/core/package.json': { name: '@a/core', type: 'module', exports }, ...files }))
+  const importing = (specifier: string, at = 'packages/app/src/a.ts'): Files => ({
+    [at]: `import { x } from '${specifier}'\n\nexport const y = x\n`
+  })
+
+  it.each(['@a/core/private', '@a/core/gone', '@a/core/public/secret', '@a/core/cjs-only'])(
+    'needs no build when nothing exports it to the import: %s',
+    specifier => {
+      expect(scan(importing(specifier))).toEqual(same([]))
+    }
+  )
+
+  it.each(['@a/core', '@a/core/public/a'])('needs the build of a subpath it does export: %s', specifier => {
+    expect(scan(importing(specifier))).toEqual(same([['@a/core', [specifier]]]))
+  })
+
+  it('needs the build of a subpath exported to require, for a require', () => {
+    const files = {
+      'packages/app/src/a.cts': "import core = require('@a/core/cjs-only')\n\nexport const y = core\n",
+      'packages/app/src/a.ts': 'export const y = 1\n'
+    }
+
+    expect(scan(files)).toEqual(same([['@a/core', ['@a/core/cjs-only']]]))
+  })
+
+  it("follows the same rule for the package's import of itself", () => {
+    const self = (specifier: string): Files => ({
+      'packages/app/src/a.ts': 'export const y = 1\n',
+      ...importing(specifier, 'packages/core/src/self.ts')
+    })
+
+    expect(scan(self('@a/core/private'))).toEqual(same([]))
+    expect(scan(self('@a/core'))).toEqual(same([['@a/core', ['@a/core']]]))
+  })
+
+  it('reads a package without exports by path, where a missing declaration can still be the build', () => {
+    const root = pair({
+      'packages/core/package.json': { name: '@a/core', type: 'module', types: './dist/index.d.ts' },
+      ...importing('@a/core/private')
+    })
+
+    expect(both(root)).toEqual(same([['@a/core', ['@a/core/private']]]))
+  })
+})
+
 describe('a types@ condition in exports', () => {
   it('applies only to the TypeScript versions its range names', () => {
     const root = pair({

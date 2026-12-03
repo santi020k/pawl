@@ -44,6 +44,12 @@ type Frame =
   | { kind: 'template'; depth: number; keep: boolean }
   | { kind: 'jsx'; depth: number; back: 'tag' | 'children'; elements: number; closing: boolean }
 
+/** The keywords whose `()` holds a condition or a loop's head, after which a statement starts. */
+const CONTROL: ReadonlySet<string> = new Set(['if', 'while', 'for', 'with'])
+
+/** The keywords before a name that a `:` annotates with a type, as in `let value: <T>(x: T) => T`. */
+const DECLARATIONS: ReadonlySet<string> = new Set(['let', 'const', 'var'])
+
 /** The modifiers a type parameter can have before its name: `<const T,>`, `<in out T,>`. */
 const MODIFIERS: ReadonlySet<string> = new Set(['const', 'in', 'out'])
 
@@ -80,15 +86,73 @@ export const codeOf = (
   // A line ends between the last token and the next, in whitespace or a comment: no `++`, `--` or
   // non-null `!` can follow a value across it, as automatic semicolon insertion rules.
   let lineBreak = false
+  // The brackets open in code, `(` marked `control` when it holds an `if`, `while`, `for` or `with`
+  // head, so that a statement, not a value, starts after its `)`.
+  const brackets: ('control' | '(' | '[' | '{')[] = []
+  // A type starts at the next token, after the `:` of an annotation; a `type` alias has been named
+  // and waits for its `=`; and the depth of brackets at which the type of an alias is read. No `<`
+  // in a type starts JSX, as in `type Identity = <T>(value: T) => T`.
+  let typeNext = false
+  let aliasNamed = false
+  let alias: number | undefined
   const token = (value: string): void => {
     beforeLast = last
     last = value
     lineBreak = false
+    typeNext = false
   }
   // An expression can start here: at the start, after a keyword that begins an expression, and
   // after punctuation that is not the end of a value. After a name, a number or `)` it cannot.
   const expressionStarts = (): boolean =>
     last === '' || REGEX_KEYWORDS.has(last) || (!VALUE_END.has(last) && !WORD.test(last.at(-1) ?? ''))
+  // A `:` that gives a type: after the name a `let`, `const` or `var` declares, or after a
+  // parameter's name, optional or not, right inside `(` or after a `,` there. A `:` of an object
+  // literal or of a conditional is none.
+  const annotates = (): boolean => {
+    const name = WORD.test(last.at(-1) ?? '') && !REGEX_KEYWORDS.has(last)
+
+    if (name && DECLARATIONS.has(beforeLast)) return true
+    if (brackets.at(-1) !== '(') return false
+
+    return (name && (beforeLast === '(' || beforeLast === ',')) || (last === '?' && WORD.test(beforeLast.at(-1) ?? ''))
+  }
+  // One punctuation character of code, kept track of: the brackets it opens and closes, and the
+  // start and end of a type it marks.
+  const punctuation = (char: string): void => {
+    if (char === '(') {
+      const control = (CONTROL.has(last) && beforeLast !== '.') || (last === 'await' && beforeLast === 'for')
+
+      brackets.push(control ? 'control' : '(')
+    } else if (char === '[' || char === '{') {
+      brackets.push(char)
+    } else if (char === ')' || char === ']' || char === '}') {
+      const opened = brackets.pop()
+
+      if (alias !== undefined && brackets.length < alias) alias = undefined
+      if (opened === 'control') {
+        // A statement starts after the head of an `if` or a loop, as after a `;`.
+        token(';')
+
+        return
+      }
+    } else if (char === ';') {
+      aliasNamed = false
+
+      if (alias === brackets.length) alias = undefined
+    } else if (char === '=' && aliasNamed) {
+      aliasNamed = false
+      alias = brackets.length
+    } else if (char === ':') {
+      const annotation = annotates()
+
+      token(char)
+      typeNext = annotation
+
+      return
+    }
+
+    token(char)
+  }
   // Right after `import(` or `require(`, as a module specifier is.
   const inCall = (): boolean => last === '(' && (beforeLast === 'import' || beforeLast === 'require')
   // Right after `from`, `import` or one of those calls.
@@ -148,6 +212,31 @@ export const codeOf = (
 
     for (; at < text.length; at++) {
       const current = text[at]
+
+      if (current === '"' || current === "'" || current === '`') {
+        // A quoted literal type, as `'>'`, holds no bracket; a quote that does not close ends at its line's end.
+        at++
+
+        while (at < text.length && text[at] !== current && (current === '`' || !LINE_END.test(text[at] ?? ''))) {
+          at += text[at] === '\\' ? 2 : 1
+        }
+
+        continue
+      }
+
+      if (current === '/' && text[at + 1] === '/') {
+        while (at + 1 < text.length && !LINE_END.test(text[at + 1] ?? '')) at++
+
+        continue
+      }
+
+      if (current === '/' && text[at + 1] === '*') {
+        const end = text.indexOf('*/', at + 2)
+
+        at = end === -1 ? text.length : end + 1
+
+        continue
+      }
 
       if (current === '<') depth++
       else if (current === '>' && text[at - 1] !== '=') depth--
@@ -302,7 +391,15 @@ export const codeOf = (
         mode = 'template'
         literal = index - 1
       }
-    } else if (jsx && char === '<' && expressionStarts() && JSX_START.test(next ?? '') && !typeParameters(index)) {
+    } else if (
+      jsx &&
+      char === '<' &&
+      expressionStarts() &&
+      !typeNext &&
+      alias === undefined &&
+      JSX_START.test(next ?? '') &&
+      !typeParameters(index)
+    ) {
       closing = false
       mode = 'tag'
       index = pastTagName(index + 1)
@@ -338,7 +435,13 @@ export const codeOf = (
 
         while (end < text.length && WORD.test(text[end] ?? '')) end++
 
-        token(text.slice(index, end))
+        const word = text.slice(index, end)
+
+        // `type Name` names an alias, unless `type` is a property, or the import of a type.
+        if (word === 'from') aliasNamed = false
+        else if (last === 'type' && beforeLast !== '.' && alias === undefined) aliasNamed = true
+
+        token(word)
         index = end
       } else if ((char === '+' || char === '-') && next === char) {
         // `++` or `--`: after a value on the same line it is postfix and ends the value, as in
@@ -351,8 +454,15 @@ export const codeOf = (
         token('postfix')
         index++
       } else {
-        if (LINE_END.test(char)) lineBreak = true
-        else if (!/\s/.test(char)) token(char)
+        if (LINE_END.test(char)) {
+          lineBreak = true
+
+          // A line that ends after a value ends the type of an alias at its own depth, as in
+          // `type Name = string`; a line that ends after `=` or `|` goes on with it.
+          if (alias === brackets.length && !expressionStarts()) alias = undefined
+        } else if (!/\s/.test(char)) {
+          punctuation(char)
+        }
 
         index++
       }

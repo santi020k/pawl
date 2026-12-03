@@ -363,6 +363,13 @@ suite('detect', () => {
     expect(importsNodeTest(`// import { test } from 'node:test'${end}export const x = 1${end}`)).toBe(false)
   })
 
+  it('does not take a regular expression after the head of an if for an import of node:test', () => {
+    expect(
+      importsNodeTest("import {it} from 'vitest'; if (ready) /require('node:test')/.test(text)", 'example.test.ts')
+    ).toBe(false)
+    expect(importsNodeTest("if (ready) require('node:test')\n", 'example.test.ts')).toBe(true)
+  })
+
   it('reads imports of node:test line by line, in linear time', () => {
     expect(importsNodeTest('import test from "node:test"')).toBe(true)
     expect(importsNodeTest("export { test } from 'node:test'")).toBe(true)

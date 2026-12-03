@@ -265,3 +265,83 @@ describe('JSX nested in an attribute and type arguments on a tag', () => {
     if (element.includes('kept-call')) expect(code).toContain("require('kept-call')")
   })
 })
+
+describe('types in a .tsx file', () => {
+  const jsx = (text: string): string => codeOf(text, { jsx: true })
+  const after = "export const load = () => import('@a/core')\n"
+
+  it.each([
+    'export type Identity = <T>(value: T) => T\n',
+    'type Pair<T = unknown> = <U>(value: T) => U\n',
+    'type Many =\n  | (<T>(value: T) => T)\n  | string\n',
+    'type Box = {\n  map: <T>(value: T) => T\n}\n',
+    'let pick: <T>(value: T) => T\n',
+    'function apply(map: <T>(value: T) => T) {}\n',
+    'function apply(first: number, map?: <T>(value: T) => T) {}\n'
+  ])('have no JSX, and code after them stays: %j', head => {
+    const text = `${head}${after}`
+
+    expect(jsx(text)).toBe(text)
+  })
+
+  it.each([
+    "type Name = string\nconst view = <T>require('x')</T>\n",
+    "type Name = string; const view = <T>require('x')</T>\n",
+    "const options = { view: <T>require('x')</T> }\n",
+    "const view = ready ? null : <T>require('x')</T>\n",
+    "import type Name from 'name'\nconst view = <T>require('x')</T>\n"
+  ])('leave JSX outside a type alone: %j', text => {
+    expect(jsx(text)).not.toContain("require('x')")
+  })
+})
+
+describe('quoted type arguments on a tag', () => {
+  const jsx = (text: string): string => codeOf(text, { jsx: true })
+  const after = "import { kept } from 'kept'"
+
+  it.each([
+    "<Select<'>'> />",
+    '<Select<">"> />',
+    '<Select<`>`> />',
+    '<Select</* > */ Option> />',
+    "<Select<'a\\'>'> label='x' />"
+  ])('skip a > in a quoted literal or a comment: %s', element => {
+    const code = jsx(`const view = ${element}\n${after}\n`)
+
+    expect(code).toContain(after)
+  })
+})
+
+describe('the head of an if or a loop', () => {
+  it.each([
+    "if (ready) /require('node:test')/.test(text)\n",
+    "while (ready) /a'b/.test(text)\n",
+    "for (;;) /a'b/.test(text)\n",
+    "for await (const line of lines) /a'b/.test(line)\n",
+    "if (ready) {} else if ((a)) /a'b/.test(text)\n"
+  ])('is followed by a statement, where a / starts a regular expression: %j', text => {
+    const code = codeOf(text)
+
+    expect(code).not.toContain("a'b")
+    expect(code).not.toContain("require('node:test')")
+    expect(code).toHaveLength(text.length)
+  })
+
+  it.each(['const half = item.if(x) / 2 / y\n', 'if ((a) / 2 / b) {}\n', 'while (f(a) / 2 / b) {}\n'])(
+    'leaves a division in or after other parentheses alone: %j',
+    text => {
+      expect(codeOf(text)).toBe(text)
+    }
+  )
+
+  it.each(['if(', ')', 'if()/', 'for(', "<A<'", '<A</*', '<A<//', 'type A=<', 'type A=(', 'let a:<', '(a:<'])(
+    'is read in linear time, with types and tag type arguments: %j',
+    unit => {
+      const text = unit.repeat(200_000)
+      const started = performance.now()
+
+      expect(codeOf(text, { jsx: true })).toHaveLength(text.length)
+      expect(performance.now() - started).toBeLessThan(2000)
+    }
+  )
+})

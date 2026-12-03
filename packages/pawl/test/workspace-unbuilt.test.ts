@@ -2547,6 +2547,23 @@ describe('JSX text in a .tsx file', () => {
   })
 })
 
+describe('types and type arguments in a .tsx file', () => {
+  const core = { 'packages/core/package.json': { name: '@a/core', type: 'module', exports: TYPED_EXPORT } }
+
+  it.each([
+    ['a generic function type', 'export type Identity = <T>(value: T) => T\n'],
+    ['a quoted > in type arguments', "declare function Select<T>(props: {}): null\nexport const v = <Select<'>'> />\n"]
+  ])('leave an import after %s to the scan', (_, head) => {
+    const root = pair({
+      ...core,
+      'packages/app/src/a.ts': 'export const a = 1\n',
+      'packages/app/src/view.tsx': `${head}export const load = () => import('@a/core')\n`
+    })
+
+    expect(both(root)).toEqual(same([['@a/core', ['@a/core']]]))
+  })
+})
+
 describe('the typesVersions of a folder a relative import names', () => {
   it('apply for the installed TypeScript version, not an assumed one', () => {
     const ignored = makeIgnore(['**/lib/**'])

@@ -53,7 +53,7 @@ export const reportFile = (plan: Omit<MigratePlan, 'actions'>, backup: string | 
           `With \`--adopt-standard\`, ${plural(plan.effective.adopted.length, 'rule')} take pawl's level instead of the old one: pawl runs them too, at another level, or the old config had them off. Anything the old config enforced that pawl would not is still in the policy.`,
           '',
           ...(() => {
-            const reporting = plan.effective.adopted.filter(item => item.old === 'off').map(item => item.rule)
+            const reporting = plan.effective.adopted.filter(item => item.off).map(item => item.rule)
             const lowered = plan.effective.adopted.filter(item => rank(item.standard) < rank(item.old))
 
             return [
@@ -73,7 +73,10 @@ export const reportFile = (plan: Omit<MigratePlan, 'actions'>, backup: string | 
           })(),
           '| Rule | Old config | Standard |',
           '| --- | --- | --- |',
-          ...plan.effective.adopted.map(item => `| \`${item.rule}\` | ${item.old} | ${item.standard} |`),
+          ...plan.effective.adopted.map(
+            item =>
+              `| \`${item.rule}\` | ${item.old}${item.off && item.old !== 'off' ? ', off for some files' : ''} | ${item.standard} |`
+          ),
           ''
         ]
       : []),

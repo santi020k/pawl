@@ -82,6 +82,9 @@ export const rootConfigFiles = (root: string): string[] => {
     .sort()
 }
 
+/** A JavaScript file, which TypeScript does not take in from an installed package. */
+const INSTALLED_JS = /\.[cm]?jsx?$/
+
 /** How many files pawl reads following imports from a tsconfig's root files. */
 const PROGRAM_FILE_LIMIT = 20_000
 
@@ -95,9 +98,10 @@ interface Walk {
  * The files of the repo a TypeScript program takes in through imports from its root files: each
  * module specifier and `/// <reference path>` the unbuilt check's scan finds (see `fileImports`),
  * resolved with the tsconfig's options in the mode TypeScript uses for that import (see
- * `importIsEsm`), followed when it lands in the repo outside node_modules. Up to
- * `PROGRAM_FILE_LIMIT` files, as absolute paths with forward slashes. Empty without the API.
- * Incomplete when the limit stopped it with files left to read, whose imports it never saw.
+ * `importIsEsm`), and followed. Installed declarations are followed too, as a package's `.d.ts`
+ * can re-export a file of the repo, but only the repo's own files outside node_modules are given
+ * back. Up to `PROGRAM_FILE_LIMIT` files read, as absolute paths with forward slashes. Empty without
+ * the API. Incomplete when the limit stopped it with files left to read, whose imports it never saw.
  */
 const importedFiles = (ts: TypeScriptApi, roots: readonly string[], options: unknown, root: string): Walk => {
   const found = new Set<string>()
@@ -115,6 +119,8 @@ const importedFiles = (ts: TypeScriptApi, roots: readonly string[], options: unk
 
     return !below.startsWith('../') && !isAbsolute(below) && !below.split('/').includes('node_modules')
   }
+  // TypeScript takes in no JavaScript from node_modules by default (`maxNodeModuleJsDepth` is 0).
+  const followed = (file: string): boolean => inRepo(file) || !INSTALLED_JS.test(file)
   const queue = [...roots]
   const seen = new Set(queue.map(file => canonicalPath(file)))
   let complete = true
@@ -160,11 +166,12 @@ const importedFiles = (ts: TypeScriptApi, roots: readonly string[], options: unk
     ]
 
     for (const path of next.map(entry => canonicalPath(resolve(entry)))) {
-      if (seen.has(path) || !inRepo(path) || !existsSync(path)) continue
+      if (seen.has(path) || !followed(path) || !existsSync(path)) continue
 
       seen.add(path)
-      found.add(path)
       queue.push(path)
+
+      if (inRepo(path)) found.add(path)
     }
   }
 

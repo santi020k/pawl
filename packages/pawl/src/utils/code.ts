@@ -325,6 +325,16 @@ export const codeOf = (
 
         token(text.slice(index, end))
         index = end
+      } else if ((char === '+' || char === '-') && next === char) {
+        // `++` or `--`: after a value it is postfix and ends the value, as in `count++ / 2`; before
+        // an operand it is prefix, and an expression goes on after it.
+        token(expressionStarts() ? char + char : 'postfix')
+        index += 2
+      } else if (char === '!' && next !== '=' && !expressionStarts()) {
+        // `!` after a value is TypeScript's non-null assertion, as in `value! / 2`, and ends the
+        // value; before an operand it is a logical not, as in `!/re/.test(x)`.
+        token('postfix')
+        index++
       } else {
         if (!/\s/.test(char)) token(char)
 

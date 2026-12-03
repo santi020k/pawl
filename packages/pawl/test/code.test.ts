@@ -77,6 +77,44 @@ describe('regular expressions and division', () => {
       expect(codeOf(text)).toBe(text)
     }
   )
+
+  it.each([
+    "let count = 4; const half = count++ / 2; import('@a/core')\n",
+    "let count = 4; const half = count-- / 2; import('@a/core')\n",
+    "const half = list[0]++ / 2; import('@a/core')\n",
+    "const half = f(x)! / 2; import('@a/core')\n",
+    "const half = value! / 2; import('@a/core')\n",
+    "const half = value!! / 2 / n; import('@a/core')\n",
+    "const ok = value !== x / 2; import('@a/core')\n"
+  ])('read a division after a postfix ++, -- or a non-null assertion: %s', text => {
+    expect(codeOf(text)).toBe(text)
+    expect(codeOf(text, { specifiersOnly: true })).toContain("import('@a/core')")
+  })
+
+  it.each([
+    ["const ok = !/a'b/.test(x); import('@a/core')\n", "a'b"],
+    ["const ok = !!/a'b/.test(x); import('@a/core')\n", "a'b"],
+    ["const n = ++/a'b/.lastIndex; import('@a/core')\n", "a'b"],
+    ["const n = --/a'b/.lastIndex; import('@a/core')\n", "a'b"],
+    ["const n = a + ++/a'b/.lastIndex; import('@a/core')\n", "a'b"]
+  ])('read a regular expression after a logical not or a prefix ++ or --: %s', (text, body) => {
+    const code = codeOf(text)
+
+    expect(code).not.toContain(body)
+    expect(code).toHaveLength(text.length)
+    expect(code).toContain("import('@a/core')")
+  })
+
+  it.each(['++', '--', '!', 'a++', 'a!', '!/', '++/', 'a++/'])(
+    'are read in linear time after postfix and prefix operators: %j',
+    unit => {
+      const text = unit.repeat(200_000)
+      const started = performance.now()
+
+      expect(codeOf(text)).toHaveLength(text.length)
+      expect(performance.now() - started).toBeLessThan(2000)
+    }
+  )
 })
 
 describe('the JSX of a .tsx or .jsx file', () => {

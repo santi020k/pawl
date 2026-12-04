@@ -133,6 +133,15 @@ const NOT_VALUES: ReadonlySet<string> = new Set([
 /** The first character of a line that goes on with the declaration on the line before, as `, b = 2`. */
 const DECLARATION_GOES_ON = /[,.?:+\-*/%&|^=<>([`]/
 
+/** The tokens before a mapped type's `?`, as `-?` in `{ [K in keyof T]-?: T[K] }`. */
+const MAPPED: ReadonlySet<string> = new Set(['-', '+'])
+
+/**
+ * A token that ends a member's name in an interface, a class or an object type: a name or a
+ * keyword, as `in` or `get`, a number, a quoted name's closing quote, or a computed name's `]`.
+ */
+const memberName = (token: string): boolean => endsWord(token) || token === "'" || token === '"' || token === ']'
+
 /** The tokens before a parameter's name or pattern: `(`, `,`, a rest's `...`, or a parameter property's modifier. */
 const PARAMETER_BEFORE: ReadonlySet<string> = new Set([
   '(',
@@ -298,7 +307,7 @@ export const codeOf = (
 
     if ((CONTROL.has(last) && beforeLast !== '.') || (last === 'await' && beforeLast === 'for')) return 'control'
     if (last === 'function' || (name && METHOD_BEFORE.has(beforeLast))) return 'function'
-    if (name && brackets.at(-1) === 'members' && !initializer) return 'function'
+    if (memberName(last) && brackets.at(-1) === 'members' && !initializer) return 'function'
 
     return ARROW_BEFORE.has(last) ? 'arrow' : '('
   }
@@ -326,7 +335,7 @@ export const codeOf = (
     // A member's name, optional or an index signature, in an interface, a class or an object type;
     // not a conditional in a class field's initializer.
     if (inside === 'members') {
-      return !initializer && (name || last === ']' || (last === '?' && endsWord(beforeLast)))
+      return !initializer && (memberName(last) || (last === '?' && (memberName(beforeLast) || MAPPED.has(beforeLast))))
     }
 
     if (inside !== '(' && inside !== 'function' && inside !== 'arrow') return false

@@ -3082,6 +3082,7 @@ describe('types and type arguments in a .tsx file', () => {
     ['an annotated destructuring', 'export const {id}: {id: <T>(value: T) => T} = {id: x => x};\n'],
     ['a type after as', 'export const factories = {} as { create: <T>(value: T) => T }; '],
     ['a later declarator', 'export const a = 1, factory: <T>(value: T) => T = value => value; '],
+    ['a quoted member name', "export interface Factory { 'create': <T>(value: T) => T }; "],
     [
       'type arguments on a call',
       'const identity = <T,>(value: T) => value\nexport const all = identity<<T>(x: T) => T>(x => x)\n'

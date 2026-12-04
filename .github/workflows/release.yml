@@ -66,6 +66,16 @@ jobs:
           node scripts/release.ts plan >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT"
 
+      # The release keeps what the release before it promised. CI checked that on the pull request,
+      # but against the release before as it was then, perhaps a branch that has moved since. So the
+      # guard runs again on what is published, against that release's tag by now, and the checks that
+      # passed on the pull request do not skip it.
+      - name: Keep what the last release promised
+        if: steps.plan.outputs.publish == 'true'
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: node scripts/release.ts contract --release "release/v${VERSION}"
+
       # CI ran the gate on the release pull request. It is not run again when that result is proven
       # to be about the files of this commit: the commit is the merge of a pull request whose head has
       # the same tree and already held everything on main, and every required check passed on that

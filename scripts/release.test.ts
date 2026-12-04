@@ -18,7 +18,10 @@ import {
   type NpmState,
   nodeChanges,
   npmStateFrom,
+  type PackState,
   type PolicyPackage,
+  packChanges,
+  peerChanges,
   policyPackageChanges,
   type ReleasePackage,
   type RuleState,
@@ -32,7 +35,8 @@ import {
   schemaChanges,
   sourceProblems,
   standardChanges,
-  versionChanges
+  versionChanges,
+  workflowCommand
 } from './release.ts'
 
 const changelog =
@@ -214,9 +218,14 @@ const ruleState = (overrides: Partial<RuleState> = {}): RuleState => ({
   ...overrides
 })
 
-const standard = (rules: Readonly<Record<string, RuleState>>, packs: readonly string[] = ['react']): Standard => ({
+const standard = (
+  rules: Readonly<Record<string, RuleState>>,
+  packs: readonly string[] = ['react'],
+  packStates: ReadonlyMap<string, PackState> = new Map()
+): Standard => ({
   rules: new Map(Object.entries(rules)),
-  packs
+  packs,
+  packStates
 })
 
 const baseRules: Readonly<Record<string, RuleState>> = {
@@ -263,23 +272,43 @@ describe('releaseVersion', () => {
 })
 
 describe('contractBase', () => {
-  const tags = ['v0.5.0', 'v0.7.0', 'v0.6.0', 'v1.0.0-beta.1', 'nightly', '']
+  const tags = ['v0.5.0', 'v0.6.0', 'v1.0.0-beta.1', 'nightly', '']
 
-  it('is the newest release tag at or before the version', () => {
-    assert.equal(contractBase(tags, '0.8.0'), 'v0.7.0')
-    // The unreleased work on a branch that still has the last release's version.
-    assert.equal(contractBase(tags, '0.7.0'), 'v0.7.0')
-    assert.equal(contractBase(tags, '0.6.5'), 'v0.6.0')
+  it('is the newest release tag before the version', () => {
+    assert.deepEqual(contractBase(tags, [], '0.7.0'), { ref: 'v0.6.0', version: '0.6.0', branch: false })
+    assert.deepEqual(contractBase(tags, [], '0.6.5')?.ref, 'v0.6.0')
   })
 
-  it('skips prerelease tags and tags after the version', () => {
-    assert.equal(contractBase(tags, '1.0.0'), 'v0.7.0')
-    assert.equal(contractBase(['v1.0.0'], '1.0.0-rc.1'), undefined)
+  it('is a release branch whose version has no tag yet', () => {
+    const release = contractBase([], ['release/v0.7.0'], '0.8.0')
+    assert.deepEqual(release, { ref: 'release/v0.7.0', version: '0.7.0', branch: true })
+    assert.equal(contractBase(['v0.6.0'], ['origin/release/v0.7.0'], '0.8.0')?.ref, 'origin/release/v0.7.0')
   })
 
-  it('is undefined without a release tag', () => {
-    assert.equal(contractBase([], '0.8.0'), undefined)
-    assert.equal(contractBase(['v0.9.0'], '0.8.0'), undefined)
+  it('takes the tag over the branch of the same version, and a local branch over its copy on origin', () => {
+    const branches = ['origin/release/v0.6.0', 'origin/release/v0.7.0', 'release/v0.7.0']
+    assert.equal(contractBase(tags, branches, '0.7.0')?.ref, 'v0.6.0')
+    assert.equal(contractBase(tags, branches, '0.8.0')?.ref, 'release/v0.7.0')
+    assert.equal(contractBase(['v0.7.0', ...tags], branches, '0.8.0')?.ref, 'v0.7.0')
+  })
+
+  it('leaves out the version itself and what comes after it', () => {
+    const branches = ['release/v0.8.0', 'release/v0.9.0', 'release/v0.8.0-beta.1', 'release/v0.5.0-merged']
+    assert.equal(contractBase(['v0.6.0', 'v0.7.0', 'v0.8.0'], branches, '0.8.0')?.ref, 'v0.7.0')
+    assert.equal(contractBase(['v0.6.0'], branches, '0.8.0')?.ref, 'v0.6.0')
+  })
+
+  it('takes the release at the version too when asked, for a change that goes into no release branch', () => {
+    assert.equal(contractBase(['v0.6.0', 'v0.7.0'], [], '0.7.0', true)?.ref, 'v0.7.0')
+    assert.equal(contractBase(['v0.6.0'], ['origin/release/v0.7.0'], '0.7.0', true)?.ref, 'origin/release/v0.7.0')
+    assert.equal(contractBase(['v0.6.0'], [], '0.7.0', true)?.ref, 'v0.6.0')
+  })
+
+  it('skips prereleases, and is undefined without a release before the version', () => {
+    assert.equal(contractBase(tags, [], '1.0.0')?.ref, 'v0.6.0')
+    assert.equal(contractBase(['v1.0.0'], [], '1.0.0-rc.1'), undefined)
+    assert.equal(contractBase([], [], '0.8.0'), undefined)
+    assert.equal(contractBase(['v0.9.0'], ['release/v0.8.0'], '0.8.0'), undefined)
   })
 })
 
@@ -628,6 +657,169 @@ describe('schemaChanges', () => {
   })
 })
 
+describe('schemaChanges, closed objects and types', () => {
+  it('refuses an object it closes to keys it does not name, but not a new one', () => {
+    const closed = withProperty('style', { ...configSchema.properties.style, additionalProperties: false })
+    assert.deepEqual(schemaChanges('pawl.config.schema.json', configSchema, closed), [
+      'pawl.config.schema.json: "style" no longer takes keys it does not name.'
+    ])
+    const fresh = withProperty('detect', { type: 'object', additionalProperties: false, properties: {} })
+    assert.deepEqual(schemaChanges('pawl.config.schema.json', configSchema, fresh), [])
+  })
+
+  it('refuses a type a place no longer takes, and accepts one it widens', () => {
+    const narrowed = withProperty('overrides', {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['files'],
+        properties: { files: { type: 'string' }, rules: { type: 'object' } }
+      }
+    })
+    assert.deepEqual(schemaChanges('pawl.config.schema.json', configSchema, narrowed), [
+      'pawl.config.schema.json: "overrides[].files" no longer takes a value of type array.'
+    ])
+    const widened = withProperty('engine', { type: ['string', 'boolean'], enum: ['auto', 'biome', 'oxlint', 'eslint'] })
+    assert.deepEqual(schemaChanges('pawl.config.schema.json', configSchema, widened), [])
+    const whole = { type: 'object', properties: { lineWidth: { type: 'integer' } } }
+    const number = { type: 'object', properties: { lineWidth: { type: 'number' } } }
+    assert.deepEqual(schemaChanges('pawl.config.schema.json', whole, number), [])
+    assert.equal(schemaChanges('pawl.config.schema.json', number, whole).length, 1)
+  })
+
+  it('reads the types of a choice together, and leaves a place that takes any type to the other checks', () => {
+    const choice = withProperty('engine', { anyOf: [{ type: 'string' }, { type: 'boolean' }] })
+    assert.deepEqual(schemaChanges('pawl.config.schema.json', choice, withProperty('engine', { type: 'string' })), [
+      'pawl.config.schema.json: "engine" no longer takes a value of type boolean.'
+    ])
+    // `extends` has a branch that is a $ref, so it takes any type.
+    assert.deepEqual(
+      schemaChanges('pawl.config.schema.json', configSchema, withProperty('extends', { type: 'string' })),
+      []
+    )
+  })
+})
+
+describe('peerChanges', () => {
+  const peers = (ranges: Readonly<Record<string, string>>): ReadonlyMap<string, ReadonlyMap<string, string>> =>
+    new Map([['@santi020k/pawl', new Map(Object.entries(ranges))]])
+  const base = peers({
+    eslint: '>=9.35.0',
+    'eslint-plugin-vue': '>=10.0.0',
+    '@biomejs/biome': '2.6.8',
+    oxlint: '>=1.94.0'
+  })
+
+  it('accepts the same floors, a lower one, a new peer and a peer that is gone', () => {
+    assert.deepEqual(peerChanges(base, base), [])
+    assert.deepEqual(peerChanges(base, peers({ eslint: '>=9.0.0', prettier: '>=3.0.0' })), [])
+  })
+
+  it('refuses a floor that rises, and a range it cannot read', () => {
+    assert.deepEqual(peerChanges(base, peers({ eslint: '>=9.40.0', 'eslint-plugin-vue': '>10.0.0' })), [
+      '@santi020k/pawl raises the oldest eslint it works with from 9.35.0 to 9.40.0. A floor rises only in a major release, or as the fix of a floor that never worked.',
+      '@santi020k/pawl changes its range for eslint-plugin-vue from ">=10.0.0" to ">10.0.0", which this check cannot compare. Write it as >=<version>.'
+    ])
+  })
+
+  it('lets a minor release move the pins of Biome and Oxlint', () => {
+    assert.deepEqual(peerChanges(base, peers({ '@biomejs/biome': '2.7.0', oxlint: '>=1.99.0' })), [])
+  })
+})
+
+const packState = (overrides: Partial<PackState> = {}): PackState => ({
+  plugin: 'eslint-plugin-vue',
+  range: '>=10.0.0',
+  auto: undefined,
+  when: ['vue'],
+  preset: 'configs.flat/recommended',
+  morePresets: [],
+  rules: { 'vue/no-v-html': 'warn', 'vue/require-default-prop': 'off', 'vue/no-mutating-props': 'error' },
+  ...overrides
+})
+
+const packs = (states: Readonly<Record<string, PackState>>): ReadonlyMap<string, PackState> =>
+  new Map(Object.entries(states))
+
+describe('packChanges', () => {
+  const base = packs({
+    vue: packState(),
+    typescript: packState({ plugin: 'typescript-eslint', auto: 'linter-ts', when: [] })
+  })
+
+  it('accepts the same packs, a lower level, a trigger or preset taken away and a lower floor', () => {
+    assert.deepEqual(packChanges(base, base), { problems: [], notes: [] })
+    const looser = packs({
+      vue: packState({ when: [], range: '>=9.0.0', rules: { ...packState().rules, 'vue/no-mutating-props': 'warn' } }),
+      typescript: packState({ plugin: 'typescript-eslint', auto: undefined, when: [] })
+    })
+    assert.deepEqual(packChanges(base, looser), { problems: [], notes: [] })
+  })
+
+  it('refuses a pack that turns on in more places: by itself, further, or by a new trigger', () => {
+    const head = packs({
+      vue: packState({ auto: 'linter-ts', when: ['vue', 'nuxt'] }),
+      typescript: packState({ plugin: 'typescript-eslint', auto: 'linter', when: [] })
+    })
+    assert.deepEqual(packChanges(base, head).problems, [
+      'The vue pack now turns on by itself (auto: linter-ts).',
+      'The vue pack now turns on where a project depends on nuxt and has eslint-plugin-vue installed.',
+      'The typescript pack now turns on by itself (auto: linter).'
+    ])
+  })
+
+  it('refuses a pack that turns more on: a preset laid over, a level raised, a level it stops setting', () => {
+    const { 'vue/require-default-prop': _off, ...kept } = packState().rules
+    const head = packs({
+      ...Object.fromEntries(base),
+      vue: packState({
+        morePresets: ['configs.flat/strongly-recommended'],
+        rules: { ...kept, 'vue/no-v-html': 'error' }
+      })
+    })
+    assert.deepEqual(packChanges(base, head).problems, [
+      'The vue pack lays configs.flat/strongly-recommended of eslint-plugin-vue over its preset.',
+      'The vue pack takes "vue/no-v-html" from warn to error.',
+      'The vue pack no longer sets "vue/require-default-prop" to off, so eslint-plugin-vue\'s preset decides its level.'
+    ])
+  })
+
+  it('notes another first preset and a new level, which only the plugin can tell', () => {
+    const head = packs({
+      ...Object.fromEntries(base),
+      vue: packState({ preset: 'configs.flat/essential', rules: { ...packState().rules, 'vue/html-indent': 'warn' } })
+    })
+    const changes = packChanges(base, head)
+    assert.deepEqual(changes.problems, [])
+    assert.equal(changes.notes.length, 2)
+  })
+
+  it('refuses a raised plugin floor', () => {
+    const head = packs({ ...Object.fromEntries(base), vue: packState({ range: '>=10.2.0' }) })
+    assert.deepEqual(packChanges(base, head).problems, [
+      'The vue pack raises the oldest eslint-plugin-vue it works with from 10.0.0 to 10.2.0.'
+    ])
+  })
+
+  it('accepts a new pack that waits to be named or detected, and refuses one that turns on by itself', () => {
+    const named = packChanges(base, packs({ ...Object.fromEntries(base), svelte: packState({ when: [] }) }))
+    assert.deepEqual(named, { problems: [], notes: [] })
+    const detected = packChanges(base, packs({ ...Object.fromEntries(base), svelte: packState({ when: ['svelte'] }) }))
+    assert.deepEqual(detected.problems, [])
+    assert.match(detected.notes.join('\n'), /The svelte pack is new\. It turns on where a project depends on svelte/)
+    const automatic = packChanges(base, packs({ ...Object.fromEntries(base), svelte: packState({ auto: 'linter' }) }))
+    assert.match(automatic.problems.join('\n'), /The svelte pack is new and turns on by itself \(auto: linter\)/)
+  })
+})
+
+describe('workflowCommand', () => {
+  it('makes a line GitHub Actions shows as an annotation, with what would end the command escaped', () => {
+    assert.equal(workflowCommand('notice', 'A note.'), '::notice title=Release contract::A note.')
+    // cspell:disable-next-line -- %0A is an escaped newline
+    assert.equal(workflowCommand('error', '100% wrong\nnow'), '::error title=Release contract::100%25 wrong%0Anow')
+  })
+})
+
 describe('reportVersionChanges', () => {
   it('accepts the same version, and a base that had none', () => {
     assert.deepEqual(reportVersionChanges(1, 1), [])
@@ -754,6 +946,7 @@ const contractOf = (overrides: Partial<Contract> = {}): Contract => ({
   baseline: undefined,
   reportVersion: 1,
   node: new Map([['@santi020k/pawl', '>=22.18.0']]),
+  peers: new Map([['@santi020k/pawl', new Map([['eslint', '>=9.35.0']])]]),
   exports: baseSubpaths,
   cli: cli(),
   ...overrides
@@ -775,25 +968,33 @@ describe('contractChanges', () => {
   })
 
   it('lists every problem of every part at once', () => {
+    const base = contractOf({ standard: standard(baseRules, ['react'], packs({ vue: packState() })) })
     const head = contractOf({
-      standard: standard(changedRules({ 'no-console': ruleState({ level: 'error', strict: 'warn' }) })),
+      standard: standard(
+        changedRules({ 'no-console': ruleState({ level: 'error', strict: 'warn' }) }),
+        ['react'],
+        packs({ vue: packState({ auto: 'linter' }) })
+      ),
       policyPackage: policyPackage({ locked: ['no-debugger', 'eqeqeq'] }),
       api: apiDocument({ '`check`': 'export declare const check: (options: CheckOptions) => Promise<CheckResult>;' }),
       config: withProperty('style', { type: 'object' }),
       reportVersion: 2,
       node: new Map([['@santi020k/pawl', '>=24.0.0']]),
+      peers: new Map([['@santi020k/pawl', new Map([['eslint', '>=9.40.0']])]]),
       exports: new Map([['@santi020k/pawl', ['.']]]),
       cli: cli({ commands: ['init', 'check'] })
     })
-    const { problems } = contractChanges(contractOf(), head)
+    const { problems } = contractChanges(base, head)
     for (const expected of [
       /"no-console" goes from warn to error in the standard/,
+      /The vue pack now turns on by itself/,
       /locks "eqeqeq"/,
       /The export "Policy" of @santi020k\/pawl is gone/,
       /the key "style.indent" is gone/,
       /no longer exports "@santi020k\/pawl\/biome"/,
       /reportVersion 1 to 2/,
       /floor from 22\.18\.0 to 24\.0\.0/,
+      /oldest eslint it works with from 9\.35\.0 to 9\.40\.0/,
       /"pawl baseline" is gone/
     ]) {
       assert.match(problems.join('\n'), expected)

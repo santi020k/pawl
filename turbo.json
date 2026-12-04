@@ -1,6 +1,6 @@
 {
   "$schema": "https://turbo.build/schema.json",
-  "globalEnv": ["NODE_OPTIONS", "NO_COLOR", "OXLINT_TSGOLINT_PATH"],
+  "globalEnv": ["GITHUB_ACTIONS", "NODE_OPTIONS", "NO_COLOR", "OXLINT_TSGOLINT_PATH"],
   "tasks": {
     "build": {
       "dependsOn": ["^build"],

@@ -69,23 +69,24 @@ The workflow publishes only what is missing, so a failed run is fixed with "Re-r
 
 ### What a release keeps
 
-From 0.8.0 on, a release adds and fixes only: it keeps what the last release promised, as the [versioning page](apps/docs/src/content/docs/reference/versioning.md) describes. Only a major release from 1.0 on, such as 1.4.0 to 2.0.0, may break it, so 0.8.0, 0.9.0 and 1.0.0 may not. CI checks every pull request with the contract guard, and you can run it yourself:
+From 0.8.0 on, a release adds and fixes only: it keeps what the last release promised, as the [versioning page](apps/docs/src/content/docs/reference/versioning.md) describes. Only a major release from 1.0 on, such as 1.4.0 to 2.0.0, may break it, so 0.8.0, 0.9.0 and 1.0.0 may not. CI checks every pull request with the contract guard, and the release workflow checks again before it publishes. You can run it yourself:
 
 ```sh
-node scripts/release.ts contract                              # against the last release
+node scripts/release.ts contract                              # against the release before this one
 node scripts/release.ts contract release/v0.7.0               # against any ref
 node scripts/release.ts contract --release release/v2.0.0     # for the release a branch goes into
 ```
 
-It compares the working tree with the newest `v<major>.<minor>.<patch>` tag at or before the version being released. That version is the one of the release branch the pull request goes into, or is, and otherwise the one in `packages/pawl/package.json`. It needs the tags: run `git fetch --tags` when it cannot find the last release. It fails, and lists every problem, when:
+It compares the working tree with the release before the one being made. That release is the version of `--release`, or of the release branch you are on; CI passes the release branch the pull request goes into, or else the one it is. The base is the newest release below that version: its `v<version>` tag, or, while it has no tag, its `release/v<version>` branch, yours before the one on origin, and the output says when the base is such a branch. A change that goes into no release branch is for the release after the version in `packages/pawl/package.json`, so that release is the base once it is tagged or has a branch. The guard needs the tags and the release branches: run `git fetch --tags origin` when it cannot find the release before. It fails, and lists every problem, when:
 
-- The standard gets stricter: a rule turns on or rises from `off` to `warn` to `error`, in the default standard or under `strict: true`; a new rule, including one of pawl's own scans, does not start off in both; or a rule name, an alias or a pack that a policy can name is gone. Each version's own code works out its levels, so nursery rules, technology tags and guards count as the check sees them. A new guard is only a note: a minor release may add what a library retired, and its notes must name it.
+- The standard gets stricter: a rule turns on or rises from `off` to `warn` to `error`, in the default standard or under `strict: true`; a new rule, including one of pawl's own scans, does not start off in both; or a rule name, an alias or a pack that a policy can name is gone. A pack must not turn on in more places, by `auto` or by a new dependency in `when`, nor lay a new preset over its own, raise a level in `rules` or stop setting one below `error`; a new pack is fine unless it turns on by itself. Each version's own code works out its levels, so nursery rules, technology tags and guards count as the check sees them. A new guard is only a note: a minor release may add what a library retired, and its notes must name it.
 - `@santi020k/pawl-policy` turns a rule on, raises a level, raises one for the files of an override, or locks a rule. Both versions of the policy are read by the working tree's pawl, so only the policy's own changes count.
 - An export of `@santi020k/pawl` in `packages/pawl/api.md` is gone or is now exported as a type only, or a subpath a package exports is gone, such as a Biome preset (`./internal` aside). A declaration that changed is a note to check by hand.
-- A key or an allowed value of `pawl.config.schema.json` or `pawl.baseline.schema.json` is gone, or a key became required.
-- `CHECK_REPORT_VERSION` changed, the `engines.node` floor of a package rose, or a command, a flag, a one-letter flag or a `--format` value is gone.
+- A key, an allowed value or a type of `pawl.config.schema.json` or `pawl.baseline.schema.json` is gone, a key became required, or an object that took any key is closed with `additionalProperties: false`.
+- `CHECK_REPORT_VERSION` changed, or a command, a flag, a one-letter flag or a `--format` value is gone.
+- A floor rose: the `engines.node` of a package, the oldest version of a peer dependency such as ESLint, typescript-eslint, Prettier or a plugin, or the oldest plugin version a pack takes. Biome and Oxlint are pinned, and a minor release may move a pin.
 
-For a major release from 1.0 on, it lists the same changes and passes: name each one in the release notes and in the [upgrade guide](apps/docs/src/content/docs/guide/upgrade.md).
+What it cannot judge alone, such as a changed declaration or a new pack that a dependency switches on, it prints as a note, and in GitHub Actions as an annotation of the run, so a passing run still shows it. For a major release from 1.0 on, it lists the same changes and passes: name each one in the release notes and in the [upgrade guide](apps/docs/src/content/docs/guide/upgrade.md).
 
 A release pull request also runs every pack against its plugin at the oldest version the pack's range allows, the floors the versioning page promises: `pnpm --filter @santi020k/pawl run build`, then `node scripts/check-pack-plugins.ts floor`. The newest plugin versions stay in the weekly engine canary.
 

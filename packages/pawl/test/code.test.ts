@@ -879,3 +879,113 @@ describe('types after as and satisfies in a .tsx file', () => {
     }
   )
 })
+
+describe('later declarators of a declaration in a .tsx file', () => {
+  const jsx = (text: string): string => codeOf(text, { jsx: true })
+  const after = "export const load = () => import('@a/core')\n"
+
+  it.each([
+    'export const a = 1, factory: <T>(value: T) => T = value => value; ',
+    'let a = f(x, y), b: <T>(v: T) => T = g\n',
+    'const a = { x: 1, y: 2 }, b: <T>(v: T) => T = g\n',
+    'const a = [1, 2], {b}: {b: <T>(v: T) => T} = g\n',
+    'const a = (x, y) => x, [b]: [<T>(v: T) => T] = g\n',
+    'var a = 1,\n  b: <T>(v: T) => T = g\n',
+    'const a = 1\n  , b: <T>(v: T) => T = g\n',
+    'let a = 1, b!: <T>(v: T) => T\n',
+    'declare const a: X, b: <T>() => T;\n',
+    'await using a = open(), b: <T>(v: T) => T = open()\n',
+    'for (let a = 0, b: <T>() => T = f; a < 1; a++) {}\n',
+    'function f() {\n  const a = 1, b: <T>(v: T) => T = g\n}\n'
+  ])('take an annotation, not JSX, and code after them stays: %j', head => {
+    expect(jsx(`${head}${after}`)).toContain(after)
+  })
+
+  it.each([
+    "const a = 1, b = <X>require('x')</X>;\n",
+    "const a = 1\nconst view = f(a, b ? c : <X>require('x')</X>)\n",
+    "const a = 1\nfoo(b, c ? d : <X>require('x')</X>)\n",
+    "const a = { b, c: <X>require('x')</X> }\n",
+    "const a = f(b, c ? d : <X>require('x')</X>)\n",
+    "const a = [b, c ? d : <X>require('x')</X>]\n",
+    "const a = 1; x = y, c ? d : <X>require('x')</X>\n",
+    "function f() { const a = 1 }\nx = y, c ? d : <X>require('x')</X>\n",
+    "for (const a of list) { x = y, c ? d : <X>require('x')</X> }\n"
+  ])('leave JSX in an initializer or after the declaration alone: %j', text => {
+    expect(jsx(text)).not.toContain("require('x')")
+  })
+
+  it.each(['const a=1,b:<', 'const a=1,', 'const a=(1,', 'const a=1\n,b:<', 'let a,b!:<'])(
+    'are read in linear time: %j',
+    unit => {
+      const text = unit.repeat(200_000)
+      const started = performance.now()
+
+      expect(codeOf(text, { jsx: true })).toHaveLength(text.length)
+      expect(performance.now() - started).toBeLessThan(2000)
+    }
+  )
+})
+
+describe('every member name in a .tsx file', () => {
+  const jsx = (text: string): string => codeOf(text, { jsx: true })
+  const after = "export const load = () => import('@a/core')\n"
+
+  it.each([
+    "export interface Factory { 'create': <T>(value: T) => T }; ",
+    'interface Factory { "create": <T>(value: T) => T }\n',
+    "interface Factory { 'create'?: <T>(value: T) => T }\n",
+    "interface Factory { 'create'<T>(value: T): <U>(u: U) => U }\n",
+    // cspell:disable-next-line -- a non-English member name
+    'interface Factory { créer: <T>(v: T) => T; 名前?: <T>(v: T) => T }\n',
+    'interface Factory { get: <T>(v: T) => T; set: <T>(v: T) => T; type: <T>(v: T) => T }\n',
+    'interface Factory { as: <T>(v: T) => T; readonly: <T>(v: T) => T; declare: <T>(v: T) => T }\n',
+    'interface Factory { static: <T>(v: T) => T; abstract: <T>(v: T) => T; override: <T>(v: T) => T }\n',
+    'interface Factory { accessor: <T>(v: T) => T; in: <T>(v: T) => T; out: <T>(v: T) => T }\n',
+    'interface Factory { default: <T>(v: T) => T; new: <T>(v: T) => T }\n',
+    'interface Numbers { 0x1: <T>(v: T) => T; 1_000: <T>(v: T) => T; 1e3: <T>(v: T) => T; .5: <T>(v: T) => T }\n',
+    'interface Keys { [key]: <T>(v: T) => T; [Symbol.iterator](): <T>(v: T) => T }\n',
+    'interface Keys { [k: string]: <T>(v: T) => T; [key]?: <T>(v: T) => T }\n',
+    'class Store { #make: <T>(v: T) => T = x => x; #run(): <T>(v: T) => T { return x => x } }\n',
+    "class Store { readonly 'a': <T>(v: T) => T; static [k]: <T>(v: T) => T }\n",
+    "class Store { get 'x'(): <T>(v: T) => T { return f } set [k](v: <T>(u: T) => T) {} }\n",
+    "class Store { 'm'<T>(x: T): <U>(u: U) => U { return u => u } }\n",
+    'let all: { -readonly [K in keyof T]-?: <U>() => U }\n',
+    'let all: { +readonly [K in keyof T]+?: <U>() => U }\n',
+    "let options: { 'a': <T>(v: T) => T, [k: string]: <T>(v: T) => T }\n"
+  ])('take an annotation, an optional `?:` or a method signature: %j', head => {
+    expect(jsx(`${head}${after}`)).toContain(after)
+  })
+
+  it.each([
+    "const methods = { 'm'<T>(x: T) { return x }, [k]<T>() {} }\n",
+    'const methods = { 0<T>(x: T) { return x }, #x: 1 }\n',
+    "class Store { 'm'<T>() {} [k]<T>() {} }\n"
+  ])('read type parameters after a method name in an object literal or a class: %j', head => {
+    expect(jsx(`${head}${after}`)).toContain(after)
+  })
+
+  it.each([
+    "const options = { 'a': <X>require('x')</X> }\n",
+    'const options = { "a": <X>require(\'x\')</X> }\n',
+    "const options = { [k]: <X>require('x')</X> }\n",
+    "const options = { 0: <X>require('x')</X>, in: <X>require('x')</X> }\n",
+    "class View { 'a' = <X>require('x')</X> }\n",
+    "class View { 'a': View = <X>require('x')</X> }\n",
+    "class View { [k] = ready ? null : <X>require('x')</X> }\n",
+    "class View { render() { return { 'a': <X>require('x')</X> } } }\n"
+  ])('leave JSX in an object literal value or a class field initializer alone: %j', text => {
+    expect(jsx(text)).not.toContain("require('x')")
+  })
+
+  it.each(["interface A{'a':<", 'interface A{[k]:<', 'interface A{in?:<', "{'a':<", 'class A{#a(', "class A{'m'<"])(
+    'are read in linear time: %j',
+    unit => {
+      const text = unit.repeat(200_000)
+      const started = performance.now()
+
+      expect(codeOf(text, { jsx: true })).toHaveLength(text.length)
+      expect(performance.now() - started).toBeLessThan(2000)
+    }
+  )
+})

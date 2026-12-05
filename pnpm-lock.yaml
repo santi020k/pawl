@@ -41,8 +41,8 @@ catalogs:
       specifier: ^5.2.0
       version: 5.2.0
     '@santi020k/og':
-      specifier: ^1.2.1
-      version: 1.2.1
+      specifier: ^1.2.2
+      version: 1.2.2
     '@types/node':
       specifier: ^26.6.6
       version: 26.6.6
@@ -146,7 +146,7 @@ importers:
         version: 1.7.0(typescript-eslint@8.74.0(eslint@10.15.0(jiti@2.7.0))(typescript@6.0.3))
       '@santi020k/og':
         specifier: 'catalog:'
-        version: 1.2.1(@types/node@26.6.6)
+        version: 1.2.2(@types/node@26.6.6)
       starlight-links-validator:
         specifier: 'catalog:'
         version: 0.27.0(@astrojs/starlight@0.43.1(astro@7.4.12(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(typescript@6.0.3))(astro@7.4.12(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
@@ -2152,8 +2152,8 @@ packages:
       '@rive-app/canvas':
         optional: true
 
-  '@santi020k/og@1.2.1':
-    resolution: {integrity: sha512-dBzqeZnG1r8AKFTg6oG/OIDJr56N9sG5IaC0fKlIYWExGEwTZFdidQ9EQqnXMCPxIprBqpzX+C2PV2U7MGdqeg==}
+  '@santi020k/og@1.2.2':
+    resolution: {integrity: sha512-N28BjDbUdsDYj4T3igwCFcsUC7pa/o7unrk3kKQ9mw+VjALSc9oNmJ1NbgcsRTRI69e+r0IiTS64iAPjPed6XQ==}
     engines: {node: '>=22.18.0'}
     hasBin: true
 
@@ -6579,7 +6579,7 @@ snapshots:
       '@lucide/icons': 1.74.0
       libphonenumber-js: 1.13.16
 
-  '@santi020k/og@1.2.1(@types/node@26.6.6)':
+  '@santi020k/og@1.2.2(@types/node@26.6.6)':
     dependencies:
       '@fontsource-variable/inter': 5.3.0
       '@resvg/resvg-js': 2.6.2

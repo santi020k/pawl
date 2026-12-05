@@ -49,9 +49,11 @@ previous decision.
 
 ### Library use
 
-Pass `baseline: false` to `planInit`. The returned plan carries that choice, and
-`recordBaseline(root, plan)` returns without writing when it is disabled. The
-planner itself never writes files.
+Pass `baseline: false` to `planInit` from `@santi020k/pawl/internal`. The
+returned plan carries that choice, and `recordBaseline(root, plan)` returns
+without writing when it is disabled. The planner itself never writes files.
+Semantic versioning does not cover the internal entry; see
+[Versioning and support](/reference/versioning/).
 
 ## Reviewed exceptions
 
@@ -107,12 +109,20 @@ removes obsolete generated scopes when the policy no longer requests them.
 
 Before updating owned configuration, Pawl saves its exact previous bytes under
 `.pawl/backups/biome-<content-hash>.json`. These filenames are not nested Biome
-configuration names. Existing backups are never overwritten with different bytes.
+configuration names. Existing backups are never overwritten with different bytes. The backups belong to one
+clone, so `pawl init`, and `pawl sync` once it keeps backups, add `.pawl/backups/`
+to the root `.gitignore`. They append that one line when no line covers it yet,
+and leave the rest of the file as it is. The engines never check `.pawl`.
 Copy the required backup back to the original configuration filename to recover
 it, then review the policy and ownership metadata before syncing again.
 
-The ownership record is written after the configuration. An interrupted update,
-missing metadata or invalid metadata cannot authorize replacing an unknown array.
+Pawl writes the ownership record twice: before the configuration, recording the
+policy globals it is about to write next to the ones recorded so far while the old
+array still verifies, and after it, exactly. An update that stops part way leaves
+no generated name looking like the project's own, and the check reports the
+configuration stale until a sync finishes the record. Oxlint's record of policy
+globals, `.pawl/oxlint-globals.json`, is written the same way. Missing or invalid
+metadata cannot authorize replacing an unknown array.
 Before writing, Pawl verifies that the configuration, metadata and backup paths
 are plain files inside plain directories. It refuses symbolic links, linked files
 and unknown existing metadata; it never uses them as permission to overwrite

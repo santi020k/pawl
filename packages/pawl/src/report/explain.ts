@@ -5,7 +5,7 @@ import { OXLINT_RULES, OXLINT_TYPE_AWARE_RULES } from '../engines/oxlint/rules.t
 import { effectiveRules } from '../policy/levels.ts'
 import { detect } from '../project/detect.ts'
 import { findOwnRule } from '../scans/registry.ts'
-import { type LanguageEngine, type Policy } from '../types.ts'
+import type { LanguageEngine, Policy } from '../types.ts'
 import { kebabCase } from '../utils/text.ts'
 
 /** Findings pawl names itself that are neither in the catalog nor a check of its own. */

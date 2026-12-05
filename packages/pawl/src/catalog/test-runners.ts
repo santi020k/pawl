@@ -1,4 +1,4 @@
-import { type TestRunner } from '../types.ts'
+import type { TestRunner } from '../types.ts'
 import { canonicalName, getRuleByBiome } from './rules.ts'
 
 export const TEST_RUNNERS: readonly TestRunner[] = ['vitest', 'jest', 'playwright', 'node']

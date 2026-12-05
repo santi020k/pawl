@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expandBraces, makeIgnore } from '../../project/ignores.ts'
-import { type StyleOptions } from '../../types.ts'
+import type { StyleOptions } from '../../types.ts'
 import { readJson, readJsonc } from '../../utils/json.ts'
 import { first, type RuleMap } from './read.ts'
 

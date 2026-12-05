@@ -1,4 +1,4 @@
-import { type Finding } from '../types.ts'
+import type { Finding } from '../types.ts'
 import { type OwnRule, type Report, ownRule as rule, runScan, type Scan, type ScanOptions } from './scan.ts'
 
 /**

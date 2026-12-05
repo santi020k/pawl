@@ -14,6 +14,12 @@ const manifest = (name: string): object => ({ name, type: 'module', exports: './
 /** A stand-in for eslint-plugin-react-hooks with the two rules of the standard. */
 const HOOKS = "export default { rules: { 'rules-of-hooks': {}, 'exhaustive-deps': {} } }\n"
 
+/** A stand-in for @next/eslint-plugin-next with one rule in its recommended preset. */
+const NEXT =
+  "const rule = { meta: { type: 'problem', schema: [] }, create: () => ({}) }\n" +
+  "export default { configs: { recommended: { rules: { '@next/next/no-img-element': 'warn' } } }, " +
+  "rules: { 'no-img-element': rule, 'no-html-link-for-pages': rule } }\n"
+
 /** A React app and a Vue app side by side, the root depending on neither. */
 const mixed = (extra: Record<string, string | object> = {}): string =>
   project({
@@ -100,6 +106,41 @@ describe('a monorepo that mixes stacks', () => {
     expect(blocks.some(block => block.name.includes('apps/admin') && JSON.stringify(block).includes('react'))).toBe(
       false
     )
+  })
+
+  it('keeps a pack the policy names to the packages that depend on its framework', async () => {
+    const root = project({
+      'package.json': { name: 'repo', private: true, type: 'module', workspaces: ['apps/*', 'packages/*'] },
+      'apps/site/package.json': { name: 'site', dependencies: { next: '^16.0.0', react: '^19.0.0' } },
+      'packages/react/package.json': { name: 'ui', dependencies: { react: '^19.0.0' } },
+      'node_modules/@next/eslint-plugin-next/package.json': {
+        ...manifest('@next/eslint-plugin-next'),
+        version: '16.0.0'
+      },
+      'node_modules/@next/eslint-plugin-next/index.js': NEXT
+    })
+    const named = mergeLayers([{ source: 'repo', input: { engine: 'eslint', packs: ['next'] } }])
+    const plan = await eslintPlanFor(root, named)
+    const blocks = plan.config as Block[]
+    const pack = blocks.find(block => block.name === 'pawl/pack/next')
+
+    expect(plan.activePacks).toContain('next')
+    expect(pack?.files).toEqual(['apps/site/**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}'])
+    expect(pack?.rules).toMatchObject({ '@next/next/no-img-element': 'warn' })
+    expect(blocks.some(block => JSON.stringify(block.files ?? []).includes('packages/react'))).toBe(false)
+
+    // The root depending on Next keeps the named pack repo-wide, as does a repo where no package uses it.
+    for (const manifestAt of [
+      { 'package.json': { name: 'repo', workspaces: ['apps/*', 'packages/*'], dependencies: { next: '^16.0.0' } } },
+      { 'apps/site/package.json': { name: 'site', dependencies: { react: '^19.0.0' } } }
+    ]) {
+      write(root, manifestAt)
+      const wide = (await eslintPlanFor(root, named)).config as Block[]
+
+      expect(wide.find(block => block.name === 'pawl/pack/next')?.files).toEqual([
+        '**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}'
+      ])
+    }
   })
 
   it('leaves ESLint as it was for a single package and for a pack the root depends on', async () => {

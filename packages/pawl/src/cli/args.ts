@@ -1,8 +1,8 @@
 /** The command line: the help text, the options, and reading and checking their values. */
 
-import { type parseArgs } from 'node:util'
+import type { parseArgs } from 'node:util'
 import { OUTPUT_FORMATS, type OutputFormat } from '../check/output.ts'
-import { type Style } from '../utils/terminal.ts'
+import type { Style } from '../utils/terminal.ts'
 import { closest } from '../utils/text.ts'
 import { VERSION } from '../version.ts'
 
@@ -46,6 +46,11 @@ const SECTIONS: readonly HelpSection[] = [
         "(every file outside a git repository, and the commit's files in its hooks)"
       ),
       row('--since <ref>', 'Only files changed since the branch left <ref>, such as origin/main'),
+      row(
+        '--scope <scope>',
+        'all (default), or root: only files outside every workspace package,',
+        'such as root scripts and config, which need no package built first'
+      ),
       row('--format <kind>', 'pretty, agent, editor, github, sarif or json (see Output below)'),
       row('--ci', 'Also fail when the setup has drifted from the policy'),
       row('--max-warnings <n>', 'Fail when there are more than n new warnings'),
@@ -101,7 +106,8 @@ const SECTIONS: readonly HelpSection[] = [
     commands: ['migrate'],
     rows: [
       row('--keep-config', 'Write the policy and leave the ESLint config file alone'),
-      row('--extends <policy>', 'Build on a policy package or file, and carry over only what differs from it')
+      row('--extends <policy>', 'Build on a policy package or file, and carry over only what differs from it'),
+      row('--adopt-standard', "Take pawl's levels where pawl runs the rule too; keep only what pawl would not enforce")
     ]
   },
   {
@@ -143,8 +149,14 @@ const GLOBAL_ROWS: readonly HelpRow[] = [row('-h, --help', 'Show this help'), ro
 /** Runs to copy, for the help of one command. */
 const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
   init: ['pawl init', 'pawl init --yes --agents --hooks', 'pawl init --engine oxlint --formatter prettier'],
-  check: ['pawl check', 'pawl check --changed', 'pawl check --since origin/main --ci', 'pawl check --format editor'],
-  fix: ['pawl fix', 'pawl fix src/index.ts', 'pawl fix --changed'],
+  check: [
+    'pawl check',
+    'pawl check --changed',
+    'pawl check --since origin/main --ci',
+    'pawl check --scope root',
+    'pawl check --format editor'
+  ],
+  fix: ['pawl fix', 'pawl fix src/index.ts', 'pawl fix --changed', 'pawl fix --scope root'],
   add: ['pawl add react', 'pawl add react unicorn --dry-run'],
   migrate: ['pawl migrate --dry-run', 'pawl migrate --extends @acme/pawl-policy'],
   explain: ['pawl explain no-console', 'pawl explain biome:suspicious/noDebugger'],
@@ -226,6 +238,7 @@ export const helpText = (command?: string, style?: Style): string => {
 export const OPTIONS = {
   changed: { type: 'boolean' },
   since: { type: 'string' },
+  scope: { type: 'string' },
   format: { type: 'string' },
   ci: { type: 'boolean' },
   'max-warnings': { type: 'string' },
@@ -245,6 +258,7 @@ export const OPTIONS = {
   'no-editor': { type: 'boolean' },
   'no-install': { type: 'boolean' },
   'keep-config': { type: 'boolean' },
+  'adopt-standard': { type: 'boolean' },
   extends: { type: 'string' },
   help: { type: 'boolean', short: 'h' },
   version: { type: 'boolean', short: 'v' }
@@ -385,6 +399,13 @@ export const oneOf = <T extends string>(
   return value as T
 }
 
+/** The scopes `--scope` takes. */
+export const CHECK_SCOPES = ['all', 'root'] as const
+
+/** The value of --scope: every file, the default, or only those outside every workspace package. */
+export const checkScope = (flags: Flags): (typeof CHECK_SCOPES)[number] | undefined =>
+  oneOf(flags.scope, CHECK_SCOPES, '--scope')
+
 /**
  * Refuse what does not go with --hook: the hook's input names the files, and the agent reads
  * pawl's answer in its own shape.
@@ -394,6 +415,7 @@ export const assertHookFlags = (flags: Flags, files: readonly string[]): void =>
     files.length > 0 ? 'a list of files' : '',
     flags.changed === true ? '--changed' : '',
     flags.since === undefined ? '' : '--since',
+    flags.scope === undefined ? '' : '--scope',
     flags.format === undefined ? '' : '--format'
   ].filter(Boolean)
 

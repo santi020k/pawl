@@ -1,6 +1,6 @@
-import { type Toolset } from '../project/toolset.ts'
+import type { Toolset } from '../project/toolset.ts'
 import { biome } from './biome/engine.ts'
-import { type Engine } from './engine.ts'
+import type { Engine } from './engine.ts'
 import { eslint } from './eslint/engine.ts'
 import { oxlint } from './oxlint/engine.ts'
 import { prettier } from './prettier/engine.ts'

@@ -24,6 +24,7 @@ head: [{ tag: title, content: "CLI reference: every pawl command and option | pa
 | -------------------- | ------------------------------------------------------------------------------------------------- |
 | `--changed`          | Only files changed against HEAD, plus untracked ones; in a commit's hook, the files of the commit |
 | `--since <ref>`      | Only files changed since the branch left `<ref>`, such as `origin/main`                           |
+| `--scope <scope>`    | `all` (default), or `root`: only files outside every workspace package                            |
 | `--format <kind>`    | `pretty`, `agent`, `editor`, `github`, `sarif` or `json`; see [Output](#output)                   |
 | `--ci`               | Also fail when the setup has drifted from the policy                                              |
 | `--max-warnings <n>` | Fail when there are more than `n` new warnings                                                    |
@@ -31,7 +32,9 @@ head: [{ tag: title, content: "CLI reference: every pawl command and option | pa
 | `--verbose`          | Show the engine commands that ran                                                                 |
 | `--hook`             | For a coding agent's hooks: after an edit, before a tool and when it stops; see below             |
 
-`[files]` are files and folders, each relative to the folder you start pawl in or absolute, as lint-staged passes them; a folder stands for every file in it, and a path outside the project is left out. Started in a folder with no pawl policy, baseline or engine config of its own, such as a package of a monorepo or `src`, `check`, `fix`, `baseline`, `sync`, `upgrade`, `add` and `doctor` run from the nearest folder above it in the same git repository that has one, so `pawl check` there checks the whole repo and `pawl check .` that folder only. Outside a git repository nothing can say what changed, so `--changed` checks every file. While git runs the hooks of a commit, `--changed` takes the files the commit changes: an untracked file, or a change that is not staged, cannot stop the commit. `--since` takes the place of `--changed` and of a list of files; see [Only what a pull request changed](/guide/ci/#only-what-a-pull-request-changed). With `--since`, the check also fails with `pawl/no-baseline-growth` when `.pawl/baseline.json` allows more than it does where the branch left `<ref>`, unless a commit on the branch has a `Pawl-Baseline: accept` trailer; see [A baseline that allows more](/guide/ratchet/#a-baseline-that-allows-more). `--ci` is on automatically when the `CI` environment variable is set, as CI services set it; an empty value, `0` and `false` mean it is not. `--max-warnings` counts only warnings the baseline does not allow, and fails with exit code 1; when the policy sets [`maxWarnings`](/reference/config/#maxwarnings), the lower limit wins.
+`[files]` are files and folders, each relative to the folder you start pawl in or absolute, as lint-staged passes them; a folder stands for every file in it, and a path outside the project is left out. Started in a folder with no pawl policy, baseline or engine config of its own, such as a package of a monorepo or `src`, `check`, `fix`, `baseline`, `sync`, `upgrade`, `add` and `doctor` run from the nearest folder above it in the same git repository that has one, so `pawl check` there checks the whole repo and `pawl check .` that folder only. Outside a git repository nothing can say what changed, so `--changed` checks every file. While git runs the hooks of a commit, `--changed` takes the files the commit changes: an untracked file, or a change that is not staged, cannot stop the commit. `--since` takes the place of `--changed` and of a list of files; see [Only what a pull request changed](/guide/ci/#only-what-a-pull-request-changed). With `--since`, the check also fails with `pawl/no-baseline-growth` when `.pawl/baseline.json` allows more than it does where the branch left `<ref>`, unless a commit on the branch has a `Pawl-Baseline: accept` trailer; see [A baseline that allows more](/guide/ratchet/#a-baseline-that-allows-more). `--scope root` checks or fixes only the files outside every workspace package, such as root scripts and config, which need no package built first; it narrows `--changed`, `--since` and a list of files too, and in a repository with no workspace it is every file. See [Root files before the build](/guide/monorepos/#root-files-before-the-build). `--ci` is on automatically when the `CI` environment variable is set, as CI services set it; an empty value, `0` and `false` mean it is not. `--max-warnings` counts only warnings the baseline does not allow, and fails with exit code 1; when the policy sets [`maxWarnings`](/reference/config/#maxwarnings), the lower limit wins.
+
+`pawl fix` checks with Biome that every file it changed still parses. A file a fix left unparsable is put back as it was before the fix, and reported as `pawl/fix-rolled-back` (error), with what Biome still finds in it; run `pawl check` again for the other engines' findings for it. The other files keep their fixes. Pawl keeps a copy of at most 64 MiB of files, byte for byte; a file past that which a fix breaks is not put back, and its `pawl/fix-rolled-back` error says to review the change with `git diff` and fix it by hand. See [A fix left a file unparsable](/guide/troubleshooting/#a-fix-left-a-file-unparsable).
 
 `--hook` is for a coding agent's post-edit hook. Pawl reads the files the agent edited from the hook's input on stdin, fixes and checks those files only, and prints what is left in the shape that agent reads back. It always exits with 0 unless the check could not run; then it prints the problem to stderr and exits with 1, so the person sees it and the agent does not. It takes no list of files, `--changed`, `--since` or `--format`. See [Hooks that fix each edit](/guide/agents/#hooks-that-fix-each-edit).
 
@@ -91,7 +94,7 @@ In a terminal, when no option says what to set up, `init` asks: how to set up th
 | ----------------- | ---------------------------- |
 | `--format <kind>` | `pretty` (default) or `json` |
 
-`--format json` prints the whole report as one document: the project, the policy, the tools, each tool's installed version against the versions pawl works with, the packs the files call for, and the problems. See [Troubleshooting](/guide/troubleshooting/#pawl-doctor).
+`--format json` prints the whole report as one document: the project, the policy, the tools, each tool's installed version against the versions pawl works with, the packs the files call for, the packs the policy names that do not run (`inactivePacks`), and the problems. See [Troubleshooting](/guide/troubleshooting/#pawl-doctor).
 
 ## Options for upgrade
 
@@ -114,12 +117,13 @@ In a terminal, when no option says what to set up, `init` asks: how to set up th
 
 ## Options for migrate
 
-`migrate` takes the options for `init`, and two of its own.
+`migrate` takes the options for `init`, and three of its own.
 
-| Option               | Meaning                                                                     |
-| -------------------- | --------------------------------------------------------------------------- |
-| `--keep-config`      | Write the policy and leave the ESLint config file alone                     |
-| `--extends <policy>` | Build on a policy package or file, and carry over only what differs from it |
+| Option               | Meaning                                                                                |
+| -------------------- | -------------------------------------------------------------------------------------- |
+| `--keep-config`      | Write the policy and leave the ESLint config file alone                                |
+| `--extends <policy>` | Build on a policy package or file, and carry over only what differs from it            |
+| `--adopt-standard`   | Take pawl's levels where pawl runs the rule too; keep only what pawl would not enforce |
 
 ## Exit codes
 

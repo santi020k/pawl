@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { type Policy } from '../types.ts'
+import type { Policy } from '../types.ts'
 
 /** Never checked, whatever the policy says: dependencies, git's own folder and pawl's own files. */
 export const ALWAYS_IGNORED = ['node_modules', '.git', '.pawl']
@@ -157,6 +157,24 @@ export const allIgnores = (
   ...(policy.gitignore ? gitignorePatterns(root) : []),
   ...policy.ignore
 ]
+
+/**
+ * A test for a folder pawl skips under a project's ignores (see `allIgnores`): the root .gitignore's
+ * `!` lines follow git, and the defaults and the policy's own patterns follow `makeIgnore` (see
+ * `skippedFolders`).
+ */
+export const projectSkippedFolders = (
+  root: string,
+  policy: Pick<Policy, 'defaultIgnores' | 'gitignore' | 'ignore'>,
+  detected: readonly string[] = []
+): ((dir: string) => boolean) => {
+  const patterns = allIgnores(root, policy, detected)
+  const own = policy.ignore.length
+  const fromGit = policy.gitignore ? gitignorePatterns(root).length : 0
+  const gitFrom = patterns.length - own - fromGit
+
+  return skippedFolders(patterns, index => index >= gitFrom && index < gitFrom + fromGit)
+}
 
 /**
  * A pawl glob as the engines read it: anchored at the root, with `**\/` where it matches at any depth.
@@ -368,6 +386,53 @@ export const ignoreMatcher = (
 ): ((file: string) => boolean) => makeIgnore(allIgnores(root, policy, detected))
 
 /**
+ * A test for a folder a walk can skip under `patterns`: one they ignore, or whose files a pattern
+ * such as `out/**` ignores. A `!` pattern that can reach below the folder, such as `!out/**\/keep.ts`
+ * for `out/a`, keeps it in the walk, so the file matcher decides each file there. So does a policy
+ * pattern that matches at any depth, such as `!**\/keep.ts` or `!.env.example`: `makeIgnore` brings
+ * such a file back inside any ignored folder, so no folder is skipped while one is there. The
+ * patterns `fromGitignore` marks, by index, follow git instead, which brings back no file below a
+ * folder it ignores: one of them that matches at any depth reopens nothing.
+ */
+export const skippedFolders = (
+  patterns: readonly string[],
+  fromGitignore: (index: number) => boolean = () => false
+): ((dir: string) => boolean) => {
+  const ignored = makeIgnore(patterns)
+  const reopened = patterns.flatMap((pattern, index) => {
+    if (!pattern.startsWith('!')) return []
+
+    const body = pattern.slice(1)
+
+    // Git never brings a file back from below a folder it ignores, so a .gitignore line that
+    // matches at any depth reopens no folder; one anchored below the folder still names its path.
+    if (fromGitignore(index)) return body.startsWith('**/') ? [] : [body.replace(/^\//, '')]
+
+    // A policy pattern as `makeIgnore` reads it: one without a slash matches at any depth, as if it
+    // started with `**/`, and so does one that does start with it.
+    return [body.includes('/') ? body.replace(/^\.?\//, '') : `**/${body}`]
+  })
+  // A pattern can reach below the folder when each of the folder's names matches its part there.
+  const reaches = (pattern: string, dir: string): boolean => {
+    const parts = pattern.split('/')
+    const names = dir.split('/')
+
+    for (const [index, name] of names.entries()) {
+      const part = parts[index]
+
+      if (part === undefined) return false
+      if (part === '**') return true
+      if (!/[*?[{]/.test(part) && part !== name) return false
+    }
+
+    return parts.length > names.length
+  }
+  const reopens = (dir: string): boolean => reopened.some(pattern => reaches(pattern, dir))
+
+  return dir => (ignored(dir) || ignored(`${dir}/pawl-walk-probe`)) && !reopens(dir)
+}
+
+/**
  * Match files against pawl globs. The last pattern that matches decides, so a `!` pattern
  * re-includes a file an earlier one ignored, as in .gitignore.
  */
@@ -390,6 +455,34 @@ export const makeIgnore = (patterns: readonly string[]): ((file: string) => bool
     return ignored
   }
 }
+
+/**
+ * `gitignoreLists` for many paths: the root .gitignore is read and its lines compiled once, and
+ * each path is then answered without touching the disk or running git.
+ */
+export const gitignoreMatcher = (root: string): ((file: string) => boolean) => {
+  const matchers = gitignorePatterns(root).map(pattern => {
+    const negated = pattern.startsWith('!')
+
+    return { negated, regexp: globToRegExp(negated ? pattern.slice(1) : pattern) }
+  })
+
+  return file => {
+    let listed = false
+
+    for (const { negated, regexp } of matchers) {
+      if (regexp.test(file)) listed = !negated
+    }
+
+    return listed
+  }
+}
+
+/**
+ * True when the root .gitignore keeps `file` out of git, as its lines read: the last line that
+ * matches decides. Unlike the engines' matcher, pawl's own folder counts only when a line names it.
+ */
+export const gitignoreLists = (root: string, file: string): boolean => gitignoreMatcher(root)(file)
 
 /** Ordered policy scopes as positive engine blocks with later exclusions; later positives re-include. */
 export const orderedEngineScopes = (patterns: readonly string[]): Array<{ files: string[]; excluded: string[] }> => {

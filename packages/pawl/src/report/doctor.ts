@@ -3,12 +3,16 @@ import { activeGuards } from '../catalog/guards.ts'
 import { getPack } from '../catalog/packs.ts'
 import { readBaseline, unreadableBaseline } from '../check/baseline.ts'
 import { BIOME_PRESET, BIOME_VERSION } from '../engines/biome/config.ts'
+import { biomeFileHints } from '../engines/biome/hints.ts'
+import { DEFAULT_PROJECT_LIMIT, outsideTsconfig, splitDefaultProject } from '../engines/eslint/default-project.ts'
+import { crashingRuleWarnings } from '../engines/eslint/known-issues.ts'
 import { eslintPlanFor } from '../engines/eslint/plan.ts'
 import { toolStates } from '../engines/languages/check.ts'
 import {
   NO_OXLINT_EQUIVALENT,
   oxlintContextFor,
   oxlintGaps,
+  oxlintNodeTestHint,
   rootDeclaresTsgolint,
   TYPE_AWARE_PACKAGE,
   tsgolintInstalled
@@ -16,16 +20,18 @@ import {
 import { activeEngines } from '../engines/registry.ts'
 import { findConfigFile } from '../policy/load.ts'
 import { lockIssues } from '../policy/merge.ts'
-import { loadProject } from '../policy/project.ts'
+import { loadProject, type Project } from '../policy/project.ts'
 import { OXLINT_CONFIG_FILE } from '../project/config-files.ts'
 import { describe, filePacks } from '../project/detect.ts'
-import { listFiles } from '../project/files.ts'
-import { makeIgnore } from '../project/ignores.ts'
+import { listFiles, policyListing } from '../project/files.ts'
+import { ALWAYS_IGNORED, ignoreMatcher, makeIgnore } from '../project/ignores.ts'
 import { LANGUAGE_INFO, type Language } from '../project/languages.ts'
 import { analyzeLintTraversal, type LintTraversalReport } from '../project/lint-traversal.ts'
 import { analyzeTaskReachability, type TaskReachability } from '../project/task-reachability.ts'
-import { type EngineName, type FormatterName, type Policy, type Runtime, type SetupIssue } from '../types.ts'
+import { idlePacks, idlePacksIssue } from '../project/toolset.ts'
+import type { EngineName, FormatterName, Policy, Runtime, SetupIssue } from '../types.ts'
 import { toPosix } from '../utils/fs.ts'
+import { isRecord } from '../utils/json.ts'
 import { installedVersion, satisfies } from '../utils/semver.ts'
 import { plural } from '../utils/text.ts'
 import { NODE_RANGE, PACKAGE_NAME, PACKAGE_ROOT, PEER_RANGES, VERSION } from '../version.ts'
@@ -90,6 +96,8 @@ export interface DoctorReport {
   }[]
   /** Packs the repo's files call for that are not switched on, and the command that adds them. */
   suggestedPacks: string[]
+  /** Packs the policy names that do nothing, because ESLint does not run with these tools. */
+  inactivePacks: string[]
   guards: string[]
   /** Guards whose code patterns cannot run with this setup. */
   guardsImportsOnly: boolean
@@ -179,7 +187,11 @@ const globProblems = (root: string, policy: Policy): string[] => {
 
   if (patterns.length === 0) return []
 
-  const files = listFiles(root)
+  // The files the check lists under the policy: under `gitignore: false`, what git ignores too.
+  // Pawl's own folder, which `makeIgnore` matches whatever the pattern, is none of them.
+  const files = listFiles(root, policyListing(root, policy)).filter(
+    file => !file.split('/').some(part => ALWAYS_IGNORED.includes(part))
+  )
 
   return patterns.flatMap(({ pattern, where }) => {
     const written = pattern.replace(/\\([[\]])/g, '$1')
@@ -194,6 +206,50 @@ const globProblems = (root: string, policy: Policy): string[] => {
           `"${written}" in ${where} matches no file: pawl reads brackets as the characters themselves. As a character class it would match ${example}, so list the paths it should match instead.`
         ]
   })
+}
+
+/**
+ * True when the plan's TypeScript block reads type information, as it does when a rule needs it:
+ * the same choice that hands root config files to the default project.
+ */
+const readsTypes = (config: readonly Record<string, unknown>[]): boolean => {
+  const block = config.find(entry => entry.name === 'pawl/typescript')
+  const language = block?.languageOptions
+  const parser = isRecord(language) ? language.parserOptions : undefined
+
+  return isRecord(parser) && parser.projectService !== undefined && parser.projectService !== false
+}
+
+/**
+ * The root config files no tsconfig includes, such as vitest.config.ts. ESLint gives them
+ * typescript-eslint's default project, which is slower than a tsconfig and takes only a few files.
+ */
+const defaultProjectHints = async (project: Project, typed: boolean): Promise<string[]> => {
+  if (!typed) return []
+
+  const { root, policy, detection } = project
+  const { allow, untyped, undecided } = splitDefaultProject(
+    await outsideTsconfig(root),
+    ignoreMatcher(root, policy, detection.ignores)
+  )
+  const hints: string[] = []
+
+  if (allow.length > 0)
+    hints.push(
+      `${allow.join(', ')} ${allow.length === 1 ? 'is' : 'are'} in no tsconfig, so ESLint reads ${allow.length === 1 ? 'it' : 'them'} with typescript-eslint's default project, which is slower. Add ${allow.length === 1 ? 'it' : 'them'} to a tsconfig, such as a tsconfig.node.json the root tsconfig references.`
+    )
+
+  if (untyped.length > 0)
+    hints.push(
+      `${untyped.join(', ')} ${untyped.length === 1 ? 'is' : 'are'} in no tsconfig, past the ${DEFAULT_PROJECT_LIMIT} files typescript-eslint's default project takes, so ESLint lints ${untyped.length === 1 ? 'it' : 'them'} without type-aware rules. Add ${untyped.length === 1 ? 'it' : 'them'} to a tsconfig.`
+    )
+
+  if (undecided.length > 0)
+    hints.push(
+      `${undecided.join(', ')} ${undecided.length === 1 ? 'is' : 'are'} in no tsconfig's include, and the program is too large for pawl to follow its imports to tell whether one takes ${undecided.length === 1 ? 'it' : 'them'} in, so ESLint lints ${undecided.length === 1 ? 'it' : 'them'} without type-aware rules. Add ${undecided.length === 1 ? 'it' : 'them'} to a tsconfig, such as a tsconfig.node.json the root tsconfig references.`
+    )
+
+  return hints
 }
 
 /** The two setup problems the doctor words as a step to take, where the check says what could not run. */
@@ -215,6 +271,9 @@ export const doctor = async (root: string): Promise<DoctorReport> => {
   const { policy, detection, tools } = project
   const file = findConfigFile(root)
   const problems = lockIssues(policy).map(problem)
+  const packsIssue = idlePacksIssue(policy, tools)
+  // Warnings: the doctor lists them, but they are not problems and do not fail it.
+  const warnings: string[] = packsIssue ? [problem(packsIssue)] : []
   const engines: DoctorReport['engines'] = {}
   const compat: Compatibility[] = []
   const push = (entry: Compatibility | undefined): void => {
@@ -229,6 +288,7 @@ export const doctor = async (root: string): Promise<DoctorReport> => {
   })
 
   let activePacks: string[] = []
+  const hints: string[] = []
   let ruleOwners: { enforced: Set<string>; failed: Set<string> } = { enforced: new Set(), failed: new Set() }
 
   for (const engine of activeEngines(tools)) {
@@ -277,6 +337,9 @@ export const doctor = async (root: string): Promise<DoctorReport> => {
 
     problems.push(...notEnforcedProblems(plan.notEnforced))
     ruleOwners = { enforced: eslintEnforces(plan.config), failed: new Set(plan.notEnforced.map(item => item.rule)) }
+    // A rule that can crash ESLint in the installed version of its plugin.
+    warnings.push(...crashingRuleWarnings(root, ruleOwners.enforced))
+    hints.push(...(await defaultProjectHints(project, readsTypes(plan.config))))
   }
 
   if (engines.oxlint) {
@@ -290,6 +353,10 @@ export const doctor = async (root: string): Promise<DoctorReport> => {
     )
 
     engines.oxlint.notEnforced = wanted
+
+    const nodeTests = oxlintNodeTestHint(policy, detection, oxlintContextFor(detection, root))
+
+    if (nodeTests) hints.push(nodeTests)
 
     // A workspace package's copy, or an optional peer, is one Oxlint at the root cannot run.
     const elsewhere = detection.dependencies.includes(TYPE_AWARE_PACKAGE) && !rootDeclaresTsgolint(root)
@@ -357,6 +424,19 @@ export const doctor = async (root: string): Promise<DoctorReport> => {
 
   problems.push(...globProblems(root, policy))
 
+  // Astro and HTML files Biome reads in a way a person should know about.
+  const skipped = ignoreMatcher(root, policy, detection.ignores)
+  const fileHints = tools.biome
+    ? biomeFileHints(
+        root,
+        policy,
+        listFiles(root, policyListing(root, policy, detection.ignores)).filter(entry => !skipped(entry)),
+        tools.linter === 'biome'
+      )
+    : { problems: [], limitations: [] }
+
+  problems.push(...fileHints.problems)
+
   const guards = activeGuards(detection.dependencies, policy.packs)
   const named = new Set([...policy.packs.map(entry => entry.split('/')[0] ?? entry), ...activePacks])
 
@@ -383,12 +463,13 @@ export const doctor = async (root: string): Promise<DoctorReport> => {
     compatibility: compat,
     languages,
     suggestedPacks: filePacks(detection).filter(pack => !named.has(pack)),
+    inactivePacks: idlePacks(policy, tools),
     guards: guards.map(guard => guard.name),
     // Biome runs the code patterns as rules of pawl's own. ESLint runs them as selectors. Oxlint cannot.
     guardsImportsOnly: guards.some(guard => guard.syntax) && !tools.eslint && tools.linter !== 'biome',
     baseline: baseline ? { allowed } : { missing: unreadable ? 'unreadable' : 'none' },
     problems,
-    limitations: frameworkLimitations(project),
+    limitations: [...frameworkLimitations(project), ...warnings, ...hints, ...fileHints.limitations],
     lintTraversal: analyzeLintTraversal(root, detection.workspace.packages),
     taskReachability:
       detection.workspace.tool === 'turbo'
@@ -489,6 +570,10 @@ export const doctorRows = (report: DoctorReport): DoctorRow[] => {
         `available for this project: ${engines.eslint.availablePacks.join(', ')} (pawl add ${engines.eslint.availablePacks.join(' ')})`
       )
     }
+  }
+
+  if (report.inactivePacks.length > 0) {
+    add('tools', 'Packs', `${report.inactivePacks.join(', ')} not run: ESLint does not run with this setup`, 'warn')
   }
 
   const languageState = (checked: boolean, missing: readonly string[]): DoctorState => {

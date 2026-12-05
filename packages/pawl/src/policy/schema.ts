@@ -2,7 +2,7 @@ import { RUNTIMES } from '../catalog/runtimes.ts'
 import { TEST_RUNNERS } from '../catalog/test-runners.ts'
 import { DETECTABLE } from '../project/detect.ts'
 import { LANGUAGES } from '../project/languages.ts'
-import { type PolicyInput } from '../types.ts'
+import type { PolicyInput } from '../types.ts'
 
 /** The part of JSON Schema the policy schema uses. */
 export interface JsonSchema {
@@ -50,6 +50,15 @@ const biomeOptions: JsonSchema = {
   type: 'object',
   description: "Rule options in Biome's shape, by the same names as `rules`. Only Biome takes them.",
   additionalProperties: { type: 'object' }
+}
+
+const globals: JsonSchema = {
+  description:
+    'Global variables the code may use that no runtime defines: a list of names, which are read-only, or names mapped to "readonly" or "writable".',
+  anyOf: [
+    { type: 'array', items: { type: 'string', minLength: 1 }, uniqueItems: true },
+    { type: 'object', additionalProperties: { type: 'string', enum: ['readonly', 'writable'] } }
+  ]
 }
 
 const runtime: JsonSchema = { type: 'string', enum: RUNTIMES }
@@ -111,6 +120,7 @@ const PROPERTIES: Record<keyof PolicyInput, JsonSchema> = {
   rules,
   options,
   biomeOptions,
+  globals,
   overrides: {
     type: 'array',
     description: 'Rule levels and options for some files only. Later entries win.',
@@ -122,7 +132,8 @@ const PROPERTIES: Record<keyof PolicyInput, JsonSchema> = {
         files: strings('Glob patterns of the files. A pattern without a slash matches at any depth.'),
         rules,
         options,
-        biomeOptions
+        biomeOptions,
+        globals
       }
     }
   },

@@ -1,4 +1,6 @@
 import { join } from 'node:path'
+import { type FixGuardResult, type FixSnapshot, guardFix, snapshotFiles } from '../engines/biome/fix-guard.ts'
+import { biomeInstalled } from '../engines/biome/run.ts'
 import { type Engine, EngineError, type RunOptions } from '../engines/engine.ts'
 import { formatterOwnership } from '../engines/eslint/format-ownership.ts'
 import { checkLanguages } from '../engines/languages/check.ts'
@@ -10,15 +12,18 @@ import {
   changedSince,
   fileAt,
   listFiles,
+  policyListing,
   projectPath,
   SinceError,
   sinceBase,
   trailersSince
 } from '../project/files.ts'
 import { configIgnores, ignoreMatcher } from '../project/ignores.ts'
+import { idlePacksIssue } from '../project/toolset.ts'
+import { narrowWorkspaceTypes } from '../project/unbuilt.ts'
 import { runScans, scansReadIgnored } from '../scans/registry.ts'
 import { levelForFile, scanIgnores } from '../scans/scan.ts'
-import { type Finding, type Policy, type SetupIssue } from '../types.ts'
+import type { Finding, Policy, SetupIssue } from '../types.ts'
 import { isDirectory } from '../utils/fs.ts'
 import { mapAsync } from '../utils/list.ts'
 import { olderThan } from '../utils/semver.ts'
@@ -66,6 +71,12 @@ export interface CheckOptions {
   maxWarnings?: number
   /** Told when each engine starts and ends, for a person watching. */
   progress?: (event: CheckProgress) => void
+  /**
+   * `root` looks only at the files outside every workspace package, such as the repository's own
+   * scripts and config, which can be checked before any package is built. It narrows `changed`,
+   * `since` and `files` too. `all`, the default, looks at every file.
+   */
+  scope?: 'all' | 'root'
 }
 
 /** An engine of a check that started, or ended. */
@@ -89,6 +100,8 @@ interface EngineOutcome {
   findings: Finding[]
   setup: SetupIssue[]
   commands: string[]
+  /** The engine was started. With a fix it may have written files, even when it then failed. */
+  started?: boolean
 }
 
 /**
@@ -113,13 +126,39 @@ const runEngine = async (engine: Engine, options: RunOptions): Promise<EngineOut
   try {
     const { findings, command } = await engine.run(options)
 
-    return { findings, setup: [], commands: [command] }
+    return { findings, setup: [], commands: [command], started: true }
   } catch (error) {
     if (!(error instanceof EngineError)) throw error
 
     const failed: SetupIssue = { code: 'engine-failed', message: `${engine.name} could not run: ${error.message}` }
 
-    return { findings: [], setup: [failed], commands: [] }
+    // The runs that ended before the failure are kept: they ran, and a fix wrote their files.
+    return { findings: [], setup: [failed], commands: [...error.ran], started: true }
+  }
+}
+
+/**
+ * Put back each file a fix left unparsable. Biome could not check the fixed files is a setup
+ * problem: the fix cannot be trusted then.
+ */
+const guardFixedFiles = async (
+  root: string,
+  snapshot: FixSnapshot
+): Promise<FixGuardResult & { issue?: SetupIssue }> => {
+  try {
+    return await guardFix(root, snapshot)
+  } catch (error) {
+    if (!(error instanceof EngineError)) throw error
+
+    return {
+      rolledBack: [],
+      findings: [],
+      issue: {
+        code: 'engine-failed',
+        message: `pawl could not check that the fixed files still parse: ${error.message}`,
+        fix: 'Review the changes the fix made, for example with "git diff".'
+      }
+    }
   }
 }
 
@@ -171,6 +210,32 @@ const namedScope = (root: string, named: readonly string[], repoFiles: () => str
   return { targets, files: [...new Set([...targets.filter(target => !folders.includes(target)), ...inFolders])] }
 }
 
+/** True for a file inside one of the workspace's package folders. */
+const inPackage = (packages: readonly string[]): ((file: string) => boolean) => {
+  const folders = packages.map(dir => `${dir}/`)
+
+  return file => folders.some(folder => file.startsWith(folder))
+}
+
+/**
+ * The part of a scope outside every workspace package: each file by name, since a folder the
+ * engines walk could hold a package. Every file of the repository when nothing narrowed it yet.
+ */
+const rootScope = (
+  scope: Scope | undefined,
+  repoFiles: () => string[],
+  packages: readonly string[]
+): Scope | undefined => {
+  // Without workspace packages every file is a root file: the engines walk the repo themselves,
+  // rather than take every file by name in chunks.
+  if (packages.length === 0) return scope
+
+  const inside = inPackage(packages)
+  const files = (scope?.files ?? repoFiles()).filter(file => !inside(file))
+
+  return { targets: files, files }
+}
+
 /**
  * The baseline compared with the one where the branch left `ref`: a finding when it allows more,
  * unless a commit on the branch accepts it with a `Pawl-Baseline: accept` trailer.
@@ -216,8 +281,10 @@ export const check = async (options: CheckOptions): Promise<CheckResult> => {
   // Pawl's own scans also read agent rules files in the folders the default ignores skip.
   const ownIgnored = scanIgnores(root, policy, detection.ignores, scansReadIgnored)
   let cachedFiles: string[] | undefined
-  const repoFiles = (): string[] => (cachedFiles ??= listFiles(root))
-  const asked = options.files ? namedScope(root, options.files, repoFiles) : gitScope(root, options, setup)
+  // Under `gitignore: false` the engines check what git ignores too, so pawl lists it, past its own ignores.
+  const repoFiles = (): string[] => (cachedFiles ??= listFiles(root, policyListing(root, policy, detection.ignores)))
+  const named = options.files ? namedScope(root, options.files, repoFiles) : gitScope(root, options, setup)
+  const asked = options.scope === 'root' ? rootScope(named, repoFiles, detection.workspace.packages) : named
   const scoped = asked && {
     targets: asked.targets.filter(file => !ignored(file)),
     files: asked.files.filter(file => !ownIgnored(file))
@@ -232,6 +299,17 @@ export const check = async (options: CheckOptions): Promise<CheckResult> => {
   if (unreadable) setup.push(unreadable)
 
   setup.push(...lockIssues(policy))
+
+  const packsIssue = idlePacksIssue(policy, project.tools)
+
+  if (packsIssue) setup.push(packsIssue)
+
+  // A scoped check, such as --scope root, --changed, --since, named files or a hook, can run before
+  // the build. Unbuilt packages only block a type-aware engine there when a file it checks reaches
+  // one of them; otherwise its rules never read their missing types. A whole-repo check still blocks.
+  // Each file, not the folders a caller named, so a named folder is read file by file.
+  if (scoped !== undefined && detection.workspace.packages.length > 0)
+    narrowWorkspaceTypes(root, detection.workspace, scoped.files)
 
   const active = activeEngines(project.tools)
   // An engine that is too old cannot read the config pawl gives it, so nothing asks it anything.
@@ -262,17 +340,27 @@ export const check = async (options: CheckOptions): Promise<CheckResult> => {
 
   engines.push(...active.flatMap(engine => (engine.name === 'prettier' ? [] : [engine.name])))
 
+  // A fix that breaks a file must not stay on disk: the text before it is kept to put back.
+  const guarded =
+    run.write === true && !idle && !noTargets && project.tools.biome && biomeInstalled(root)
+      ? snapshotFiles(
+          root,
+          (scoped?.files ?? repoFiles()).filter(file => !ignored(file))
+        )
+      : undefined
+
   // A check only reads, so its engines run at the same time. A fix writes files that the next
   // engine reads, so there each engine waits for the one before it. Either way the outcomes are
   // taken in the order of the registry, so the report does not depend on which engine ends first.
   const outcomes = await mapAsync(
     active,
     async (engine): Promise<EngineOutcome> => {
-      const state = engine.inspect(project)
+      const installed = engine.installed(root)
+      const old = installed ? tooOld.get(engine.name) : undefined
+      // Whether it runs is known before the inspection, which can then skip what only a run needs.
+      const state = engine.inspect(project, { runs: installed && !old && !idle && !noTargets })
 
-      if (!engine.installed(root)) return { findings: [], setup: [...state.issues, engine.missing], commands: [] }
-
-      const old = tooOld.get(engine.name)
+      if (!installed) return { findings: [], setup: [...state.issues, engine.missing], commands: [] }
 
       if (old) return { findings: [], setup: [...state.issues, old], commands: [] }
 
@@ -293,6 +381,23 @@ export const check = async (options: CheckOptions): Promise<CheckResult> => {
     findings.push(...outcome.findings)
     setup.push(...outcome.setup)
     commands.push(...outcome.commands)
+  }
+
+  // Once an engine was started on a fix, whether or not it finished: one that failed may have written
+  // files first. The guard reads before it writes, and its own failure is a setup problem next to
+  // the engine's, which stays.
+  if (guarded && guarded.size > 0 && outcomes.some(outcome => outcome.started === true)) {
+    const guard = await guardFixedFiles(root, guarded)
+
+    if (guard.issue) setup.push(guard.issue)
+
+    // The findings of a file put back are of the broken text, so only those go. The guard's own
+    // findings always stay: one for a file it could not put back is the only sign the file broke.
+    const restored = new Set(guard.rolledBack)
+    const unbroken = findings.filter(finding => !restored.has(finding.file))
+
+    findings.length = 0
+    findings.push(...unbroken, ...guard.findings)
   }
 
   // Pawl's own checks for the files no engine reads.

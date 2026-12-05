@@ -1,4 +1,4 @@
-import { type Level } from '../types.ts'
+import type { Level } from '../types.ts'
 
 /**
  * An optional set of ESLint rules for one plugin.
@@ -78,6 +78,9 @@ export const PACKS: readonly Pack[] = [
       '@typescript-eslint/no-unsafe-argument': 'warn',
       '@typescript-eslint/no-unsafe-assignment': 'error',
       '@typescript-eslint/no-unsafe-call': 'error',
+      // New in strictTypeChecked with typescript-eslint 8.73.0, it overflows the stack on some code
+      // and stops ESLint. A policy can still turn it on; the doctor warns when it does.
+      '@typescript-eslint/no-unsafe-class-instance-assignment': 'off',
       '@typescript-eslint/no-unsafe-member-access': 'error',
       '@typescript-eslint/no-unsafe-return': 'error',
       '@typescript-eslint/prefer-nullish-coalescing': 'warn',

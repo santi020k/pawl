@@ -149,6 +149,187 @@ describe('migration preserves ESLint file scopes', { timeout: 60_000 }, () => {
     await expectSame(before, after, ['src/index.js', 'scripts/future.js'], ['eqeqeq'])
   })
 
+  it('keeps options through a scoped rule turned off and back on with only a severity', async () => {
+    expect.hasAssertions()
+
+    const { before, after, migration } = await migrate(
+      fixture(
+        `export default [
+  { files: ['scripts/**/*.js'], rules: { eqeqeq: ['error', 'smart'] } },
+  { files: ['scripts/**/*.js'], rules: { eqeqeq: 'off' } },
+  { files: ['scripts/**/*.js'], rules: { eqeqeq: 'error' } }
+]\n`,
+        { 'scripts/build.js': 'export const build = 1\n' }
+      )
+    )
+
+    expect(await resolvedRule(before, 'scripts/future.js', 'eqeqeq')).toEqual([2, 'smart'])
+    await expectSame(before, after, ['src/index.js', 'scripts/future.js'], ['eqeqeq'])
+    expect(migration.leftOut.join('\n')).not.toContain('changed only their level')
+  })
+
+  it('skips the files an entry with local ignores skipped, for its raised and its lowered levels', async () => {
+    const { before, after, migration } = await migrate(
+      fixture(
+        `export default [
+  { rules: { 'no-debugger': 'error' } },
+  { files: ['src/**/*.js'], ignores: ['src/generated/**'], rules: { 'no-console': 'warn', 'no-debugger': 'warn' } }
+]\n`,
+        { 'src/generated/out.js': 'export const out = 1\n' }
+      )
+    )
+
+    expect(await resolvedRule(before, 'src/index.js', 'no-console')).toEqual(expect.arrayContaining([1]))
+    expect(await resolvedRule(before, 'src/generated/out.js', 'no-debugger')).toEqual(expect.arrayContaining([2]))
+    await expectSame(
+      before,
+      after,
+      ['src/index.js', 'src/future.js', 'src/generated/out.js', 'src/generated/deep/future.js', 'lib/other.js'],
+      ['no-console', 'no-debugger']
+    )
+    expect(migration.policy.overrides?.map(override => override.files)).toContainEqual([
+      '/src/**/*.js',
+      '!/src/generated/**'
+    ])
+    expect(migration.leftOut.join('\n')).not.toContain('skips')
+  })
+
+  it('reads a folder ignore with a trailing slash as ESLint does in an entry: it skips no file', async () => {
+    expect.hasAssertions()
+
+    const { before, after } = await migrate(
+      fixture(
+        `export default [
+  { rules: { 'no-debugger': 'error' } },
+  { files: ['**/*.js'], ignores: ['legacy/'], rules: { 'no-debugger': 'off' } }
+]\n`,
+        { 'legacy/old.js': 'export const old = 1\n' }
+      )
+    )
+
+    await expectSame(before, after, ['src/index.js', 'legacy/old.js', 'legacy/deep/future.js'], ['no-debugger'])
+  })
+
+  it('still leaves out a lowered level where the ignores have no portable form, such as a re-inclusion', async () => {
+    const { before, after, migration } = await migrate(
+      fixture(
+        `export default [
+  { rules: { 'no-debugger': 'error' } },
+  { files: ['src/**/*.js'], ignores: ['src/generated/**', '!src/generated/keep.js'], rules: { 'no-console': 'warn', 'no-debugger': 'warn' } }
+]\n`,
+        { 'src/generated/out.js': 'export const out = 1\n' }
+      )
+    )
+
+    await expectSame(before, after, ['src/index.js', 'src/future.js', 'lib/other.js'], ['no-console'])
+    // The ignored files get the raised level too; the lowered one is left out, so none is looser.
+    expect(await resolvedRule(after, 'src/generated/out.js', 'no-console')).toEqual(expect.arrayContaining([1]))
+    expect(await resolvedRule(after, 'src/index.js', 'no-debugger')).toEqual(expect.arrayContaining([2]))
+    expect(migration.leftOut.join('\n')).toContain('looser ones (no-debugger)')
+    expect(migration.leftOut.join('\n')).toContain('!src/generated/keep.js')
+  })
+
+  it('treats an ignored dot folder as real files, not code blocks inside other files', async () => {
+    const { before, after, migration } = await migrate(
+      fixture(
+        `export default [
+  { rules: { 'no-console': 'error' } },
+  { files: ['**/*.js'], ignores: ['.config/**'], rules: { 'no-console': 'off' } }
+]\n`,
+        { '.config/tool.js': 'export const tool = 1\n' }
+      )
+    )
+
+    expect(await resolvedRule(before, '.config/tool.js', 'no-console')).toEqual(expect.arrayContaining([2]))
+    await expectSame(before, after, ['src/index.js', '.config/tool.js', '.config/future.js'], ['no-console'])
+    expect(migration.policy.overrides?.map(override => override.files)).toContainEqual(['/**/*.js', '!/.config/**'])
+    expect(migration.leftOut.join('\n')).not.toContain('code blocks inside other files')
+  })
+
+  it('keeps the old options on files an entry that changes them skipped', async () => {
+    const { before, after, migration } = await migrate(
+      fixture(
+        `export default [
+  { rules: { 'no-console': ['error', { allow: ['warn'] }] } },
+  { files: ['apps/web/**/*.js'], ignores: ['apps/web/legacy/**'], rules: { 'no-console': ['error', { allow: ['log'] }] } }
+]\n`,
+        { 'apps/web/index.js': 'export const web = 1\n', 'apps/web/legacy/old.js': 'export const old = 1\n' }
+      )
+    )
+
+    expect(await resolvedRule(before, 'apps/web/legacy/old.js', 'no-console')).toEqual([2, { allow: ['warn'] }])
+    expect(await resolvedRule(before, 'apps/web/index.js', 'no-console')).toEqual([2, { allow: ['log'] }])
+    await expectSame(
+      before,
+      after,
+      ['src/index.js', 'apps/web/index.js', 'apps/web/future.js', 'apps/web/legacy/old.js', 'apps/web/legacy/new.js'],
+      ['no-console']
+    )
+    expect(migration.leftOut.join('\n')).not.toContain('other options')
+  })
+
+  it('leaves out an options change it cannot keep from the skipped files, and says so', async () => {
+    const { before, after, migration } = await migrate(
+      fixture(
+        `export default [
+  { rules: { 'no-console': ['error', { allow: ['warn'] }], 'no-debugger': 'warn' } },
+  { name: 'web', files: ['apps/web/**/*.js'], ignores: ['apps/web/legacy/**', '!apps/web/legacy/keep.js'], rules: { 'no-console': ['error', { allow: ['log'] }], 'no-debugger': 'error' } }
+]\n`,
+        { 'apps/web/index.js': 'export const web = 1\n', 'apps/web/legacy/old.js': 'export const old = 1\n' }
+      )
+    )
+    const leftOut = migration.leftOut.join('\n')
+
+    // The skipped files keep the options they had; the raised level still covers them.
+    await expectSame(before, after, ['src/index.js', 'apps/web/legacy/old.js'], ['no-console'])
+    expect(await resolvedRule(after, 'apps/web/legacy/old.js', 'no-debugger')).toEqual([2])
+    expect(leftOut).toContain('"web" skips apps/web/legacy/**')
+    expect(leftOut).toContain('gives no-console other options than those files had')
+  })
+
+  it('carries a severity change with local ignores, which keeps the options the files had', async () => {
+    const { before, after, migration } = await migrate(
+      fixture(
+        `export default [
+  { rules: { 'no-console': ['warn', { allow: ['warn'] }] } },
+  { files: ['apps/web/**/*.js'], ignores: ['apps/web/legacy/**', '!apps/web/legacy/keep.js'], rules: { 'no-console': 'error' } }
+]\n`,
+        { 'apps/web/index.js': 'export const web = 1\n' }
+      )
+    )
+
+    await expectSame(before, after, ['src/index.js', 'apps/web/index.js'], ['no-console'])
+    expect(migration.leftOut.join('\n')).not.toContain('other options')
+  })
+
+  it('keeps global options through a scoped off and a scoped severity after it', async () => {
+    expect.hasAssertions()
+
+    const { before, after } = await migrate(
+      fixture(`export default [
+  { rules: { eqeqeq: ['error', 'smart'] } },
+  { files: ['scripts/**/*.js'], rules: { eqeqeq: 'off' } },
+  { files: ['scripts/**/*.js'], rules: { eqeqeq: 'warn' } }
+]\n`)
+    )
+
+    expect(await resolvedRule(before, 'scripts/future.js', 'eqeqeq')).toEqual([1, 'smart'])
+    await expectSame(before, after, ['src/index.js', 'scripts/future.js'], ['eqeqeq'])
+  })
+
+  it('still names options guessed before a scoped off once the rule is back on', async () => {
+    const { migration } = await migrate(
+      fixture(`export default [
+  { rules: { eqeqeq: ['error', 'always'] } },
+  { files: ['src/**/*.js'], rules: { eqeqeq: ['error', 'smart'] } },
+  { files: ['**/*.js'], rules: { eqeqeq: 'off' } },
+  { files: ['**/*.js'], rules: { eqeqeq: 'error' } }
+]\n`)
+    )
+
+    expect(migration.leftOut.join('\n')).toContain('changed only their level')
+  })
+
   it('inherits options when successive overrides use the same file scope', async () => {
     expect.hasAssertions()
 
@@ -307,24 +488,23 @@ export default plugin
     expect(existsSync(join(root, MIGRATION_REPORT))).toBe(false)
   })
 
-  it('refuses ambiguous option inheritance across overlapping scopes before writing', async () => {
+  it('names options that depend on the file across overlapping scopes instead of stopping', async () => {
     const config = `export default [
   { files: ['scripts/**/*.js'], rules: { 'no-console': ['error', { allow: ['log'] }] } },
   { files: ['**/*.js'], rules: { 'no-console': 'warn' } }
 ]\n`
     const root = fixture(config)
+    const migration = await planMigrate({ root })
 
-    await expect(planMigrate({ root })).rejects.toThrow(/options|scope|inherit/i)
+    expect(migration.policy.overrides?.map(override => override.files)).toEqual([['/scripts/**/*.js'], ['/**/*.js']])
+    expect(migration.leftOut.some(item => item.includes('no-console') && item.includes('options'))).toBe(true)
+    expect(migration.notes.some(note => note.includes('partial'))).toBe(true)
     expect(readFileSync(join(root, 'eslint.config.js'), 'utf8')).toBe(config)
-    expect(existsSync(join(root, 'pawl.config.ts'))).toBe(false)
-    expect(existsSync(join(root, MIGRATION_REPORT))).toBe(false)
   })
 
   it.each([
     "{ files: [['src/**', '**/*.js']], rules: { 'no-debugger': 'off' } }",
-    "{ files: ['src/{1..3}.js'], rules: { 'no-debugger': 'off' } }",
-    "{ files: ['src/**/*.js'], ignores: ['src/private/**'], rules: { 'no-debugger': 'off' } }",
-    "{ files: ['src/**/*.js'], languageOptions: { globals: { customGlobal: 'readonly' } } }"
+    "{ files: ['src/{1..3}.js'], rules: { 'no-debugger': 'off' } }"
   ])('refuses an unrepresentable scope before replacing any files: %s', async scope => {
     const config = `export default [{ rules: { 'no-debugger': 'error' } }, ${scope}]\n`
     const root = fixture(config)

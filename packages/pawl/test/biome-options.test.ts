@@ -1,13 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import { check } from '../src/check/check.ts'
-import { BIOME_PRESET, biomeConfig, biomeProjectConfig, biomeTechConfig } from '../src/engines/biome/config.ts'
+import {
+  BIOME_PRESET,
+  biomeConfig,
+  biomeProjectConfig,
+  biomeTechConfig,
+  TEMPLATE_FILES
+} from '../src/engines/biome/config.ts'
 import { eslintPlan } from '../src/engines/eslint/plan.ts'
 import { oxlintConfig } from '../src/engines/oxlint/config.ts'
 import { loadPolicy } from '../src/policy/load.ts'
 import { defaultPolicy, mergeLayers } from '../src/policy/merge.ts'
 import { planInit } from '../src/setup/init.ts'
 import { applyPlan } from '../src/setup/plan.ts'
-import { type PolicyInput } from '../src/types.ts'
+import type { PolicyInput } from '../src/types.ts'
 import { link, PACKAGE_ROOT, project } from './helpers.ts'
 
 const policyWith = (...inputs: PolicyInput[]) =>
@@ -24,7 +30,9 @@ describe('Biome options in the policy', () => {
       extends: [BIOME_PRESET],
       linter: {
         rules: { correctness: { noUnusedVariables: { level: 'error', options: { ignoreRestSiblings: false } } } }
-      }
+      },
+      // The rule stated at the root stays off for component files, as the preset has it.
+      overrides: [{ includes: TEMPLATE_FILES, linter: { rules: { correctness: { noUnusedVariables: 'off' } } } }]
     })
   })
 
@@ -53,9 +61,41 @@ describe('Biome options in the policy', () => {
         }
       }
     })
-    expect(() => policyWith({ biomeOptions: { [COMPLEXITY]: { maxAllowedComplexity: 10 } } })).toThrow(
-      /gives Biome options to biome:complexity\/noExcessiveCognitiveComplexity but no level/
-    )
+  })
+
+  it("run a rule only Biome has at Biome's own default severity when no layer gives it a level", () => {
+    const policy = policyWith({ biomeOptions: { [COMPLEXITY]: { maxAllowedComplexity: 10 } } })
+
+    expect(biomeProjectConfig(policy)).toMatchObject({
+      linter: {
+        rules: {
+          complexity: { noExcessiveCognitiveComplexity: { level: 'on', options: { maxAllowedComplexity: 10 } } }
+        }
+      }
+    })
+    // A level the policy sets wins, and one that turns the rule off drops the options.
+    expect(
+      biomeProjectConfig(
+        policyWith({ biomeOptions: { [COMPLEXITY]: { maxAllowedComplexity: 10 } }, rules: { [COMPLEXITY]: 'off' } })
+      )
+    ).toMatchObject({ linter: { rules: { complexity: { noExcessiveCognitiveComplexity: 'off' } } } })
+  })
+
+  it('apply in an override that names no level for the rule, as Lumen needs for React Native text', () => {
+    const RAW_TEXT = 'biome:correctness/noReactNativeRawText'
+    const policy = policyWith({
+      overrides: [{ files: ['packages/react-native/**'], biomeOptions: { [RAW_TEXT]: { skip: ['LumenText'] } } }]
+    })
+
+    expect(policy.overrides[0]?.rules).toEqual({})
+    expect(biomeProjectConfig(policy).overrides).toEqual([
+      {
+        includes: ['packages/react-native/**'],
+        linter: { rules: { correctness: { noReactNativeRawText: { level: 'on', options: { skip: ['LumenText'] } } } } }
+      }
+    ])
+    // The rule is not switched on outside the override.
+    expect(JSON.stringify(biomeProjectConfig(policy).linter ?? {})).not.toContain('noReactNativeRawText')
   })
 
   it('are refused for a rule Biome does not enforce, and when they are not an object', () => {
@@ -147,6 +187,30 @@ describe('Biome options, with the real Biome', { timeout: 60_000 }, () => {
 
     expect(unused(await check({ root: standard }))).toEqual([])
     expect(unused(await check({ root: stricter }))).toEqual(['src/a.js'])
+  })
+
+  it("give a rule only Biome has its options without a level, at Biome's own severity for it", async () => {
+    const GLOBALS = 'biome:style/noRestrictedGlobals'
+    const root = project({
+      'package.json': { name: 'fixture', private: true, type: 'module' },
+      'src/a.js': 'export const e = globalThis.event ?? event\n',
+      'lib/a.js': 'export const e = globalThis.event ?? event\n',
+      'pawl.config.json': {
+        overrides: [
+          { files: ['src/**'], biomeOptions: { [GLOBALS]: { deniedGlobals: { event: 'Use the argument.' } } } }
+        ]
+      }
+    })
+
+    link(root)
+    applyPlan(await planInit({ root, install: false, editor: false }))
+
+    const result = await check({ root })
+
+    expect(result.setup).toEqual([])
+    expect(result.findings.filter(finding => finding.rule === GLOBALS)).toMatchObject([
+      { file: 'src/a.js', severity: 'warn', message: 'Do not use the global variable event.' }
+    ])
   })
 
   it('apply to some files only', async () => {

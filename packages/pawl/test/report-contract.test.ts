@@ -6,7 +6,7 @@ import { formatJson } from '../src/check/output.ts'
 import { CHECK_REPORT_VERSION, readCheckReport } from '../src/check/report-contract.ts'
 import { type CheckResult, exitCode } from '../src/check/result.ts'
 import { BIOME_PRESET } from '../src/engines/biome/config.ts'
-import { type Finding } from '../src/types.ts'
+import type { Finding } from '../src/types.ts'
 import { link, PACKAGE_ROOT, project } from './helpers.ts'
 
 const result = (extra: Partial<CheckResult> = {}): CheckResult => ({

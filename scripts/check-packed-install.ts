@@ -32,7 +32,7 @@ try {
     [
       '--input-type=module',
       '-e',
-      "const pawl = await import('@santi020k/pawl'); if (typeof pawl.definePolicy !== 'function') process.exit(1)"
+      "const pawl = await import('@santi020k/pawl'); const internal = await import('@santi020k/pawl/internal'); if (typeof pawl.definePolicy !== 'function' || typeof internal.planInit !== 'function') process.exit(1)"
     ],
     project
   )

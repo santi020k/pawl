@@ -98,6 +98,30 @@ const lstatOptional = (path: string): Stats | undefined => {
 }
 
 /**
+ * Open a file for reading without following a symbolic link. Where the OS has no O_NOFOLLOW, as on
+ * Windows, refuse a link before opening and a file swapped in between by its identity after.
+ */
+const openWithoutFollowing = (path: string): number => {
+  const before = constants.O_NOFOLLOW === undefined ? lstatSync(path, { bigint: true }) : undefined
+
+  if (before?.isSymbolicLink()) throw new Error(FILE_CHANGED)
+
+  const fd = openSync(path, READ_FILE_FLAGS)
+
+  if (before) {
+    const after = fstatSync(fd, { bigint: true })
+
+    if (after.dev !== before.dev || after.ino !== before.ino) {
+      closeSync(fd)
+
+      throw new Error(FILE_CHANGED)
+    }
+  }
+
+  return fd
+}
+
+/**
  * Stream one regular file into the fingerprint digest using a reusable chunk buffer, refusing
  * symlinks, non-regular files (such as FIFOs) and concurrent size changes.
  */
@@ -108,7 +132,7 @@ export const hashRegularFile = (
   remainingBytes: number,
   onChunk?: () => void
 ): number => {
-  const fd = openSync(path, READ_FILE_FLAGS)
+  const fd = openWithoutFollowing(path)
 
   try {
     const stat = fstatSync(fd)
@@ -146,7 +170,7 @@ export const hashRegularFile = (
 }
 
 const readRegularTextFile = (path: string, maxBytes = MAX_BYTES): string => {
-  const fd = openSync(path, READ_FILE_FLAGS)
+  const fd = openWithoutFollowing(path)
 
   try {
     const stat = fstatSync(fd)

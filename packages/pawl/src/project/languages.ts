@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { type Language } from '../types.ts'
+import type { Language } from '../types.ts'
 
 export type { Language } from '../types.ts'
 

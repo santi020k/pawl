@@ -1,5 +1,5 @@
 /** Versioned JSON check output and validation at a consumer's process boundary. */
-import { type Finding, type SetupIssue } from '../types.ts'
+import type { Finding, SetupIssue } from '../types.ts'
 import { isRecord } from '../utils/json.ts'
 import { type CheckResult, exitCode, isBlocked } from './result.ts'
 
@@ -52,12 +52,14 @@ const SETUP_CODES: Record<SetupIssue['code'], true> = {
   'prettier-config-missing': true,
   'prettier-config-stale': true,
   'pack-missing': true,
+  'packs-inactive': true,
   'locked-rule': true,
   'engine-failed': true,
   'language-tool-missing': true,
   'since-unresolved': true,
   'baseline-unreadable': true,
-  'pawl-missing': true
+  'pawl-missing': true,
+  'workspace-unbuilt': true
 }
 
 const count = (value: unknown): value is number =>

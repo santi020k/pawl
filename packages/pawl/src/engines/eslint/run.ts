@@ -1,6 +1,6 @@
 import { scopedName } from '../../catalog/rules.ts'
 import { projectPath } from '../../project/files.ts'
-import { type Finding } from '../../types.ts'
+import type { Finding } from '../../types.ts'
 import { toPosix } from '../../utils/fs.ts'
 import { isRecord } from '../../utils/json.ts'
 import {
@@ -9,11 +9,21 @@ import {
   type EngineRun,
   parseReport,
   type RunOptions,
+  type RunResult,
   resolveBin,
   runChunked,
   runNode
 } from '../engine.ts'
 import { prepareEslintCache } from './cache.ts'
+import {
+  crashHint,
+  eslintNodeOptions,
+  excerpt,
+  heapLimit,
+  meaningful,
+  outOfMemory,
+  outOfMemoryMessage
+} from './failure.ts'
 
 interface EslintMessage {
   ruleId: string | null
@@ -85,6 +95,23 @@ const isReport = (value: unknown): value is EslintResult[] => Array.isArray(valu
 const ruleless = (message: EslintMessage): string =>
   /^Unused eslint-(?:disable|enable) directive\b/.test(message.message) ? 'unused-disable-directive' : 'parse'
 
+/**
+ * The setup problem for an ESLint that could not lint: out of memory, a rule that crashed, or
+ * whatever ESLint said, cut to its first lines so a stack trace does not bury the report.
+ */
+const eslintFailure = (
+  output: string,
+  command: string,
+  nodeOptions: string | undefined,
+  cause?: EngineError
+): EngineError => {
+  if (outOfMemory(output)) return new EngineError(outOfMemoryMessage(heapLimit(nodeOptions)), { command, cause })
+
+  const hint = crashHint(output)
+
+  return new EngineError([excerpt(output), ...(hint ? [hint] : [])].join('\n'), { command, cause })
+}
+
 /** Run the project's ESLint and turn its report into findings. */
 export const runEslint = async ({
   root,
@@ -104,25 +131,45 @@ export const runEslint = async ({
   const quiet = ['--format', 'json', '--no-warn-ignored', '--no-error-on-unmatched-pattern']
 
   const cache = eslintCache && !write ? prepareEslintCache(root) : undefined
+  // Type-aware rules on a large project need more than Node's default heap.
+  const heap = eslintNodeOptions()
+  const env = heap === undefined ? undefined : { NODE_OPTIONS: heap }
+  const nodeOptions = heap ?? process.env.NODE_OPTIONS
 
   try {
     const run = await runChunked(
       files,
       ['eslint', ...shown, ...(cache ? ['--cache'] : [])].join(' '),
       async targets => {
-        const result = await runNode(bin, [...quiet, ...shown, ...(cache?.flags ?? []), ...targets], root, 'eslint', [
-          ...shown,
-          ...targets
-        ])
+        const args = [...quiet, ...shown, ...(cache?.flags ?? []), ...targets]
+        let result: RunResult
+
+        try {
+          result = await runNode(bin, args, root, 'eslint', [...shown, ...targets], env)
+        } catch (error) {
+          // A process a signal stopped, such as Node aborting when the heap runs out.
+          if (!(error instanceof EngineError)) throw error
+
+          if (meaningful(error.stderr))
+            throw eslintFailure(`${error.message}\n${error.stderr}`, error.command, nodeOptions, error)
+
+          // The system stops a process that takes too much memory without a word.
+          if (error.signal === 'SIGABRT' || error.signal === 'SIGKILL')
+            throw new EngineError(`${error.message} ${outOfMemoryMessage(heapLimit(nodeOptions), false)}`, {
+              command: error.command,
+              cause: error
+            })
+
+          throw error
+        }
 
         // ESLint exits with 1 when it finds problems and with 2 when it could not lint; then what it said is the reason.
         if (result.code > 1) {
-          throw new EngineError(
-            result.stderr.trim() || result.stdout.trim() || `ESLint exited with code ${result.code}.`,
-            {
-              command: result.command
-            }
-          )
+          const output = result.stderr.trim() || result.stdout.trim()
+
+          if (!output) throw new EngineError(`ESLint exited with code ${result.code}.`, { command: result.command })
+
+          throw eslintFailure(output, result.command, nodeOptions)
         }
 
         const results = parseReport(result, 'ESLint', '[', isReport)

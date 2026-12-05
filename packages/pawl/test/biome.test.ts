@@ -8,7 +8,8 @@ import {
   biomePackageConfig,
   biomeProjectConfig,
   biomeTechConfig,
-  biomeTechPreset
+  biomeTechPreset,
+  TEMPLATE_FILES
 } from '../src/engines/biome/config.ts'
 import { checkBiomeConfig } from '../src/engines/biome/state.ts'
 import { defaultPolicy, mergeLayers } from '../src/policy/merge.ts'
@@ -142,7 +143,9 @@ describe('technologies and options', () => {
           correctness: { noUnusedVariables: { level: 'warn', options: { ignoreRestSiblings: true } } },
           suspicious: { noVar: 'off' }
         }
-      }
+      },
+      // A root level the project states would win over the preset's off for component files.
+      overrides: [{ includes: TEMPLATE_FILES, linter: { rules: { correctness: { noUnusedVariables: 'off' } } } }]
     })
   })
 

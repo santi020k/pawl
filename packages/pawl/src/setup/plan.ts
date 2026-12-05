@@ -1,10 +1,11 @@
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { getGuard } from '../catalog/guards.ts'
 import { getPack, PACKS } from '../catalog/packs.ts'
 import { findConfigFile } from '../policy/load.ts'
-import { type Detection } from '../project/detect.ts'
-import { type Policy, type PolicyInput } from '../types.ts'
+import type { Detection } from '../project/detect.ts'
+import { gitignoreMatcher, gitignorePatterns } from '../project/ignores.ts'
+import type { Policy, PolicyInput } from '../types.ts'
 import { toPosix, writeText } from '../utils/fs.ts'
 import { type JsonRecord, mergeDeep, readJsonc, sameJson, writeJson } from '../utils/json.ts'
 import { toList } from '../utils/list.ts'
@@ -119,4 +120,67 @@ export const legacyNote = (file: string, replaced: boolean, migrated: boolean): 
   return replaced
     ? `${file} is a legacy ESLint config, which ESLint no longer reads now that eslint.config.js is there. Its rules were not carried over: "pawl migrate" does that, before "pawl init" has run.`
     : `${file} is a legacy ESLint config, which pawl does not run. Run "pawl migrate" in place of "pawl init" to carry its rules into the policy, or remove ESLint and the file when you are ready.`
+}
+
+/**
+ * Where setup keeps a copy of a config file before it rewrites one. The copies belong to one clone,
+ * never to the repository. The engines skip them with the rest of `.pawl`.
+ */
+export const BACKUPS_IGNORE = '.pawl/backups/'
+
+/**
+ * Names in the backups folder to ask the .gitignore about: one as pawl writes them
+ * (`biome-<sha256>.json`, see `biomeWrite`), and one no line names, with no extension, so only a
+ * line for the folder or for every file in it covers both. A line such as `biome.json` or
+ * `*.json` covers some backups at most, not the folder, so it does not count.
+ */
+const BACKUP_PROBES = [`.pawl/backups/biome-${'0'.repeat(64)}.json`, '.pawl/backups/pawl-backup-probe']
+
+/**
+ * True when git keeps the whole backups folder out: the folder itself or `.pawl` is ignored, which
+ * git never looks inside again, or every file in it is, as with `.pawl/backups/**`. The last line
+ * that matches decides, and a `!` line takes a path back in.
+ */
+const backupsIgnored = (root: string): boolean => {
+  // One read of the .gitignore for every path asked about; no git process runs.
+  const listed = gitignoreMatcher(root)
+
+  return listed('.pawl') || listed('.pawl/backups') || BACKUP_PROBES.every(probe => listed(probe))
+}
+
+/**
+ * Add `.pawl/backups/` to the root .gitignore when no line there covers it yet. Pawl appends the one
+ * line and leaves every other line as it is. A .gitignore that takes `.pawl` back in with a `!`
+ * line is the user's choice, and is left alone with a note. Outside a git repository, with no
+ * .gitignore, nothing is planned.
+ */
+export const planBackupsIgnore = (root: string, git: boolean, notes: string[]): SetupAction | undefined => {
+  const path = join(root, '.gitignore')
+  const exists = existsSync(path)
+
+  if ((!exists && !git) || backupsIgnored(root)) return undefined
+
+  if (gitignorePatterns(root).some(pattern => pattern.startsWith('!') && pattern.includes('.pawl'))) {
+    notes.push(
+      `.gitignore takes .pawl back in, so pawl left it alone. Add ${BACKUPS_IGNORE} to it to keep config backups out of git.`
+    )
+
+    return undefined
+  }
+
+  return {
+    path: '.gitignore',
+    kind: exists ? 'update' : 'create',
+    summary: 'keep config backups out of git',
+    apply: () => {
+      // Read again: the file may have changed since the plan was made.
+      if (backupsIgnored(root)) return
+
+      const text = existsSync(path) ? readFileSync(path, 'utf8') : ''
+      const eol = text.includes('\r\n') ? '\r\n' : '\n'
+      const gap = text === '' || text.endsWith('\n') ? '' : eol
+
+      writeText(path, `${text}${gap}${BACKUPS_IGNORE}${eol}`)
+    }
+  }
 }

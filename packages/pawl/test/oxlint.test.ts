@@ -1,16 +1,25 @@
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { getRule } from '../src/catalog/rules.ts'
 import { check } from '../src/check/check.ts'
 import { exitCode } from '../src/check/result.ts'
 import { BIOME_PRESET } from '../src/engines/biome/config.ts'
 import { eslintPlan } from '../src/engines/eslint/plan.ts'
-import { checkOxlintConfig, mergeOxlintConfig, oxlintConfig, oxlintCovers } from '../src/engines/oxlint/config.ts'
+import {
+  checkOxlintConfig,
+  mergeOxlintConfig,
+  oxlintConfig,
+  oxlintContextFor,
+  oxlintCovers,
+  oxlintNodeTestHint,
+  resolveTsgolint
+} from '../src/engines/oxlint/config.ts'
 import { OXLINT_RULES, OXLINT_VERSION, TSGOLINT_VERSION } from '../src/engines/oxlint/rules.ts'
-import { runOxlint } from '../src/engines/oxlint/run.ts'
+import { runOxlint, tsgolintProgram } from '../src/engines/oxlint/run.ts'
 import { defaultPolicy, mergeLayers } from '../src/policy/merge.ts'
+import { detect } from '../src/project/detect.ts'
 import { toolset } from '../src/project/toolset.ts'
 import { doctor } from '../src/report/doctor.ts'
 import { planInit } from '../src/setup/init.ts'
@@ -254,6 +263,27 @@ describe('the rules that need type information', { timeout: 120_000 }, () => {
     expect(oxlintCovers('pawl/format', true)).toBe(false)
   })
 
+  it('name the native tsgolint to Oxlint, which cannot start a Node launcher on Windows', () => {
+    const root = project({ 'package.json': { name: 'fixture', private: true } })
+
+    link(root, { tsgolint: true })
+
+    const launcher = resolveTsgolint(root)
+
+    if (launcher === undefined) throw new Error('tsgolint is not linked in the fixture')
+
+    const program = tsgolintProgram(launcher)
+
+    expect(launcher.endsWith('tsgolint.js')).toBe(true)
+    expect(basename(program)).toBe(process.platform === 'win32' ? 'tsgolint.exe' : 'tsgolint')
+    expect(basename(dirname(program))).toBe(`${process.platform}-${process.arch}`)
+
+    // A launcher that is gone is passed on as it is, for Oxlint to report.
+    const missing = join(root, 'node_modules/missing/tsgolint.js')
+
+    expect(tsgolintProgram(missing)).toBe(missing)
+  })
+
   it("run in the real Oxlint, as findings under the standard's names, when tsgolint is installed", async () => {
     const root = await fixture(true)
     const config = JSON.parse(readFileSync(join(root, '.oxlintrc.json'), 'utf8')) as {
@@ -397,5 +427,100 @@ describe('the rules that need type information', { timeout: 120_000 }, () => {
 
     expect(wanted(without)).toContain('@typescript-eslint/prefer-optional-chain')
     expect(wanted(covered)).not.toContain('@typescript-eslint/prefer-optional-chain')
+  })
+})
+
+describe('Oxlint and node:test suites', () => {
+  const suites = {
+    'package.json': { name: 'fixture', private: true, type: 'module', devDependencies: { vitest: '^4.0.0' } },
+    'scripts/build.test.mjs':
+      "import { test } from 'node:test'\nimport assert from 'node:assert/strict'\n\ntest('works', () => {\n  assert.equal(1, 1)\n})\n",
+    'src/sum.test.js': "import { test } from 'vitest'\n\ntest('missing assertion', () => {})\n"
+  }
+
+  it('keeps Vitest rules out of the testRunners.node files, and on the Vitest suites', async () => {
+    const root = project(suites)
+    const policy = mergeLayers([{ source: 'repo', input: { testRunners: { node: ['scripts/**'] } } }])
+
+    link(root)
+    write(root, { '.oxlintrc.json': oxlintConfig(policy, oxlintContextFor(detect(root))) })
+
+    const { findings } = await runOxlint({ root })
+
+    expect(findings.filter(finding => finding.rule === 'vitest/expect-expect').map(finding => finding.file)).toEqual([
+      'src/sum.test.js'
+    ])
+  }, 60_000)
+
+  it('writes only the policy globs, and points at the suites detection finds', () => {
+    const detection = detect(project(suites))
+    const overrides = (policy: ReturnType<typeof defaultPolicy>) =>
+      (
+        oxlintConfig(policy, oxlintContextFor(detection)) as {
+          overrides?: { files: string[]; rules: Record<string, unknown> }[]
+        }
+      ).overrides ?? []
+    const mentions = (policy: ReturnType<typeof defaultPolicy>): boolean =>
+      JSON.stringify(oxlintConfig(policy, oxlintContextFor(detection))).includes('build.test.mjs')
+
+    // A committed .oxlintrc.json that listed detected files would go stale with each new suite.
+    expect(detection.nodeTests).toEqual(['scripts/build.test.mjs'])
+    expect(mentions(defaultPolicy())).toBe(false)
+    expect(oxlintNodeTestHint(defaultPolicy(), detection)).toBe(
+      'Oxlint applies Vitest/Jest rules to 1 node:test file; set testRunners.node to keep them out.'
+    )
+
+    const node = mergeLayers([{ source: 'repo', input: { testRunners: { node: ['tools/**'] } } }])
+
+    expect(overrides(node)).toContainEqual({ files: ['tools/**'], rules: { 'vitest/expect-expect': 'off' } })
+    expect(oxlintNodeTestHint(node, detection)).toBeUndefined()
+
+    // A policy that scopes Vitest itself decides where its rules run, so there is nothing to point at.
+    const declared = mergeLayers([{ source: 'repo', input: { testRunners: { vitest: ['src/**'] } } }])
+
+    expect(oxlintNodeTestHint(declared, detection)).toBeUndefined()
+    expect(oxlintNodeTestHint(defaultPolicy(), { ...detection, nodeTests: [] })).toBeUndefined()
+  })
+
+  it('hints from the Vitest and Jest rules the Oxlint config runs', () => {
+    const detection = detect(
+      project({
+        ...suites,
+        'package.json': { name: 'fixture', private: true, type: 'module', devDependencies: { jest: '^30.0.0' } }
+      })
+    )
+    const context = oxlintContextFor(detection)
+    const written = (policy: ReturnType<typeof defaultPolicy>) =>
+      (oxlintConfig(policy, context) as { rules: Record<string, unknown> }).rules
+
+    // A Jest-only repo: Oxlint runs the shared test rules from its vitest plugin, which reads Jest's API.
+    expect(detection.nodeTests).toEqual(['scripts/build.test.mjs'])
+    expect(written(defaultPolicy())['vitest/expect-expect']).toBe('error')
+    expect(oxlintNodeTestHint(defaultPolicy(), detection, context)).toContain('1 node:test file')
+
+    // Every runner-specific rule off: Oxlint runs none of them on the suites, so there is no hint.
+    const rules = [
+      'consistent-test-it',
+      'expect-expect',
+      'max-nested-describe',
+      'no-duplicate-hooks',
+      'no-identical-title',
+      'prefer-to-be',
+      'prefer-to-have-length',
+      'valid-expect'
+    ]
+    const off = { rules: Object.fromEntries(rules.map(rule => [`vitest/${rule}`, 'off' as const])) }
+
+    expect(oxlintNodeTestHint(mergeLayers([{ source: 'repo', input: off }]), detection, context)).toBeUndefined()
+
+    // An override that turns one back on runs it, and the hint says so.
+    const override = mergeLayers([
+      {
+        source: 'repo',
+        input: { ...off, overrides: [{ files: ['scripts/**'], rules: { 'vitest/expect-expect': 'error' } }] }
+      }
+    ])
+
+    expect(oxlintNodeTestHint(override, detection, context)).toContain('1 node:test file')
   })
 })

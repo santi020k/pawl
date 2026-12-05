@@ -1,4 +1,4 @@
-import { readFileSync, renameSync } from 'node:fs'
+import { existsSync, readFileSync, renameSync } from 'node:fs'
 import { extname, join, relative } from 'node:path'
 import { getPack, PACKS } from '../../catalog/packs.ts'
 import { canonicalName, defaultLevel, getRule, type RuleDef } from '../../catalog/rules.ts'
@@ -7,17 +7,25 @@ import { eslintPlan } from '../../engines/eslint/plan.ts'
 import { effectiveRules, type RuleContext } from '../../policy/levels.ts'
 import { findConfigFile, resolvePolicy, resolveSpecifier } from '../../policy/load.ts'
 import { ESLINT_CONFIG_FILES, firstExisting } from '../../project/config-files.ts'
-import { allTechnologies, type Detection, detect } from '../../project/detect.ts'
-import { type Level, type Policy, type PolicyInput } from '../../types.ts'
+import { allTechnologies, type Detection, detect, packageTechnologies, technologies } from '../../project/detect.ts'
+import type { Level, Policy, PolicyInput } from '../../types.ts'
 import { toPosix, writeText } from '../../utils/fs.ts'
 import { isRecord, sameJson } from '../../utils/json.ts'
 import { plural } from '../../utils/text.ts'
 import { PACKAGE_NAME, PEER_RANGES } from '../../version.ts'
-import { type SetupAction } from '../plan.ts'
+import type { SetupAction } from '../plan.ts'
 import { ESLINT_CONFIG, policyFile } from '../templates.ts'
-import { MIGRATION_REPORT, type MigrateOptions, type MigratePlan, type RuleChange } from './migration.ts'
+import { compareEffective, pickGroupSamples, readsFile, SAMPLE_TRIES, standInSamples } from './effective.ts'
+import {
+  type EffectiveSummary,
+  MIGRATION_REPORT,
+  type MigrateOptions,
+  type MigratePlan,
+  type RuleChange
+} from './migration.ts'
 import {
   type CoreRules,
+  type EslintApi,
   type EslintClass,
   IMPORT_SORTING,
   legacyConfig,
@@ -144,8 +152,50 @@ const planFor = async (
     typescript: detection.typescript,
     ...context,
     dependencies: detection.dependencies,
+    // As the check builds it: a technology only some packages use runs only in those packages.
+    sharedTechnologies: technologies(detection),
+    packages: Object.fromEntries(
+      detection.workspace.packages.map(dir => [
+        dir,
+        {
+          technologies: packageTechnologies(detection)[dir] ?? [],
+          dependencies: detection.workspace.dependencies[dir] ?? []
+        }
+      ])
+    ),
+    rootDependencies: detection.rootDependencies,
+    runtimes: detection.runtimes,
     pluginRoots
   })
+
+/**
+ * How many file-scoped entries a config may have before it is compared by its effect instead of
+ * replayed entry by entry. A handful of test or workspace exceptions replays well; a config that scopes every
+ * entry, as `defineConfig({ projects })` does, does not.
+ */
+const REPLAY_LIMIT = 24
+
+/** How many groups given up on in sampling the report lists by name. */
+const UNSAMPLED_LISTED = 10
+
+const GLOB_PART = /[*?{}[\]]/
+
+/** The plain folders a file pattern starts with, such as `apps/web` for `/apps/web/**\/*.ts`. */
+const literalFolder = (pattern: string): string => {
+  const parts = pattern.replace(/^\//, '').split('/').slice(0, -1)
+  const end = parts.findIndex(part => GLOB_PART.test(part))
+
+  return (end === -1 ? parts : parts.slice(0, end)).join('/')
+}
+
+/** The project folders to sample: the workspace packages, and the folders the old config scopes that have a package.json. */
+const projectFolders = (root: string, detection: Detection, files: readonly string[]): string[] =>
+  [
+    ...new Set([
+      ...detection.workspace.packages,
+      ...files.map(literalFolder).filter(dir => dir !== '' && existsSync(join(root, dir, 'package.json')))
+    ])
+  ].sort()
 
 /** Resolve the rules of a policy with the plugins the old config had, its shared configs' own included. */
 const pawlSide = async (migration: Migration, input: PolicyInput): Promise<Side> => {
@@ -409,8 +459,12 @@ const policyPackageOf = (parent: string | undefined, policyPath: string): string
 export const planMigrate = async ({
   root,
   keepConfig = false,
-  extends: parent
+  extends: parent,
+  adoptStandard = false
 }: MigrateOptions): Promise<MigratePlan> => {
+  if (adoptStandard && parent !== undefined)
+    throw new Error('--adopt-standard compares with pawl alone, so it does not work with --extends. Use one of them.')
+
   const source = findSource(root)
   const eslint = await loadEslint(root, source)
   const policyPath = join(root, 'pawl.config.ts')
@@ -488,7 +542,8 @@ export const planMigrate = async ({
     )
   }
 
-  const read = source.legacy ? readLegacyIgnores(root) : await readIgnores(source.path)
+  const unsureIgnores: string[] = []
+  const read = source.legacy ? readLegacyIgnores(root) : await readIgnores(source.path, unsureIgnores)
   /** The policy it extends does not skip this already. */
   const fresh = (pattern: string): boolean => !basePolicy.ignore.includes(pattern)
   const ignore = read && policyIgnores(root, read.filter(fresh), notes).filter(fresh)
@@ -502,118 +557,249 @@ export const planMigrate = async ({
       : {})
   }
 
+  if (unsureIgnores.length > 0)
+    notes.push(
+      `Kept ${plural(unsureIgnores.length, 'ignore re-inclusion')} whose folders are a glob (${unsureIgnores.join(', ')}). ESLint takes no file back from a folder an earlier pattern skips, so pawl may now check files ESLint did not. Check them.`
+    )
+
   if (ignore === undefined)
     notes.push(
       `Could not read the ignore patterns of ${source.name}. Add the folders to skip to "ignore" in the policy.`
     )
 
-  const { options, biomeOptions, notEnforced } = await compareOptions(migration, policy, packs, rules)
+  const effectiveMode = adoptStandard || (parent === undefined && scopes.scopedEntries > REPLAY_LIMIT)
+  let notEnforced: MigratePlan['notEnforced'] = []
+  let biomeOptionNames: string[] = []
+  let effectiveSummary: EffectiveSummary | undefined
+  let effectiveResult: Awaited<ReturnType<typeof compareEffective>> | undefined
+  const leftOut = effectiveMode ? [...scopes.leftOut] : [...scopes.leftOut, ...scopes.replayLeftOut]
 
-  if (Object.keys(options).length > 0)
-    policy.options = Object.fromEntries(Object.entries(options).sort(([a], [b]) => a.localeCompare(b)))
+  if (effectiveMode) {
+    if (!eslint.Flat) throw new Error(`ESLint ${eslint.major} cannot load a flat config`)
 
-  if (scopes.names.size > 0) {
-    const globalRules = { ...policy.rules }
-    const globalOptions = { ...policy.options }
+    const Flat = eslint.Flat
+    const engineFor = async (patch: Pick<PolicyInput, 'rules' | 'options' | 'overrides'>): Promise<EslintApi> => {
+      const plan = await planFor(migration, { ...policy, ...patch, packs }, migration.pluginRoots)
 
-    for (const name of scopes.names) {
-      // Scoped-only rules must not escape through either the standard or an inferred pack.
-      const floor = parent === undefined ? 'off' : (effective.get(name) ?? standard.rules.get(name)?.level ?? 'off')
+      return new Flat({ cwd: root, overrideConfigFile: true, overrideConfig: plan.config })
+    }
+    const scoped = scopes.overrides.map(override => override.files)
+    const files = scoped.flat()
 
-      globalRules[name] = floor
-      delete globalOptions[name]
+    // What the old config does is compared with pawl alone, not with the levels a sampled comparison kept.
+    delete policy.rules
+
+    const reader = new eslint.Reader({ cwd: root })
+    const folders = projectFolders(root, detection, files)
+    const groups = await pickGroupSamples(root, folders, readsFile(reader), scoped)
+    // A scope no sampled file is in, such as one for files that do not exist yet, is compared on a
+    // made-up file, so what it sets is kept for the files it will have.
+    const standIns = await standInSamples(scoped, folders, groups.samples, readsFile(reader))
+    const result = await compareEffective({
+      adoptStandard,
+      samples: [...groups.samples, ...standIns.samples],
+      old: reader,
+      engineFor,
+      core: eslint.core
+    })
+    const sorted = <T>(record: Record<string, T>): Record<string, T> =>
+      Object.fromEntries(Object.entries(record).sort(([a], [b]) => a.localeCompare(b)))
+
+    effectiveResult = result
+
+    if (Object.keys(result.rules).length > 0) policy.rules = sorted(result.rules)
+    if (Object.keys(result.options).length > 0) policy.options = sorted(result.options)
+    if (result.overrides.length > 0) policy.overrides = result.overrides
+
+    const named = new Set([
+      ...Object.keys(result.rules),
+      ...result.overrides.flatMap(override => Object.keys(override.rules ?? {}))
+    ])
+    const alone = await planFor(migration, { ...policy, packs: [...packs] }, [])
+    const packTitles = new Set(packs.map(entry => `The ${getPack(entry)?.title} pack`))
+
+    notEnforced = alone.notEnforced.filter(item => named.has(item.rule) || packTitles.has(item.rule))
+    biomeOptionNames = [
+      ...new Set([
+        ...Object.keys(result.options),
+        ...result.overrides.flatMap(override => Object.keys(override.options ?? {}))
+      ])
+    ]
+      .filter(name => getRule(name)?.biome !== undefined)
+      .sort()
+    effectiveSummary = {
+      entries: scopes.scopedEntries,
+      samples: result.samples.length,
+      folders: result.folders,
+      same: result.same,
+      carried: result.carried,
+      rootRules: Object.keys(result.rules).length,
+      overrides: result.overrides.length,
+      fixes: result.fixes,
+      stricter: result.stricter,
+      elsewhere: result.cannotRun,
+      adopted: result.adopted
     }
 
-    for (let index = changed.length - 1; index >= 0; index--) {
-      const change = changed[index]
+    if (standIns.samples.length > 0)
+      notes.push(
+        `${plural(standIns.samples.length, 'scope')} of the old config had no sampled file, so a made-up file stood for each (${standIns.samples
+          .slice(0, UNSAMPLED_LISTED)
+          .map(sample => sample.file)
+          .join(', ')}${standIns.samples.length > UNSAMPLED_LISTED ? ' and more' : ''}).`
+      )
 
-      if (change && scopes.names.has(change.rule)) changed.splice(index, 1)
-    }
+    if (standIns.unmatched.length > 0)
+      leftOut.push(
+        `${plural(standIns.unmatched.length, 'file pattern')} of the old config matched no sampled file, and no file could stand for ${standIns.unmatched.length === 1 ? 'it' : 'them'} (${standIns.unmatched.slice(0, UNSAMPLED_LISTED).join(', ')}${standIns.unmatched.length > UNSAMPLED_LISTED ? ` and ${standIns.unmatched.length - UNSAMPLED_LISTED} more` : ''}). Add what ${standIns.unmatched.length === 1 ? 'it sets' : 'they set'} under "overrides" by hand.`
+      )
 
-    // Sampled comparisons do not describe ordered scoped replay. Recompute retained floors below.
-    for (let index = policyKept.length - 1; index >= 0; index--) {
-      const change = policyKept[index]
-      if (change && scopes.names.has(change.rule)) policyKept.splice(index, 1)
-    }
+    if (groups.unsampled.length > 0)
+      leftOut.push(
+        `Not sampled: ${plural(groups.unsampled.length, 'folder and kind group')} had ${SAMPLE_TRIES} files in a row that the old config ignores (${groups.unsampled.slice(0, UNSAMPLED_LISTED).join('; ')}${groups.unsampled.length > UNSAMPLED_LISTED ? `; and ${groups.unsampled.length - UNSAMPLED_LISTED} more` : ''}). Check them by hand.`
+      )
 
-    policy.rules = globalRules
-    policy.options = globalOptions
-    // ESLint keeps earlier options when a later rule only changes severity. An empty option list
-    // cannot clear arguments supplied by a preset; refuse rather than silently inheriting them.
-    const generated = await planFor(migration, { ...policy, packs }, migration.pluginRoots)
-    const presetOptions = new Set(
-      generated.config.flatMap(config => {
-        if (!isRecord(config.rules)) return []
+    if (result.cannotRun.length > 0)
+      leftOut.push(
+        `${plural(result.cannotRun.length, 'rule')} (${result.cannotRun.slice(0, 4).join(', ')}${result.cannotRun.length > 4 ? ' and more' : ''}) ran in the old config on files pawl does not run them on, such as type-aware rules inside .astro or Markdown code blocks. Pawl still runs them where it can.`
+      )
 
-        return Object.entries(config.rules).flatMap(([name, value]) =>
-          Array.isArray(value) && value.length > 1 ? [canonicalName(name)] : []
-        )
-      })
+    if (result.rejectedOptions.length > 0)
+      leftOut.push(
+        `${plural(result.rejectedOptions.length, 'rule')} (${result.rejectedOptions.slice(0, 4).join(', ')}${result.rejectedOptions.length > 4 ? ' and more' : ''}) had options the plugin pawl loads for them does not accept, as when it is another version. They keep pawl's options at the old level. Set "options" for them by hand if the old ones mattered.`
+      )
+
+    if (result.unmatched.length > 0)
+      leftOut.push(
+        `${plural(result.unmatched.length, 'rule')} stayed looser than the old config for a sampled file (${result.unmatched.slice(0, 4).join(', ')}${result.unmatched.length > 4 ? ' and more' : ''}).${result.ineffective.length > 0 ? ` An override for ${result.ineffective.slice(0, 4).join(', ')}${result.ineffective.length > 4 ? ' and more' : ''} changed nothing and was left out: pawl turns the rule off, or runs it under another name, after the policy.` : ''} Check those files by hand.`
+      )
+
+    if (result.adopted.length > 0)
+      notes.push(
+        `Adopted the standard for ${plural(result.adopted.length, 'rule')} that pawl runs as well. See "Adopted from the standard" in ${MIGRATION_REPORT}.`
+      )
+
+    notes.push(
+      `Compared the old config with pawl on ${plural(result.samples.length, 'sample file')} in ${plural(result.folders, 'folder')} instead of replaying its ${scopes.scopedEntries} scoped ${scopes.scopedEntries === 1 ? 'entry' : 'entries'}: the policy keeps ${plural(Object.keys(result.rules).length, 'root rule')} and ${plural(result.overrides.length, 'override')}. See ${MIGRATION_REPORT}.`
     )
+  } else {
+    const compared = await compareOptions(migration, policy, packs, rules)
+    const { options, biomeOptions } = compared
 
-    for (const override of scopes.overrides) {
-      for (const [name, values] of Object.entries(override.options ?? {})) {
-        if (values.length === 0 && presetOptions.has(name))
-          throw new Error(
-            `Cannot preserve ESLint file scopes: ${name} would inherit options from a pawl preset. Set explicit options in the source config before migrating; no files were written.`
-          )
+    notEnforced = compared.notEnforced
+
+    if (Object.keys(options).length > 0)
+      policy.options = Object.fromEntries(Object.entries(options).sort(([a], [b]) => a.localeCompare(b)))
+
+    if (scopes.names.size > 0) {
+      const globalRules = { ...policy.rules }
+      const globalOptions = { ...policy.options }
+
+      for (const name of scopes.names) {
+        // Scoped-only rules must not escape through either the standard or an inferred pack.
+        const floor = parent === undefined ? 'off' : (effective.get(name) ?? standard.rules.get(name)?.level ?? 'off')
+
+        globalRules[name] = floor
+        delete globalOptions[name]
       }
-    }
 
-    // Replay explicit source scopes after inherited scopes. Only locked rules are floors:
-    // unlocked parent exceptions remain wherever the source does not name the rule.
-    policy.overrides = scopes.overrides.map(override => ({
-      ...override,
-      rules: Object.fromEntries(
-        Object.entries(override.rules ?? {}).map(([name, level]) => {
-          const floor = globalRules[name] ?? 'off'
+      for (let index = changed.length - 1; index >= 0; index--) {
+        const change = changed[index]
 
-          if (basePolicy.locked.includes(name) && rank(level) < rank(floor)) {
-            if (!policyKept.some(change => change.rule === name && change.kept === level))
-              policyKept.push({ rule: name, standard: floor, kept: level })
+        if (change && scopes.names.has(change.rule)) changed.splice(index, 1)
+      }
 
-            return [name, floor]
-          }
+      // Sampled comparisons do not describe ordered scoped replay. Recompute retained floors below.
+      for (let index = policyKept.length - 1; index >= 0; index--) {
+        const change = policyKept[index]
+        if (change && scopes.names.has(change.rule)) policyKept.splice(index, 1)
+      }
 
-          return [name, level]
+      policy.rules = globalRules
+      policy.options = globalOptions
+      // ESLint keeps earlier options when a later rule only changes severity. An empty option list
+      // cannot clear arguments supplied by a preset; refuse rather than silently inheriting them.
+      const generated = await planFor(migration, { ...policy, packs }, migration.pluginRoots)
+      const presetOptions = new Set(
+        generated.config.flatMap(config => {
+          if (!isRecord(config.rules)) return []
+
+          return Object.entries(config.rules).flatMap(([name, value]) =>
+            Array.isArray(value) && value.length > 1 ? [canonicalName(name)] : []
+          )
         })
       )
-    }))
 
-    for (const override of policy.overrides) {
-      for (const [name, values] of Object.entries(override.options ?? {})) {
-        if (values.length > 0 && getRule(name)?.biome !== undefined && !biomeOptions.includes(name))
-          biomeOptions.push(name)
+      for (const override of scopes.overrides) {
+        for (const [name, values] of Object.entries(override.options ?? {})) {
+          // A rule turned off runs with no options at all.
+          if (values.length === 0 && presetOptions.has(name) && override.rules?.[name] !== 'off')
+            throw new Error(
+              `Cannot preserve ESLint file scopes: ${name} would inherit options from a pawl preset. Set explicit options in the source config before migrating; no files were written.`
+            )
+        }
       }
+
+      // Replay explicit source scopes after inherited scopes. Only locked rules are floors:
+      // unlocked parent exceptions remain wherever the source does not name the rule.
+      policy.overrides = scopes.overrides.map(override => ({
+        ...override,
+        rules: Object.fromEntries(
+          Object.entries(override.rules ?? {}).map(([name, level]) => {
+            const floor = globalRules[name] ?? 'off'
+
+            if (basePolicy.locked.includes(name) && rank(level) < rank(floor)) {
+              if (!policyKept.some(change => change.rule === name && change.kept === level))
+                policyKept.push({ rule: name, standard: floor, kept: level })
+
+              return [name, floor]
+            }
+
+            return [name, level]
+          })
+        )
+      }))
+
+      for (const override of policy.overrides) {
+        for (const [name, values] of Object.entries(override.options ?? {})) {
+          if (values.length > 0 && getRule(name)?.biome !== undefined && !biomeOptions.includes(name))
+            biomeOptions.push(name)
+        }
+      }
+
+      biomeOptions.sort()
+      notes.push(
+        `Preserved ${plural(policy.overrides.length, 'ordered rule override')} using the original file patterns, including future files. Their global fallback is off unless the parent policy requires a stricter level.`
+      )
     }
 
-    biomeOptions.sort()
-    notes.push(
-      `Preserved ${plural(policy.overrides.length, 'ordered rule override')} using the original file patterns, including future files. Their global fallback is off unless the parent policy requires a stricter level.`
-    )
+    biomeOptionNames = biomeOptions
   }
 
-  const formatting = on(old.formatting).sort()
+  const formatting = effectiveResult?.formatting ?? on(old.formatting).sort()
   const summary = {
     source: source.name,
-    samples: old.samples,
+    samples: effectiveResult?.samples ?? old.samples,
     policy,
     notes,
     total: on(old.rules).length + formatting.length,
-    same,
-    changed,
-    added,
+    same: effectiveResult?.same ?? same,
+    changed: effectiveResult?.changed ?? changed,
+    added: effectiveResult?.stricter ?? added,
     policyKept,
     ...(policyPackage ? { policyPackage } : {}),
     formatting,
-    importSorting,
+    importSorting: effectiveResult?.importSorting ?? importSorting,
     packs,
-    biomeOptions,
-    notEnforced
+    biomeOptions: biomeOptionNames,
+    notEnforced,
+    leftOut,
+    ...(effectiveSummary ? { effective: effectiveSummary } : {})
   }
   const carried = [
     parent === undefined ? '' : `extends ${parent}`,
-    changed.length > 0 ? plural(changed.length, 'rule level') : '',
+    summary.changed.length > 0 ? plural(summary.changed.length, 'rule level') : '',
+    policy.overrides?.length ? plural(policy.overrides.length, 'override') : '',
     policy.options ? `options for ${plural(Object.keys(policy.options).length, 'rule')}` : '',
     namedPacks.length > 0 ? plural(namedPacks.length, 'pack') : '',
     Object.keys(style).length > 0 ? 'style' : '',
@@ -636,9 +822,9 @@ export const planMigrate = async ({
     }
   ]
 
-  if (biomeOptions.length > 0)
+  if (biomeOptionNames.length > 0)
     notes.push(
-      `${plural(biomeOptions.length, 'rule')} had options that only ESLint and Oxlint take. Where Biome is the linter it uses its own. See ${MIGRATION_REPORT}.`
+      `${plural(biomeOptionNames.length, 'rule')} had options that only ESLint and Oxlint take. Where Biome is the linter it uses its own. See ${MIGRATION_REPORT}.`
     )
 
   if (policyKept.length > 0)
@@ -648,6 +834,11 @@ export const planMigrate = async ({
 
   if (notEnforced.length > 0)
     notes.push(`${plural(notEnforced.length, 'rule or pack')} cannot run yet. See ${MIGRATION_REPORT}.`)
+
+  if (leftOut.length > 0)
+    notes.push(
+      `The migration is partial: ${plural(leftOut.length, 'part')} of ${source.name} could not be carried. See "Left out" in ${MIGRATION_REPORT} for each one and what to do.`
+    )
 
   return { ...summary, actions }
 }

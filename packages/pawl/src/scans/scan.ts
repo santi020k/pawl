@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { listFiles } from '../project/files.ts'
 import { chosenIgnoreMatcher, ignoreMatcher, makeIgnore } from '../project/ignores.ts'
-import { type Finding, type Level, type Override, type Policy } from '../types.ts'
+import type { Finding, Level, Override, Policy } from '../types.ts'
 import { isFile } from '../utils/fs.ts'
 
 /**

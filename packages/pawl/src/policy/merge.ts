@@ -2,17 +2,19 @@ import { getGuard } from '../catalog/guards.ts'
 import { canonicalName, defaultLevel, getRule, scopedRule } from '../catalog/rules.ts'
 import { TEST_RUNNERS } from '../catalog/test-runners.ts'
 import { expandBraces, literalBrackets } from '../project/ignores.ts'
-import { type Language } from '../project/languages.ts'
+import type { Language } from '../project/languages.ts'
 import { findOwnRule } from '../scans/registry.ts'
-import {
-  type LanguageTools,
-  type Level,
-  type Override,
-  type Policy,
-  type PolicyInput,
-  type SetupIssue,
-  type StyleOptions,
-  type TestRunner
+import type {
+  GlobalAccess,
+  GlobalsInput,
+  LanguageTools,
+  Level,
+  Override,
+  Policy,
+  PolicyInput,
+  SetupIssue,
+  StyleOptions,
+  TestRunner
 } from '../types.ts'
 import { isRecord } from '../utils/json.ts'
 import { toList } from '../utils/list.ts'
@@ -46,6 +48,7 @@ const emptyPolicy = (): Policy => ({
   rules: {},
   options: {},
   biomeOptions: {},
+  globals: {},
   overrides: [],
   testRunners: {},
   locked: [],
@@ -98,6 +101,7 @@ export const mergeLayers = (layers: readonly Layer[]): Policy => {
     for (const [given, value] of Object.entries(input.options ?? {})) policy.options[canonicalName(given)] = [...value]
 
     Object.assign(policy.biomeOptions, biomeOptionsOf(input.biomeOptions, source))
+    Object.assign(policy.globals, globalsOf(input.globals, source))
 
     for (const given of input.locked ?? []) {
       const name = canonicalName(given)
@@ -106,7 +110,12 @@ export const mergeLayers = (layers: readonly Layer[]): Policy => {
     }
 
     for (const pattern of (input.ignore ?? []).flatMap(expandBraces).map(literalBrackets)) {
-      if (!policy.ignore.includes(pattern)) policy.ignore.push(pattern)
+      // Ignores are ordered when `!` re-includes a path, so a repeated pattern moves to its latest position.
+      const earlier = policy.ignore.indexOf(pattern)
+
+      if (earlier !== -1) policy.ignore.splice(earlier, 1)
+
+      policy.ignore.push(pattern)
     }
 
     for (const override of input.overrides ?? []) policy.overrides.push(mergeOverride(policy, override, source))
@@ -135,8 +144,6 @@ export const mergeLayers = (layers: readonly Layer[]): Policy => {
         `testRunners cannot narrow locked rule "${name}". Keep its existing scope or revise the owning policy explicitly.`
       )
   }
-
-  requireLevels(policy)
 
   return policy
 }
@@ -219,18 +226,34 @@ const biomeOptionsOf = (
   return out
 }
 
-/** A rule only Biome has is off until the policy gives it a level, so options alone would do nothing. */
-const requireLevels = (policy: Policy): void => {
-  const named = [policy.biomeOptions, ...policy.overrides.map(override => override.biomeOptions)].flatMap(Object.keys)
-  const leveled = (name: string): boolean =>
-    name in policy.rules || policy.overrides.some(override => name in override.rules && name in override.biomeOptions)
-  const missing = [...new Set(named)].filter(name => scopedRule(name, 'biome') !== undefined && !leveled(name))
+/** A name a global variable can have: a JavaScript identifier, as the engines read it. */
+const GLOBAL_NAME = /^[\p{ID_Start}$_][\p{ID_Continue}$\u200C\u200D]*$/u
 
-  if (missing.length > 0) {
-    throw new Error(
-      `The policy gives Biome options to ${missing.join(', ')} but no level. Add ${missing.length === 1 ? 'it' : 'them'} to \`rules\`, for example '${missing[0]}': 'error'.`
-    )
+/** Names that are part of every object rather than keys of it. */
+const RESERVED_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype'])
+
+/** The globals a layer names, each mapped to how the code may use it. A bare list is read-only. */
+const globalsOf = (input: GlobalsInput | undefined, source: string): Record<string, GlobalAccess> => {
+  if (input === undefined) return {}
+
+  const entries: [string, GlobalAccess][] = Array.isArray(input)
+    ? (input as readonly string[]).map(name => [name, 'readonly'])
+    : Object.entries(input as Readonly<Record<string, GlobalAccess>>)
+
+  for (const [name, access] of entries) {
+    if (typeof name !== 'string' || !GLOBAL_NAME.test(name)) {
+      throw new Error(`${source} names the global ${JSON.stringify(name)}, which is not a JavaScript identifier.`)
+    }
+
+    // An object's own machinery: as a key it would reach the prototype of the map, not name a global.
+    if (RESERVED_KEYS.has(name)) throw new Error(`${source} names the global "${name}", which pawl cannot take.`)
+
+    if (access !== 'readonly' && access !== 'writable') {
+      throw new Error(`${source} gives the global "${name}" ${JSON.stringify(access)}. Use "readonly" or "writable".`)
+    }
   }
+
+  return Object.fromEntries(entries)
 }
 
 /**
@@ -284,7 +307,8 @@ const mergeOverride = (
     files: override.files.flatMap(expandBraces).map(literalBrackets),
     rules,
     options,
-    biomeOptions: biomeOptionsOf(override.biomeOptions, `${source} (overrides)`)
+    biomeOptions: biomeOptionsOf(override.biomeOptions, `${source} (overrides)`),
+    globals: globalsOf(override.globals, `${source} (overrides)`)
   }
 }
 

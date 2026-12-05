@@ -1,10 +1,10 @@
-import { existsSync } from 'node:fs'
+import { existsSync, lstatSync } from 'node:fs'
 import { join } from 'node:path'
 import { IMPORTS_RULE, importRestrictions } from '../../catalog/guards.ts'
 import { getRule, isGated, isLanguageRule, scopedRule, type Technology } from '../../catalog/rules.ts'
-import { extraGlobals, oxlintEnv } from '../../catalog/runtimes.ts'
+import { extraGlobals, oxlintEnv, RUNTIMES } from '../../catalog/runtimes.ts'
 import { effectiveRules, overrideRules, type RuleContext } from '../../policy/levels.ts'
-import { testRunnerFiles } from '../../policy/test-runners.ts'
+import { testRunnerExclusions, testRunnerFiles } from '../../policy/test-runners.ts'
 import { OXLINT_CONFIG_FILE } from '../../project/config-files.ts'
 import { type Detection, packageTechnologies, technologies as repoTechnologies } from '../../project/detect.ts'
 import {
@@ -14,9 +14,10 @@ import {
   orderedEngineScopes,
   toEngineGlob
 } from '../../project/ignores.ts'
-import { type Level, type Policy, type Runtime, type SetupIssue } from '../../types.ts'
-import { ancestors } from '../../utils/fs.ts'
+import type { Level, Policy, Runtime, SetupIssue } from '../../types.ts'
+import { ancestors, unsafePawlDirectory } from '../../utils/fs.ts'
 import { isRecord, readJson, readJsonc, sameJson, sortKeys } from '../../utils/json.ts'
+import { plural } from '../../utils/text.ts'
 import { OXLINT_RULES, OXLINT_TYPE_AWARE_RULES } from './rules.ts'
 
 /** Oxlint's own name back to the neutral one, for reading its report. */
@@ -127,6 +128,55 @@ export const oxlintContextFor = (
 /** Oxlint's name for a rule of the standard, or undefined when Oxlint does not have it. */
 const oxlintRule = (name: string, typeAware = false): string | undefined =>
   scopedRule(name, 'oxlint') ?? OXLINT_RULES[name] ?? (typeAware ? OXLINT_TYPE_AWARE_RULES[name] : undefined)
+
+/** Every rule the policy names or the standard has: the ones a test runner's scope can apply to. */
+const runnerRuleNames = (policy: Policy): Set<string> =>
+  new Set([
+    ...effectiveRules(policy).keys(),
+    ...policy.overrides.flatMap(override => [...Object.keys(override.rules), ...Object.keys(override.options)])
+  ])
+
+/**
+ * Vitest's and Jest's rules Oxlint runs, each with the files it keeps them from: the policy's
+ * `testRunners.node`, else `nodeTests`. The config passes no `nodeTests`, the doctor's hint does.
+ */
+const nodeTestExclusions = (
+  policy: Policy,
+  context?: OxlintContext,
+  nodeTests: readonly string[] = []
+): { name: string; rule: string; excluded: string[] }[] =>
+  [...runnerRuleNames(policy)].flatMap(name => {
+    const excluded = testRunnerExclusions(policy, name, nodeTests)
+    const rule = oxlintRule(name, context?.typeAware)
+
+    return excluded.length > 0 && rule ? [{ name, rule, excluded }] : []
+  })
+
+/** Whether a rule is on anywhere the policy puts it: its own level, or one of its overrides. */
+const ruleIsOn = (policy: Policy, name: string, context?: OxlintContext): boolean =>
+  (effectiveRules(policy, everywhere(context)).get(name) ?? 'off') !== 'off' ||
+  policy.overrides.some(override => override.rules[name] !== undefined && override.rules[name] !== 'off')
+
+/**
+ * The node:test suites Oxlint gives Vitest's or Jest's rules: those detection found, when the policy
+ * has no `testRunners.node` and the config Oxlint runs switches on a rule of a runner the policy does
+ * not scope itself. The config keeps to the policy's globs, so these are reported, not written into it.
+ */
+export const oxlintNodeTestHint = (
+  policy: Policy,
+  detection: Detection,
+  context: OxlintContext = oxlintContextFor(detection)
+): string | undefined => {
+  if (policy.testRunners.node || detection.nodeTests.length === 0) return undefined
+
+  const runs = nodeTestExclusions(policy, context, detection.nodeTests).some(({ name }) =>
+    ruleIsOn(policy, name, context)
+  )
+
+  return runs
+    ? `Oxlint applies Vitest/Jest rules to ${plural(detection.nodeTests.length, 'node:test file')}; set testRunners.node to keep them out.`
+    : undefined
+}
 
 /**
  * Names a framework's compiler hands a component file, which no import declares. Oxlint reads the
@@ -244,39 +294,49 @@ export const oxlintConfig = (policy: Policy, context?: OxlintContext): Record<st
       name => override.options[name] ?? baseOptions(name)
     )
 
-    return Object.keys(overridden).length > 0
+    const globals = Object.keys(override.globals).length > 0 ? { globals: sortKeys(override.globals) } : {}
+
+    return Object.keys(overridden).length > 0 || 'globals' in globals
       ? orderedEngineScopes(override.files).map(({ files, excluded }) => ({
           files,
           ...(excluded.length > 0 ? { excludeFiles: excluded } : {}),
-          rules: sortKeys(overridden)
+          ...globals,
+          ...(Object.keys(overridden).length > 0 ? { rules: sortKeys(overridden) } : {})
         }))
       : []
   })
-  const runnerRules = new Set([
-    ...effectiveRules(policy).keys(),
-    ...policy.overrides.flatMap(override => [...Object.keys(override.rules), ...Object.keys(override.options)])
-  ])
+  const runnerRules = runnerRuleNames(policy)
   const runnerOverrides = [...runnerRules].flatMap(name => {
     const files = testRunnerFiles(policy, name)
     const rule = oxlintRule(name, context?.typeAware)
 
     return files && rule ? [{ files: ['**/*'], excludeFiles: files.map(toEngineGlob), rules: { [rule]: 'off' } }] : []
   })
+  // Vitest's and Jest's rules, such as expect-expect, misread a node:test suite. Only the policy's
+  // testRunners.node globs: .oxlintrc.json is committed, and the files detection finds would make it
+  // stale whenever a suite is added; `pawl doctor` points at those instead. Before the policy's own
+  // overrides, so one that turns such a rule on for those files still does.
+  const nodeTestOverrides = nodeTestExclusions(policy, context).map(({ rule, excluded }) => ({
+    files: excluded.map(toEngineGlob),
+    rules: { [rule]: 'off' }
+  }))
   const overrides = [
     ...standardOverrides(everyTechnology(context)),
     ...(Object.keys(typeAware).length > 0 ? [{ files: TYPESCRIPT_FILES, rules: sortKeys(typeAware) }] : []),
     ...forPackages,
+    ...nodeTestOverrides,
     ...own,
     ...runnerOverrides
   ]
   const runtimes = context?.runtimes ?? ['node', 'browser']
-  const globals = extraGlobals(runtimes)
+  // The runtimes' globals Oxlint does not know, then the policy's own.
+  const globals = { ...Object.fromEntries(extraGlobals(runtimes).map(name => [name, 'readonly'])), ...policy.globals }
 
   return {
     $schema: './node_modules/oxlint/configuration_schema.json',
     plugins: [...plugins].sort(),
     env: oxlintEnv(runtimes),
-    ...(globals.length > 0 ? { globals: Object.fromEntries(globals.map(name => [name, 'readonly'])) } : {}),
+    ...(Object.keys(globals).length > 0 ? { globals } : {}),
     // Oxlint skips node_modules only where a .gitignore lists it, so without one "oxlint --fix" would
     // rewrite the project's dependencies. Pawl never checks these folders, and says so to Oxlint itself.
     ignorePatterns: [...new Set([...ALWAYS_IGNORED, ...configIgnores(policy, context?.ignores)])].map(toEngineGlob),
@@ -296,10 +356,63 @@ export const OXLINT_MANAGED_OPTIONS = ['typeAware']
 /** Keys pawl adds entries to, keeping the ones the project added itself, such as a test framework's globals. */
 export const OXLINT_MERGED_KEYS = ['env', 'globals']
 
-/** The .oxlintrc.json to write: the project's file with pawl's part brought up to date. */
+/** Where pawl records the policy globals it last wrote into .oxlintrc.json. */
+export const OXLINT_OWNERSHIP_FILE = '.pawl/oxlint-globals.json'
+
+/**
+ * What `OXLINT_OWNERSHIP_FILE` holds for the policy's root globals. `also` names more globals to
+ * keep owning: before a write, the ones recorded so far, so no name the config holds is ever unowned.
+ */
+export const oxlintOwnership = (
+  policy: Pick<Policy, 'globals'>,
+  also: readonly string[] = []
+): Record<string, unknown> => ({
+  version: 1,
+  globals: [...new Set([...Object.keys(policy.globals), ...also])]
+})
+
+/**
+ * The policy globals pawl last wrote into .oxlintrc.json. Empty without a plain, readable record:
+ * then a name the policy dropped looks like one the project added, and stays.
+ */
+export const recordedOxlintGlobals = (root: string): string[] => {
+  const path = join(root, OXLINT_OWNERSHIP_FILE)
+
+  if (unsafePawlDirectory(root)) return []
+
+  const stat = lstatSync(path, { throwIfNoEntry: false })
+
+  if (!stat?.isFile() || stat.isSymbolicLink()) return []
+
+  const record = readJson<unknown>(path)
+  const globals = isRecord(record) && record.version === 1 ? record.globals : undefined
+
+  return Array.isArray(globals) ? globals.filter((name): name is string => typeof name === 'string') : []
+}
+
+/**
+ * True when the record names exactly the policy's root globals. A write that stopped before the
+ * record was brought up to date leaves it short or long, and the config then counts as stale, so
+ * the next sync repairs the record even when the config itself is current.
+ */
+export const oxlintRecordCurrent = (root: string, policy: Pick<Policy, 'globals'>): boolean =>
+  sameJson([...new Set(recordedOxlintGlobals(root))].sort(), Object.keys(policy.globals).sort())
+
+/**
+ * The root globals in .oxlintrc.json that pawl owns: those of every runtime, the policy's own, and
+ * the policy's own when pawl last wrote the file. Any other name is the project's, and stays.
+ */
+export const oxlintOwnedGlobals = (root: string, policy: Pick<Policy, 'globals'>): ReadonlySet<string> =>
+  new Set([...extraGlobals(RUNTIMES), ...Object.keys(policy.globals), ...recordedOxlintGlobals(root)])
+
+/**
+ * The .oxlintrc.json to write: the project's file with pawl's part brought up to date. A global
+ * in `owned` that the policy no longer gives goes; the project's own globals stay.
+ */
 export const mergeOxlintConfig = (
   current: Record<string, unknown>,
-  expected: Record<string, unknown>
+  expected: Record<string, unknown>,
+  owned: ReadonlySet<string> = new Set()
 ): Record<string, unknown> => {
   const merged: Record<string, unknown> = { ...current }
 
@@ -309,10 +422,12 @@ export const mergeOxlintConfig = (
   }
 
   for (const key of OXLINT_MERGED_KEYS) {
-    const own = isRecord(current[key]) ? current[key] : {}
+    const all = isRecord(current[key]) ? current[key] : {}
+    const own = key === 'globals' ? Object.fromEntries(Object.entries(all).filter(([name]) => !owned.has(name))) : all
     const wanted = isRecord(expected[key]) ? expected[key] : {}
 
     if (Object.keys({ ...own, ...wanted }).length > 0) merged[key] = { ...own, ...wanted }
+    else delete merged[key]
   }
 
   // `options` is the project's, except the keys pawl manages, which are set or removed as the policy calls for.
@@ -355,6 +470,15 @@ export const checkOxlintConfig = (root: string, policy: Policy, context?: Oxlint
     return Object.entries(wanted).every(([name, value]) => own[name] === value)
   }
 
+  // The globals pawl owns must be exactly the ones the policy gives: one it dropped is stale too.
+  const owned = oxlintOwnedGlobals(root, policy)
+  const globalsSame = (): boolean => {
+    const own = isRecord(current?.globals) ? current.globals : {}
+    const wanted = isRecord(expected.globals) ? expected.globals : {}
+
+    return [...owned].every(name => own[name] === wanted[name])
+  }
+
   const optionsSame = (): boolean => {
     const own = isRecord(current?.options) ? current.options : {}
     const wanted = isRecord(expected.options) ? expected.options : {}
@@ -362,7 +486,14 @@ export const checkOxlintConfig = (root: string, policy: Policy, context?: Oxlint
     return OXLINT_MANAGED_OPTIONS.every(key => own[key] === wanted[key])
   }
 
-  if (current && OXLINT_MANAGED_KEYS.every(same) && OXLINT_MERGED_KEYS.every(covers) && optionsSame()) {
+  if (
+    current &&
+    OXLINT_MANAGED_KEYS.every(same) &&
+    OXLINT_MERGED_KEYS.every(covers) &&
+    globalsSame() &&
+    optionsSame() &&
+    oxlintRecordCurrent(root, policy)
+  ) {
     return { status: 'ok' }
   }
 

@@ -55,6 +55,7 @@ Convert a legacy `.eslintrc` with `npx @eslint/migrate-config <config-file>` fir
 pawl check              # lint, check formatting, apply the ratchet
 pawl check --changed    # only files changed against HEAD
 pawl check --since origin/main  # only files the branch changed
+pawl check --scope root # only files outside the workspace packages
 pawl fix                # apply safe fixes and format
 pawl baseline           # accept the current findings as the new baseline
 pawl sync               # rewrite biome.json after the policy changed
@@ -132,6 +133,7 @@ Then run `pawl sync`. `pawl.config.js`, `.mjs` and `.json` work too.
 | `rules`          | Levels by rule name: `off`, `warn` or `error`.                                                 |
 | `options`        | Options by rule name, in ESLint's shape. ESLint and Oxlint take them.                          |
 | `biomeOptions`   | Options by rule name, in Biome's shape. Only Biome takes them.                                 |
+| `globals`        | Global variables no runtime defines, such as `['figma']`. Biome, Oxlint and ESLint take them.  |
 | `overrides`      | Levels and options for some files only: `[{ files: ['*.test.ts'], rules: { ... } }]`.          |
 | `packs`          | Optional packs to switch on. `unicorn/recommended` starts a pack from the plugin's own preset. |
 | `locked`         | Rules that later layers may tighten but not loosen.                                            |
@@ -348,7 +350,15 @@ Pawl also checks Markdown files itself, skipping code blocks, code spans, HTML c
 
 ## API
 
-Everything the CLI does is exported: `check`, `doctor`, `planInit`, `applyPlan`, `detect`, `loadPolicy`, `definePolicy`, `eslint`, `biomeProjectConfig`, `RULES`, `POLICY_SCHEMA` and the types. See `src/index.ts`. The policy's JSON schema is `@santi020k/pawl/schema.json`.
+`@santi020k/pawl` exports what config files, policy packages and tools that run pawl use: `definePolicy`, `eslint`, `eslintPlan`, `check`, `readCheckReport`, the policy helpers, the rule catalog and the types. Semantic versioning covers these; see [Versioning and support](https://pawl.santi020k.com/reference/versioning/) and [`api.md`](api.md). The parts the CLI is built from (setup planners, engine configs, the baseline, the doctor and each output format) are in `@santi020k/pawl/internal`, which any release may change. The policy's JSON schema is `@santi020k/pawl/schema.json`.
+
+A code generator can write what `pawl check` accepts with `formatFile` and `formatFiles`, which format text with the project's Biome config, by each file's language:
+
+```ts
+import { formatFiles } from '@santi020k/pawl'
+
+const files = await formatFiles([{ path: 'src/generated/tokens.ts', content: source }], { root: import.meta.dirname })
+```
 
 ## License
 

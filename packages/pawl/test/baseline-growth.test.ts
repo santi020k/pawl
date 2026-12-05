@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { describe, expect, it } from 'vitest'
-import { type Baseline } from '../src/check/baseline.ts'
+import type { Baseline } from '../src/check/baseline.ts'
 import { BASELINE_GROWTH, baselineGrowth } from '../src/check/baseline-growth.ts'
 import { check } from '../src/check/check.ts'
 import { exitCode } from '../src/check/result.ts'

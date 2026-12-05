@@ -2,6 +2,7 @@ version: "0.2"
 # The docs and code use both British and American spellings.
 language: en,en-GB
 words:
+  - SIGABRT
   - gbeng
   - gbsct
   - gbwls
@@ -48,6 +49,7 @@ words:
   - Instantiator
   - isnan
   - JUNGSEONG
+  - jsxdev
   - keycaps
   - kiro
   - knip
@@ -115,6 +117,7 @@ words:
   - wildmatch
   - windsurfrules
   - workerd
+  - worktrees
   - xcassets
   - xcframework
   - xcodeproj

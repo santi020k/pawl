@@ -1,4 +1,4 @@
-import { type LanguageEngine, type Level } from '../types.ts'
+import type { LanguageEngine, Level } from '../types.ts'
 
 /** What a rule is about. The tags in `GATED_TAGS` name a technology the project must use. */
 export type RuleTag = 'core' | 'typescript' | 'imports' | 'tests' | 'formats' | 'pawl' | Technology
@@ -249,13 +249,12 @@ export const RULES: readonly RuleDef[] = [
     { strict: 'error', nursery: true }
   ),
   rule('core', 'no-useless-return', 'complexity/noUselessReturn', 'warn', 'Disallow redundant return statements.'),
-  rule(
-    'core',
-    'no-void',
-    'complexity/noVoid',
-    'warn',
-    'Disallow the use of void operators, which is not a familiar operator.'
-  ),
+  // `void promise` as a statement marks a promise left to run on purpose, which
+  // @typescript-eslint/no-floating-promises accepts. Biome's noVoid has no option to allow it, so
+  // Biome does not run this rule; ESLint and Oxlint allow `void` as a statement only.
+  rule('core', 'no-void', undefined, 'warn', 'Disallow the void operator, except as a statement.', {
+    options: { eslint: [{ allowAsStatement: true }] }
+  }),
   rule(
     'core',
     'prefer-promise-reject-errors',
@@ -456,7 +455,9 @@ export const RULES: readonly RuleDef[] = [
     'style/useImportType',
     'warn',
     'Use import type for types.',
-    { strict: 'error', options: { biome: { style: 'inlineType' }, eslint: [{ fixStyle: 'inline-type-imports' }] } }
+    // An import of types only stays `import type`. `import { type X }` would keep the module as a
+    // runtime import under verbatimModuleSyntax, loading it for nothing.
+    { strict: 'error', options: { biome: { style: 'auto' }, eslint: [{ fixStyle: 'separate-type-imports' }] } }
   ),
   rule(
     'typescript',
@@ -527,7 +528,7 @@ export const RULES: readonly RuleDef[] = [
       typeAware: true,
       guardrail: true,
       nursery: true,
-      advice: 'Await the promise, return it, or handle its rejection.'
+      advice: 'Await the promise, return it, handle its rejection, or start it on purpose with `void promise`.'
     }
   ),
   rule(
@@ -621,7 +622,13 @@ export const RULES: readonly RuleDef[] = [
     'nursery/useNullishCoalescing',
     'off',
     'Enforce using the nullish coalescing operator (??) instead of logical or (||).',
-    { strict: 'warn', typeAware: true, nursery: true }
+    {
+      strict: 'warn',
+      typeAware: true,
+      nursery: true,
+      // `name || 'Untitled'` replaces an empty string too, which `??` would keep.
+      options: { biome: { ignorePrimitives: { string: true } }, eslint: [{ ignorePrimitives: { string: true } }] }
+    }
   ),
   rule(
     'typescript',

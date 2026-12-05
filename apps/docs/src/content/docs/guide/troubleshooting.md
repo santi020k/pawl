@@ -41,7 +41,10 @@ Then it lists each problem, or `No problems found.` A problem is:
 - a Biome, Oxlint or Prettier config that is missing, out of date, or, for Biome, does not extend the pawl standard;
 - a layer that tried to loosen a locked rule;
 - a `.pawl/baseline.json` that cannot be read;
-- a rule or pack ESLint cannot enforce, with the plugin it needs, or the reason an installed plugin failed to load. One plugin is named once, with the first of the rules that wait on it; `--format json` lists them all.
+- a rule or pack ESLint cannot enforce, with the plugin it needs, or the reason an installed plugin failed to load. One plugin is named once, with the first of the rules that wait on it; `--format json` lists them all;
+- workspace packages whose types are not built yet, when ESLint, or Oxlint with `oxlint-tsgolint`, runs rules that need type information.
+
+Some lines are warnings, not problems: they show up as `Coverage` lines and do not change the exit code. Those are root config files that no tsconfig includes, such as `vitest.config.ts`; packs the policy names that do not run because ESLint does not; and a rule the policy turns on that can crash ESLint in the installed version of its plugin.
 
 `pawl doctor` exits with 0 when there are no problems and 2 when there are. `pawl doctor --format json` prints the same report as one JSON document, for CI; `init --workflow` uploads it as an artifact.
 
@@ -106,7 +109,37 @@ The policy names the language in `languages`, so pawl runs its tools, and they a
 The check did not complete. Fix the setup problem above and run it again.
 ```
 
-An engine could not run, an engine is missing, the Biome or Oxlint config file is missing, or the baseline cannot be read. Pawl never reports success when part of the check did not run. Fix the `setup` line above it; `--verbose` shows the engine commands that ran.
+An engine could not run, an engine is missing, the Biome or Oxlint config file is missing, workspace packages ESLint needs the types of are not built, or the baseline cannot be read. Pawl never reports success when part of the check did not run. Fix the `setup` line above it; `--verbose` shows the engine commands that ran.
+
+### ESLint ran out of memory
+
+```txt
+eslint could not run: ESLint ran out of memory with a 8192 MiB heap.
+```
+
+Rules that need type information keep a TypeScript program of the whole project in memory, and a large monorepo needs more than Node's default heap. Pawl starts ESLint with `--max-old-space-size` set to half the memory it can use, from 2 GiB up to 16 GiB but never more than three quarters of that memory, unless `NODE_OPTIONS` already sets it or that size would be no larger than Node's own default heap. In a container, the memory it can use is the container's limit, as `process.constrainedMemory()` reports it, not the host's. If that is still not enough, set it yourself, such as `NODE_OPTIONS=--max-old-space-size=12288 pawl check`, or check one part of the repo at a time: `pawl check packages/web`. A process the system stops without a word, such as by the Linux out-of-memory killer, is reported as one that may have run out of memory.
+
+When ESLint fails another way, pawl shows the first lines of what it printed and a few stack frames, and says how many lines it cut. Run the `eslint` command that `--verbose` prints to see all of it.
+
+### ESLint fails with "Maximum call stack size exceeded"
+
+typescript-eslint 8.73.0 added `@typescript-eslint/no-unsafe-class-instance-assignment` to `strictTypeChecked`, and on some code it recurses until the stack overflows, which stops the whole ESLint run. The `typescript` pack turns it off. If your policy turns it back on, `pawl doctor` warns on a `Coverage` line while the installed typescript-eslint has the problem, without failing; turn the rule off again or pin typescript-eslint to 8.72.1. For a crash in another rule, the setup problem names the rule.
+
+### Workspace packages are not built
+
+```txt
+ESLint did not run: its type-aware rules need the types of workspace packages that are not built yet, ...
+```
+
+A package's `types`, `typings` or the `types` entries of its `exports` point at declaration files its build writes, such as `dist/index.d.ts`. Until they exist, rules that need type information read everything imported from the package as `any`, and report thousands of `no-unsafe-*` findings that are not real. So when ESLint runs such rules and a workspace package another package depends on is missing them, ESLint does not run: the check reports one setup problem that lists the packages and the missing files, and exits with 2. Biome and pawl's own checks still run. Oxlint with `oxlint-tsgolint` stops the same way, since its type-aware rules read types too. Build those packages, then check again. In CI, build before `pawl check`, as a Turborepo `dependsOn: ["^build"]` does.
+
+A whole-repo check always stops. A narrowed check, such as `--scope root`, `--changed`, `--since`, named files or the Git hook, only stops when a file it checks reaches an unbuilt package: imports an entry point of it that resolves to nothing, imports a workspace package whose built declaration, or the source a project reference reads in its place, imports one that does, imports an installed package whose declarations do, or imports a relative module, a tsconfig `paths` alias or a `#` subpath import that does, followed from file to file. The other files of an imported package do not count. Past 2,000 files or 20 MiB read, a narrowed check stops, and so it does for a bare package name it cannot place when it applies TypeScript's rules itself. A module a tool provides, such as `astro:content`, `virtual:pwa-register` or `$app/stores`, never stops it.
+
+Whether a package needs a build is decided per imported entry point. Pawl finds every import of it, `name` or `name/subpath`, including `import()`, `require()` and `/// <reference types>`, in the files the engine's type-aware rules lint, and in the JavaScript and TypeScript files they import by relative path: TypeScript files for ESLint, and JavaScript files too for Oxlint, whose `oxlint-tsgolint` type-checks both. Neither reads types in the scripts of `.astro`, `.vue` or `.svelte` components, so their imports do not count. Comments, and template literals other than the specifier of an `import()` or `require()`, are not imports. An import counts in a file whose package declares the package, in the package itself, and wherever Node finds it, as after npm or Yarn hoist it to the root. It resolves each one as the importing file sees it: under the tsconfig that owns the file, which is the referenced project that includes it when the nearest `tsconfig.json` is a solution config such as `{ "files": [], "references": [...] }`, with every file that tsconfig extends, and in the mode TypeScript uses for that import (ESM matches `import` conditions, CommonJS `require`; an `import()` is ESM, and a `resolution-mode` attribute sets its own). A tsconfig that sets neither `module` nor `moduleResolution` resolves as the project's TypeScript does by default: as a bundler from TypeScript 6 on. The package needs a build when one of those imports finds no source or declaration file, or only JavaScript for an entry that declares types. As TypeScript does, pawl tries each condition and array entry of an `exports` entry in turn, so a `source` condition after a missing `types` target still finds the source, and it reads `typesVersions` for a package without `exports`. A subpath exported as `null`, and a built package an install has not linked yet, are not something a build fixes, so they do not count either. Imports that are not type entry points never count: stylesheets, JSON, images, `.astro` components and anything else whose `exports` target is not a script, and bundler queries such as `?url`. Nor does a package in a project the importing tsconfig references: the TypeScript language service and `oxlint-tsgolint` read its source in place of its declarations. Pawl asks the project's own TypeScript when it has an API pawl can call; TypeScript 7 has none, so there pawl applies the same rules itself. A whole-repo check reads every script in the repo for these imports, up to 20,000 files or 200 MiB; past that, every subpath the package exports by name that leads to a script must resolve for each package that declares it. The setup problem lists the imports that fail and the type files that are missing, including the declaration next to `main` for a package that declares no types.
+
+### A root config file is not in any tsconfig
+
+typescript-eslint cannot parse a file that no tsconfig includes, such as a `vitest.config.ts` or `playwright.config.ts` at the root. Pawl gives the root's `*.config.ts`, `*.config.mts` and `*.config.cts` files that the root `tsconfig.json` and the projects it references leave out to typescript-eslint's default project (`allowDefaultProject`), so they keep the rules that need type information. Files the policy ignores are left out and take none of its places. The default project is slower and takes at most 8 files; past that, the rest are linted without those rules. So is a config file pawl cannot place: in a program too large to follow all its imports, it cannot tell whether a tsconfig takes the file in, and typescript-eslint refuses a default-project file a tsconfig also has. `pawl doctor` lists them as `Coverage` lines. To lint them with your own settings, add them to a tsconfig, such as a `tsconfig.node.json` the root `tsconfig.json` references.
 
 ### Prettier cannot parse a file
 
@@ -115,6 +148,47 @@ src/a.ts:1  prettier:parse  SyntaxError: Expression expected. (1:12)
 ```
 
 When Prettier is the formatter and a file has a syntax error, the file is a finding with the line and column Prettier names, and the check goes on with the other files. Pawl cannot fix it: correct the syntax. Run `pawl explain prettier:parse` for the rule. A broken Prettier config file, an unknown option or a missing plugin is a different case: it stops the check as a setup problem, with what Prettier said.
+
+### A fix left a file unparsable
+
+```txt
+src/a.js:1  pawl/fix-rolled-back  A fix left this file unparsable (Expected a semicolon ... at line 5), so pawl put it back as it was. Only Biome's findings for it are listed; run "pawl check" again for the other engines'. Apply the remaining fixes by hand.
+```
+
+An engine's safe fix broke the file, so `pawl fix` put back the text it had before the fix. The other files keep their fixes. Fix the findings listed for the file by hand. Biome's fix for `style/noNegationElse` did this to an `if (!a) b()` / `else c()` without braces or semicolons, so the standard no longer applies that fix, nor the one for `complexity/noUselessUndefined`, which breaks TypeScript's `noImplicitReturns`. If you see this for another rule, report it to the engine, and turn the rule off for the file in an [override](/reference/config/#overrides) meanwhile.
+
+Pawl keeps a byte-for-byte copy of at most 64 MiB of files before a fix. In a larger repo, a file past that which a fix breaks is not put back: its `pawl/fix-rolled-back` error says so. Review what the fix changed with `git diff -- "<file>"` and correct it by hand, or run `pawl fix` on fewer files at once. Restoring the file from git, as with `git restore`, also discards your own uncommitted changes to it, and does not work for a file git does not track.
+
+Putting a file back is best-effort. Before each write, pawl checks that the file still holds what pawl last saw or wrote. If an editor or another tool changed it meanwhile, pawl leaves it as it is and says so in a `pawl/fix-rolled-back` error. The check and the write are two steps, so a change in between can still be lost. Pawl puts back the whole file, so the fixes of other engines to it in the same run go back too: run `pawl fix` again after correcting the file. If `pawl fix` is stopped while it guards a fix, some files can keep the fix and others the text from before it. The next run starts from what is on disk, so review the files with `git diff` first.
+
+### Biome cannot parse an Astro file
+
+```txt
+src/pages/guide.astro:2  biome:parse  unterminated template literal Line 4 is "---" inside a template literal. Biome ends Astro frontmatter at the first line that is "---", even inside a template literal. Move the text with that line into a .ts module and import it.
+```
+
+Biome ends an Astro file's frontmatter at the first line that is exactly `---`, even when that line is inside a template literal, a string or a comment, such as a Markdown snippet with its own frontmatter. Astro reads the file, but Biome sees a script cut in half. Move the text into a `.ts` module and import it into the page. `pawl doctor` names every Astro file with such a line.
+
+### Biome's accessibility rules misread custom elements
+
+Biome's HTML rules `noInteractiveElementToNoninteractiveRole`, `useSemanticElements` and `useAriaPropsSupportedByRole` read a custom element, such as `<lumen-tabs>`, as an interactive native element, and cannot see the role or ARIA states it sets for itself at runtime. The JSX versions of these rules skip custom elements; the HTML ones have no option for it (Biome 2.6.8). `pawl doctor` notes the HTML files that use custom elements. Where the rules report what the elements' own roles make right, turn them off for those files:
+
+```ts title="pawl.config.ts"
+export default definePolicy({
+  overrides: [
+    {
+      files: ['src/templates/**/*.html'],
+      rules: {
+        'biome:a11y/noInteractiveElementToNoninteractiveRole': 'off',
+        'biome:a11y/useSemanticElements': 'off',
+        'biome:a11y/useAriaPropsSupportedByRole': 'off'
+      }
+    }
+  ]
+})
+```
+
+Keep the `files` narrow: the rules still catch real mistakes on native elements.
 
 ### The baseline cannot be read
 
@@ -183,7 +257,9 @@ The policy this repo extends locks the rule. The stricter level is kept. Remove 
 
 ### A pack does not run
 
-A pack needs ESLint and its plugin. `pawl doctor` lists packs that fit the project but are not installed, with the `pawl add` command for them, and rules that are wanted but cannot run, with the package each needs. A rule the installed plugin does not have is left out, so an older plugin does not break the run.
+A pack needs ESLint and its plugin. When the policy names packs and ESLint does not run, the check warns with `packs-inactive`, `pawl sync` notes it, and `pawl doctor` lists the packs on a `Packs` line and the reason on a `Coverage` line, without failing. ESLint does not run when the policy sets `engine: 'biome'`, which means Biome only, or when the repo has no flat ESLint config. Remove `engine` and keep an `eslint.config.js` to run the packs next to Biome, run `pawl add` with the packs to write the config, or remove the packs. The warning does not change the exit code, except with `--ci`, which fails on any setup drift.
+
+`pawl doctor` lists packs that fit the project but are not installed, with the `pawl add` command for them, and rules that are wanted but cannot run, with the package each needs. A rule the installed plugin does not have is left out, so an older plugin does not break the run.
 
 ### Guards with Oxlint
 
@@ -222,6 +298,8 @@ In a policy, `[` and `]` in a pattern are the characters themselves, so `ignore:
 ### A global such as `Bun` or `HTMLRewriter` is undeclared
 
 Pawl gives the linters the globals of the runtimes it detects. Name them in the policy when it guesses wrong, for example `runtime: ['node', 'bun']`, then run `pawl sync`. `pawl doctor` shows the runtimes on the `Runtime` line.
+
+A global no runtime defines, such as `figma` in a Figma plugin, goes in [`globals`](/reference/config/#globals), for the whole repo or in an override for some files. Do not turn `no-undef` off for it.
 
 ### pawl explain does not know a rule
 

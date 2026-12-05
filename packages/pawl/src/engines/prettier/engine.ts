@@ -1,5 +1,5 @@
 import { PEER_RANGES } from '../../version.ts'
-import { type Engine } from '../engine.ts'
+import type { Engine } from '../engine.ts'
 import { checkPrettierConfig } from './config.ts'
 import { prettierInstalled, prettierVersion, runPrettier } from './run.ts'
 

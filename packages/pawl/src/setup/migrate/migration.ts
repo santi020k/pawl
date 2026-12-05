@@ -1,7 +1,8 @@
 /** What a migration is asked to do and what it found, shared by the planner and the report. */
 
-import { type Level, type PolicyInput } from '../../types.ts'
-import { type SetupAction } from '../plan.ts'
+import type { Level, PolicyInput } from '../../types.ts'
+import type { SetupAction } from '../plan.ts'
+import type { Adopted } from './effective.ts'
 
 /** Where the full account of a migration is written. */
 export const MIGRATION_REPORT = '.pawl/migration.md'
@@ -12,6 +13,12 @@ export interface MigrateOptions {
   keepConfig?: boolean
   /** A policy to build on: a package name or a relative path. Only what differs from it is carried over. */
   extends?: string
+  /**
+   * Take pawl's standard instead of the old levels wherever pawl runs the rule too, and where the
+   * old config turned off a rule pawl runs. Only what pawl would not enforce is kept. The config
+   * is compared by its effect on sample files. Not with `extends`.
+   */
+  adoptStandard?: boolean
 }
 
 export interface RuleChange {
@@ -55,4 +62,36 @@ export interface MigratePlan {
   biomeOptions: string[]
   /** Rules the policy names that cannot run, and what each one needs. */
   notEnforced: Array<{ rule: string; needs: string }>
+  /**
+   * Parts of the old config the policy cannot say, each with what to do about it. The migration
+   * carries the rest, so it is partial when this is not empty.
+   */
+  leftOut: string[]
+  /**
+   * Set when the old config was too scoped to replay entry by entry, as `defineConfig({ projects })`
+   * from @santi020k/eslint-config-basic is: it was compared with pawl by its effect on sample files.
+   */
+  effective?: EffectiveSummary
+}
+
+/** How a comparison by effect went, for the report. */
+export interface EffectiveSummary {
+  /** The file-scoped entries of the old config, which a replay would have carried one by one. */
+  entries: number
+  samples: number
+  folders: number
+  /** Rules that already matched pawl for every sampled file. */
+  same: number
+  /** Rules whose old levels or options the policy carries. */
+  carried: number
+  rootRules: number
+  overrides: number
+  /** Exact overrides added where the compact ones were looser than before. */
+  fixes: number
+  /** Rules pawl now runs stricter than the old config did for some sampled file. */
+  stricter: string[]
+  /** Rules the old config ran on some sampled file that pawl does not run there, such as type-aware rules inside .astro files. */
+  elsewhere: string[]
+  /** With `adoptStandard`: rules that take pawl's level instead of the old one, with both levels. */
+  adopted: Adopted[]
 }

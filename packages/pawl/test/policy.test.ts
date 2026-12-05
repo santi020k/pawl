@@ -1,5 +1,5 @@
 import { mkdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { eslint } from '../src/engines/eslint/plan.ts'
 import { effectiveRules } from '../src/policy/levels.ts'
@@ -138,7 +138,7 @@ describe('the values of a policy', () => {
     // The message names the file by its full path.
     return loadPolicy(root).then(
       () => 'accepted',
-      (error: Error) => error.message.replace(`${root}/`, '')
+      (error: Error) => error.message.replace(`${root}${sep}`, '')
     )
   }
   const one = (problem: string): string => `pawl.config.json has a value pawl cannot use: ${problem}`
@@ -296,6 +296,21 @@ describe('the newer policy options', () => {
     ])
 
     expect(policy.maxWarnings).toBe(2)
+  })
+
+  it('keep a repeated ignore pattern at its latest position, so a later layer can exclude a re-inclusion again', () => {
+    const policy = mergeLayers([
+      { source: 'company', input: { ignore: ['generated/**', '!generated/keep.js'] } },
+      { source: 'repo', input: { ignore: ['generated/**'] } }
+    ])
+
+    expect(policy.ignore).toEqual(['!generated/keep.js', 'generated/**'])
+    expect(
+      mergeLayers([
+        { source: 'company', input: { ignore: ['vendor'] } },
+        { source: 'repo', input: { ignore: ['generated/**', '!generated/keep.js', 'vendor'] } }
+      ]).ignore
+    ).toEqual(['generated/**', '!generated/keep.js', 'vendor'])
   })
 
   it('let a later layer set the ignores, the runtime and detection, and add up the exclusions', () => {

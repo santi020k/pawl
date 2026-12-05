@@ -115,7 +115,8 @@ export default defineConfig({
             { label: 'Configuration', slug: 'reference/config' },
             { label: 'Rules', slug: 'reference/rules' },
             { label: 'API', slug: 'reference/api' },
-            { label: 'JSON report', slug: 'reference/report' }
+            { label: 'JSON report', slug: 'reference/report' },
+            { label: 'Versioning and support', slug: 'reference/versioning' }
           ]
         },
         { label: 'Changelog', slug: 'changelog' }

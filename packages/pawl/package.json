@@ -1,6 +1,6 @@
 {
   "name": "@santi020k/pawl",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Fast guardrails for AI-written code. One standard for Biome, Oxlint, ESLint and Prettier.",
   "keywords": [
     "lint",
@@ -34,6 +34,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./internal": {
+      "types": "./dist/internal.d.ts",
+      "import": "./dist/internal.js"
     },
     "./biome": "./presets/pawl.biome.json",
     "./biome/react": "./presets/react.biome.json",

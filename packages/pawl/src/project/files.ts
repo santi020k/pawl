@@ -6,8 +6,9 @@
 import { execFileSync } from 'node:child_process'
 import { readdirSync, realpathSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import type { Policy } from '../types.ts'
 import { isFile, toPosix } from '../utils/fs.ts'
-import { WALK_SKIP } from './ignores.ts'
+import { ALWAYS_IGNORED, projectSkippedFolders, WALK_SKIP } from './ignores.ts'
 
 const realpath = (path: string): string => {
   try {
@@ -190,25 +191,71 @@ export const trailersSince = (root: string, base: string, key: string): string[]
   }
 }
 
+/** What `listFiles` lists beyond what git tracks or would track. */
+export interface ListOptions {
+  /**
+   * Also list the files git ignores, as engines do under `gitignore: false`. Pawl's own folders and
+   * node_modules are never entered.
+   */
+  gitignored?: boolean
+  /** A folder, as a project path, not to enter while listing ignored files: one the policy ignores. */
+  skip?: (folder: string) => boolean
+}
+
+/**
+ * How a check lists the project's files under its policy: under `gitignore: false` the engines check
+ * what the .gitignore lists too, so the list takes it in, past the folders the policy ignores.
+ */
+export const policyListing = (
+  root: string,
+  policy: Pick<Policy, 'defaultIgnores' | 'gitignore' | 'ignore'>,
+  detected: readonly string[] = []
+): ListOptions => (policy.gitignore ? {} : { gitignored: true, skip: projectSkippedFolders(root, policy, detected) })
+
 /** Every project file: what git tracks or would track, else a directory walk. */
-export const listFiles = (root: string): string[] => {
+export const listFiles = (root: string, { gitignored = false, skip }: ListOptions = {}): string[] => {
+  let files: string[]
+
   try {
-    return gitFiles(root, ['ls-files', '--cached', '--others', '--exclude-standard']).filter(file =>
+    files = gitFiles(root, ['ls-files', '--cached', '--others', '--exclude-standard']).filter(file =>
       isFile(join(root, file))
     )
   } catch {
     return walk(root, root)
   }
+
+  if (!gitignored) return files
+
+  // Git names an ignored folder once, with a trailing slash, rather than every file in it.
+  const enter = (folder: string): boolean =>
+    !folder.split('/').some(part => ALWAYS_IGNORED.includes(part)) && skip?.(folder) !== true
+  const ignored = gitFiles(root, ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory']).flatMap(
+    entry => {
+      if (!entry.endsWith('/')) return isFile(join(root, entry)) ? [entry] : []
+
+      const folder = entry.slice(0, -1)
+
+      return enter(folder) ? walk(root, join(root, folder), name => !enter(name)) : []
+    }
+  )
+
+  return [...new Set([...files, ...ignored])]
 }
 
-const walk = (root: string, dir: string): string[] => {
+const walk = (
+  root: string,
+  dir: string,
+  skipFolder: (path: string) => boolean = path => WALK_SKIP.has(path.slice(path.lastIndexOf('/') + 1))
+): string[] => {
   const files: string[] = []
 
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = toPosix(relative(root, join(dir, entry.name)))
+
     if (entry.isDirectory()) {
-      if (!WALK_SKIP.has(entry.name)) files.push(...walk(root, join(dir, entry.name)))
+      if (!skipFolder(path)) files.push(...walk(root, join(dir, entry.name), skipFolder))
     } else if (entry.isFile()) {
-      files.push(toPosix(relative(root, join(dir, entry.name))))
+      files.push(path)
     }
   }
 

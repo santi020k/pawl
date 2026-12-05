@@ -112,7 +112,8 @@ describe('.gitignore lines', () => {
       'r:',
       'sx',
       'sq'
-    ]
+      // Windows refuses a colon in a file name, so a project there cannot hold this one.
+    ].filter(file => process.platform !== 'win32' || !file.includes(':'))
     const repo = project(Object.fromEntries(files.map(file => [file, ''])))
 
     spawnSync('git', ['init', '-q'], { cwd: repo })

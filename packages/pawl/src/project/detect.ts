@@ -1,7 +1,7 @@
-import { type Dirent, existsSync, readdirSync, readFileSync } from 'node:fs'
+import { type Dirent, existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { GATED_TAGS, type Technology } from '../catalog/rules.ts'
-import { type Detectable, type Framework, type Policy, type Runtime } from '../types.ts'
+import type { Detectable, Framework, Policy, Runtime } from '../types.ts'
 import { toPosix } from '../utils/fs.ts'
 import { readJson } from '../utils/json.ts'
 import { plural } from '../utils/text.ts'
@@ -17,7 +17,7 @@ import {
   PRETTIER_CONFIG_FILES,
   TSCONFIG_FILES
 } from './config-files.ts'
-import { isGitRepo } from './files.ts'
+import { isGitRepo, type ListOptions, listFiles, policyListing } from './files.ts'
 import { expandBraces, ignoreMatcher, makeIgnore, WALK_SKIP } from './ignores.ts'
 import {
   isBuildFolder,
@@ -31,6 +31,7 @@ import {
   markerLanguage,
   XCODE_BUNDLE
 } from './languages.ts'
+import { fileImports } from './unbuilt.ts'
 
 export type { Framework } from '../types.ts'
 
@@ -71,6 +72,11 @@ export interface Detection {
   formats: FileFormat[]
   /** What the policy told detection to leave out. */
   excluded: Detectable[]
+  /**
+   * Test files that import `node:test`, relative to the root. Vitest's and Jest's rules leave them
+   * alone unless the policy's `testRunners` says which files those runners own.
+   */
+  nodeTests: string[]
   typescript: boolean
   /** Every dependency name in the root package.json and the workspace packages. */
   dependencies: string[]
@@ -483,6 +489,49 @@ const detectWorkspaceTool = (root: string): WorkspaceTool | undefined => {
 
 const WORKSPACE_TOOL_NAMES: Record<WorkspaceTool, string> = { turbo: 'Turborepo', nx: 'Nx' }
 
+/**
+ * A script whose path names it a test: `a.test.mjs`, `a.spec.mjs`, `a_test.js`, `test/a.js` or
+ * `__tests__/a.ts`.
+ */
+const TEST_PATH = /(?:^|[/._-])(?:tests?|spec)(?:[/._-]|$)/
+const SCRIPT_FILE = /\.[cm]?[jt]sx?$/
+
+/** A test file larger than this is generated or a fixture, not a suite to look into. */
+const TEST_FILE_LIMIT = 1_000_000
+
+/** The runners whose rules would misread a node:test suite. */
+const TEST_RUNNER_PACKAGES = ['vitest', 'jest']
+
+/**
+ * Whether a script imports `node:test`: an import, an `export ... from`, an `import()` or a
+ * `require()` whose specifier is `node:test`, found by the unbuilt check's scan (see
+ * `fileImports`). A string, comment or template literal that mentions the module, as a test of
+ * some other tool does, is no import. With the file's path, the text of JSX in a `.tsx` or `.jsx`
+ * file is no import either. Linear in the size of the file.
+ */
+export const importsNodeTest = (source: string, file = ''): boolean =>
+  // The unbuilt check's own scan of module specifiers: a string, comment or template that holds a
+  // node:test file, as a fixture does, is no import.
+  fileImports(source, file).modules.some(({ specifier }) => specifier === 'node:test')
+
+/**
+ * The test files that run on Node's own test runner, found by what they import, among the files the
+ * check lists under the policy (see `policyListing`): under `gitignore: false`, what git ignores too.
+ */
+const findNodeTests = (root: string, skipped: (file: string) => boolean, listing: ListOptions): string[] =>
+  listFiles(root, listing)
+    .filter(file => SCRIPT_FILE.test(file) && TEST_PATH.test(file) && !skipped(file))
+    .filter(file => {
+      try {
+        const path = join(root, file)
+
+        return statSync(path).size <= TEST_FILE_LIMIT && importsNodeTest(readFileSync(path, 'utf8'), file)
+      } catch {
+        return false
+      }
+    })
+    .sort()
+
 /** What a policy says about detection, and the files it skips, which detection skips too. */
 export type DetectOptions = Partial<Pick<Policy, 'detect' | 'runtime' | 'ignore' | 'gitignore' | 'defaultIgnores'>>
 
@@ -503,11 +552,12 @@ export const detect = (root: string, options: DetectOptions = {}): Detection => 
   const excluded: Detectable[] = enabled ? [...(options.detect?.exclude ?? [])] : [...DETECTABLE]
   const keep = (frameworks: Framework[]): Framework[] => frameworks.filter(framework => !excluded.includes(framework))
   const probe: Probe = enabled ? probeFiles(root) : { formats: new Set(), astro: false, markers: [] }
-  const skipped = ignoreMatcher(root, {
+  const ignorePolicy = {
     defaultIgnores: options.defaultIgnores ?? true,
     gitignore: options.gitignore ?? true,
     ignore: options.ignore ?? []
-  })
+  }
+  const skipped = ignoreMatcher(root, ignorePolicy)
   // A project the repo ignores is generated, such as the ios and android folders of an Expo prebuild.
   const languages = languageProjects(root, probe.markers).filter(
     project => !excluded.includes(project.language) && (project.dir === '' || !skipped(project.dir))
@@ -556,6 +606,11 @@ export const detect = (root: string, options: DetectOptions = {}): Detection => 
     languages,
     ignores: languageIgnores(languages),
     excluded,
+    // Only a repo with another test runner needs to know: the files are then kept from its rules.
+    nodeTests:
+      enabled && TEST_RUNNER_PACKAGES.some(name => dependencies.has(name))
+        ? findNodeTests(root, skipped, policyListing(root, ignorePolicy, languageIgnores(languages)))
+        : [],
     tools
   }
 }

@@ -1,6 +1,9 @@
 import { OXLINT_CONFIG_FILE } from '../../project/config-files.ts'
+import { policyListing } from '../../project/files.ts'
+import { ignoreMatcher } from '../../project/ignores.ts'
+import { unbuiltIssue, workspaceUnbuilt } from '../../project/unbuilt.ts'
 import { PEER_RANGES } from '../../version.ts'
-import { type Engine } from '../engine.ts'
+import type { Engine } from '../engine.ts'
 import { checkOxlintConfig, oxlintContextFor, TYPE_AWARE_PACKAGE, tsgolintInstalled } from './config.ts'
 import { oxlintInstalled, oxlintVersion, runOxlint } from './run.ts'
 
@@ -17,7 +20,7 @@ export const oxlint: Engine = {
     message: 'This project lints with Oxlint, but Oxlint is not installed.',
     fix: 'Add oxlint to devDependencies.'
   },
-  inspect: ({ root, policy, detection }) => {
+  inspect: ({ root, policy, detection }, { runs } = { runs: true }) => {
     const context = oxlintContextFor(detection, root)
     const config = checkOxlintConfig(root, policy, context)
     // The config asks Oxlint for type information, which it cannot get without the package.
@@ -32,10 +35,33 @@ export const oxlint: Engine = {
       })
     }
 
+    // With oxlint-tsgolint, Oxlint's type-aware rules read unbuilt workspace packages as `any`, as
+    // ESLint's do, so it does not run either. Like the language service, oxlint-tsgolint reads the
+    // sources of referenced projects, so the same packages count for both. Only for a run: a skipped
+    // Oxlint, or one without its config, loads no TypeScript to find them.
+    const unbuilt =
+      runs &&
+      config.status !== 'missing' &&
+      context.typeAware === true &&
+      !tsgolintMissing &&
+      detection.workspace.packages.length > 0
+        ? unbuiltIssue(
+            'Oxlint',
+            workspaceUnbuilt(root, detection.workspace, 'Oxlint', {
+              // oxlint-tsgolint type-checks tool config files too, so only the ignores apply.
+              ignored: ignoreMatcher(root, policy, detection.ignores),
+              // Under `gitignore: false` Oxlint checks what the .gitignore lists, so the scan reads it too.
+              listing: policyListing(root, policy, detection.ignores)
+            })
+          )
+        : undefined
+
+    if (unbuilt) issues.push(unbuilt)
+
     return {
       config: OXLINT_CONFIG_FILE,
       status: config.status,
-      runnable: !tsgolintMissing && config.status !== 'missing',
+      runnable: !tsgolintMissing && !unbuilt && config.status !== 'missing',
       issues
     }
   },

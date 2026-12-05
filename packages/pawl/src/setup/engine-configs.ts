@@ -4,38 +4,59 @@ import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { BIOME_PRESET, type BiomeContext, biomeProjectConfig } from '../engines/biome/config.ts'
-import { BIOME_OWNERSHIP_FILE, biomeOwnership, ownsBiomeOverrides } from '../engines/biome/ownership.ts'
+import {
+  BIOME_OWNERSHIP_FILE,
+  biomeOwnership,
+  isBiomeOwnershipFor,
+  ownsBiomeOverrides,
+  recordedBiomeGlobals
+} from '../engines/biome/ownership.ts'
 import {
   biomeContextFor,
+  biomeOwnedGlobals,
   checkBiomeConfig,
   checkRuleFiles,
   inlineOverridesConflict,
   nestedBiomeConfigs,
   switchedOff,
-  syncBiomeGlobals
+  syncBiomeGlobals,
+  withProjectGlobals
 } from '../engines/biome/state.ts'
-import { checkOxlintConfig, mergeOxlintConfig, oxlintConfig, oxlintContextFor } from '../engines/oxlint/config.ts'
+import {
+  checkOxlintConfig,
+  mergeOxlintConfig,
+  OXLINT_OWNERSHIP_FILE,
+  oxlintConfig,
+  oxlintContextFor,
+  oxlintOwnedGlobals,
+  oxlintOwnership,
+  recordedOxlintGlobals
+} from '../engines/oxlint/config.ts'
 import { checkPrettierConfig, prettierConfig } from '../engines/prettier/config.ts'
 import { OXLINT_CONFIG_FILE } from '../project/config-files.ts'
-import { type Detection } from '../project/detect.ts'
-import { type Toolset } from '../project/toolset.ts'
-import { type Policy } from '../types.ts'
-import { writeText } from '../utils/fs.ts'
+import type { Detection } from '../project/detect.ts'
+import type { Toolset } from '../project/toolset.ts'
+import type { Policy } from '../types.ts'
+import { unsafePawlDirectory, writeText } from '../utils/fs.ts'
 import { isRecord, type JsonRecord, mergeDeep, readJsonc, sameJson, writeJson } from '../utils/json.ts'
 import { toList } from '../utils/list.ts'
-import { type SetupAction } from './plan.ts'
+import type { SetupAction } from './plan.ts'
 
 /** Join two `extends` lists, keeping the order and dropping repeats. */
 const mergeExtends = (first: unknown, second: unknown): unknown[] => [...new Set([...toList(first), ...toList(second)])]
 
-/** Plan one config write, with an exact backup and ownership recorded only after the write succeeds. */
+/**
+ * Plan one config write, with an exact backup. Ownership is recorded twice: as an intent before the
+ * write, which keeps the old file verified and every name recorded so far, and exactly after it.
+ */
 const biomeWrite = (
   root: string,
   file: string,
   value: JsonRecord,
   previous: string | undefined,
   own: boolean,
-  summary: string
+  summary: string,
+  policyGlobals: readonly string[] = []
 ): SetupAction[] => {
   const path = join(root, file)
   const backup =
@@ -54,6 +75,8 @@ const biomeWrite = (
     if (!own) return
 
     plainPath('.pawl', true)
+    if (unsafePawlDirectory(root))
+      throw new Error('.pawl is not a plain folder inside the project. Pawl left it unchanged.')
     plainPath(BIOME_OWNERSHIP_FILE)
     if (backup) {
       plainPath('.pawl/backups', true)
@@ -66,16 +89,34 @@ const biomeWrite = (
   // Validate every destination before returning any action, including the metadata written last.
   paths()
   const metadata = own && existsSync(metadataPath) ? readFileSync(metadataPath, 'utf8') : undefined
+  const oldConfig = previous === undefined ? undefined : readJsonc<JsonRecord>(path).value
   if (metadata !== undefined) {
-    const oldConfig = previous === undefined ? undefined : readJsonc<JsonRecord>(path).value
+    // A record pawl wrote may be replaced where it governs no overrides: the file is gone, as after a
+    // write that stopped before creating it, or has none. Anything else must verify against the file.
+    const noOverrides =
+      previous === undefined ||
+      (oldConfig !== undefined && (!Array.isArray(oldConfig.overrides) || oldConfig.overrides.length === 0))
+    const verified = oldConfig !== undefined && ownsBiomeOverrides(root, file, oldConfig)
 
-    if (!oldConfig || !ownsBiomeOverrides(root, file, oldConfig))
+    if (!verified && !(noOverrides && isBiomeOwnershipFor(metadata, file)))
       throw new Error(`${BIOME_OWNERSHIP_FILE} is not verified ownership metadata. Pawl left it unchanged.`)
   }
 
+  // The intent keeps every name recorded so far; the old file's own globals count only when verified.
+  const intent = own
+    ? biomeOwnership(
+        file,
+        value,
+        [...policyGlobals, ...(oldConfig ? recordedBiomeGlobals(root, file, oldConfig) : [])],
+        oldConfig
+      )
+    : undefined
+  // The record as the last step left it: the planned one, then the intent once it is written.
+  let recorded = metadata
+
   const preflight = (): void => {
     paths()
-    if (own && (existsSync(metadataPath) ? readFileSync(metadataPath, 'utf8') : undefined) !== metadata)
+    if (own && (existsSync(metadataPath) ? readFileSync(metadataPath, 'utf8') : undefined) !== recorded)
       throw new Error(`${BIOME_OWNERSHIP_FILE} changed after planning. Run pawl sync again.`)
   }
   const unchanged = (): void => {
@@ -109,6 +150,10 @@ const biomeWrite = (
     summary,
     apply: () => {
       unchanged()
+      if (intent) {
+        writeJson(metadataPath, intent)
+        recorded = readFileSync(metadataPath, 'utf8')
+      }
       writeJson(path, value)
     }
   })
@@ -125,7 +170,7 @@ const biomeWrite = (
         if (!current || !sameJson(current.overrides ?? [], value.overrides ?? []))
           throw new Error(`${file} changed before ownership could be recorded. Run pawl sync again.`)
 
-        writeJson(join(root, BIOME_OWNERSHIP_FILE), biomeOwnership(file, value))
+        writeJson(join(root, BIOME_OWNERSHIP_FILE), biomeOwnership(file, value, policyGlobals))
       }
     })
   }
@@ -147,7 +192,15 @@ export const planBiomeConfig = (
   if (state.status === 'ok') return []
 
   if (state.status === 'missing')
-    return biomeWrite(root, file, biomeProjectConfig(policy, context), undefined, true, 'the pawl standard for Biome')
+    return biomeWrite(
+      root,
+      file,
+      biomeProjectConfig(policy, context),
+      undefined,
+      true,
+      'the pawl standard for Biome',
+      Object.keys(policy.globals)
+    )
 
   const previous = readFileSync(path, 'utf8')
   const { value, hasComments } = readJsonc<JsonRecord>(path)
@@ -160,7 +213,12 @@ export const planBiomeConfig = (
     return []
   }
 
-  const expected = biomeProjectConfig(policy, context, state.preset ?? BIOME_PRESET)
+  const ownedGlobals = biomeOwnedGlobals(root, file, value, policy)
+  const expected = biomeProjectConfig(
+    policy,
+    withProjectGlobals(context, value, ownedGlobals),
+    state.preset ?? BIOME_PRESET
+  )
   const owned = ownsBiomeOverrides(root, file, value)
 
   if (state.status === 'stale') {
@@ -174,7 +232,9 @@ export const planBiomeConfig = (
 
     const merged = syncBiomeGlobals(
       { ...mergeDeep(value, expected), extends: mergeExtends(expected.extends, value.extends) },
-      expected
+      expected,
+      ownedGlobals,
+      value
     )
 
     if (owned && expected.overrides === undefined) delete merged.overrides
@@ -193,7 +253,8 @@ export const planBiomeConfig = (
       merged,
       previous,
       owned || !Array.isArray(value.overrides) || value.overrides.length === 0,
-      'bring it in line with the policy'
+      'bring it in line with the policy',
+      Object.keys(policy.globals)
     )
   }
 
@@ -300,13 +361,36 @@ export const planOxlintConfig = (
   if (state.status === 'ok') return undefined
 
   const current = state.status === 'stale' ? (readJsonc<JsonRecord>(path).value ?? {}) : {}
+  const recordPath = join(root, OXLINT_OWNERSHIP_FILE)
+  // The record lives in .pawl: refuse a folder that leads out of the project, or a linked record.
+  const destinations = (): void => {
+    if (unsafePawlDirectory(root))
+      throw new Error(`.pawl is not a plain folder inside the project. Pawl left ${OXLINT_CONFIG_FILE} unchanged.`)
+
+    const record = lstatSync(recordPath, { throwIfNoEntry: false })
+
+    if (record && (record.isSymbolicLink() || !record.isFile()))
+      throw new Error(`${OXLINT_OWNERSHIP_FILE} is not a plain file. Pawl left ${OXLINT_CONFIG_FILE} unchanged.`)
+  }
+
+  destinations()
 
   return {
     path: OXLINT_CONFIG_FILE,
     kind: state.status === 'missing' ? 'create' : 'update',
     summary: 'the pawl standard for Oxlint',
     // Keys pawl does not manage, such as "settings", stay as the project wrote them.
-    apply: () => writeJson(path, mergeOxlintConfig(current, oxlintConfig(policy, context)))
+    apply: () => {
+      destinations()
+      const owned = oxlintOwnedGlobals(root, policy)
+
+      // Record the policy's globals before the config holds them, keeping the names recorded so far,
+      // so a write that stops at any point leaves no generated name looking like the project's own.
+      // The record is then narrowed to the policy; until it is, the check reports the config stale.
+      writeJson(recordPath, oxlintOwnership(policy, recordedOxlintGlobals(root)))
+      writeJson(path, mergeOxlintConfig(current, oxlintConfig(policy, context), owned))
+      writeJson(recordPath, oxlintOwnership(policy))
+    }
   }
 }
 

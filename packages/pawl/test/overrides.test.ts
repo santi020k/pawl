@@ -11,7 +11,7 @@ import { checkMarkdown } from '../src/scans/markdown.ts'
 import { levelForFile } from '../src/scans/scan.ts'
 import { planInit } from '../src/setup/init.ts'
 import { applyPlan } from '../src/setup/plan.ts'
-import { type PolicyInput } from '../src/types.ts'
+import type { PolicyInput } from '../src/types.ts'
 import { link, PACKAGE_ROOT, project } from './helpers.ts'
 
 const TESTS = { files: ['*.test.js', '*.test.ts'], rules: { 'no-debugger': 'off' as const } }
@@ -37,12 +37,13 @@ describe('overrides in the policy', () => {
     ])
 
     expect(policy.overrides).toEqual([
-      { files: ['scripts/**'], rules: { 'no-console': 'off' }, options: {}, biomeOptions: {} },
+      { files: ['scripts/**'], rules: { 'no-console': 'off' }, options: {}, biomeOptions: {}, globals: {} },
       {
         files: ['*.test.ts'],
         rules: { 'no-unused-vars': 'off' },
         options: { 'no-console': [{ allow: ['warn'] }] },
-        biomeOptions: {}
+        biomeOptions: {},
+        globals: {}
       }
     ])
   })

@@ -1,4 +1,4 @@
-import { type EngineName, type Finding, type LanguageEngine, type SetupIssue } from '../types.ts'
+import type { EngineName, Finding, LanguageEngine, SetupIssue } from '../types.ts'
 
 export interface CheckResult {
   /** Findings the baseline does not cover, sorted by file and position. */
@@ -42,7 +42,8 @@ export const BLOCKING: readonly SetupIssue['code'][] = [
   'since-unresolved',
   'baseline-unreadable',
   'pawl-missing',
-  'language-tool-missing'
+  'language-tool-missing',
+  'workspace-unbuilt'
 ]
 
 /** True when the setup problems mean part of the check did not run. */

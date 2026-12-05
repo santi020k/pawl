@@ -4,7 +4,7 @@ import { exitCode } from '../src/check/result.ts'
 import { readReport } from '../src/engines/engine.ts'
 import { eslintPlan } from '../src/engines/eslint/plan.ts'
 import { defaultPolicy, mergeLayers } from '../src/policy/merge.ts'
-import { type Level } from '../src/types.ts'
+import type { Level } from '../src/types.ts'
 import { link, project } from './helpers.ts'
 
 const block = (config: Record<string, unknown>[], name: string): Record<string, unknown> | undefined =>
@@ -444,7 +444,8 @@ describe('eslintPlan', () => {
         '@typescript-eslint/consistent-type-definitions': 'error',
         // The standard's own levels come last.
         '@typescript-eslint/no-unnecessary-condition': 'off',
-        '@typescript-eslint/prefer-nullish-coalescing': 'warn'
+        // With the standard's options: an empty string falls back with `||` on purpose.
+        '@typescript-eslint/prefer-nullish-coalescing': ['warn', { ignorePrimitives: { string: true } }]
       })
       expect(typescript.languageOptions.parserOptions).toMatchObject({ projectService: true })
     })

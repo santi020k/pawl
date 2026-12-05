@@ -14,7 +14,7 @@ import {
 } from '../src/check/output.ts'
 import { type CheckResult, exitCode } from '../src/check/result.ts'
 import { defaultFormat, workspaceBase } from '../src/cli/commands/check.ts'
-import { type Finding } from '../src/types.ts'
+import type { Finding } from '../src/types.ts'
 import { createStyle, stripAnsi, symbols } from '../src/utils/terminal.ts'
 import { link, project } from './helpers.ts'
 

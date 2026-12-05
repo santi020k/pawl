@@ -49,3 +49,37 @@ export const packagePatterns = (patterns: readonly string[], dir: string): strin
 /** A package owns its files, but not another workspace nested beneath it. */
 export const nestedPackageExclusions = (dir: string, packages: readonly string[]): string[] =>
   packages.filter(candidate => candidate.startsWith(`${dir}/`)).map(candidate => `!${literalBrackets(candidate)}/**`)
+
+/** The part of an engine glob before its first wildcard, with escaped characters kept as they are. */
+const literalPrefix = (pattern: string): string => {
+  let end = 0
+
+  while (end < pattern.length) {
+    const character = pattern[end]
+
+    if (character === '\\') end += 2
+    else if (character === '*' || character === '?' || character === '[' || character === '{') break
+    else end++
+  }
+
+  return pattern.slice(0, Math.min(end, pattern.length))
+}
+
+/**
+ * True when two lists of engine globs may match a file in common. Whether two globs overlap is not
+ * decided here: two patterns may overlap when either starts with `**`, or the literal start of one
+ * starts the other. That answers yes too often, never no when they do. Exclusions are left out.
+ */
+export const mayOverlap = (first: readonly string[], second: readonly string[]): boolean => {
+  const positive = (patterns: readonly string[]): string[] => patterns.filter(pattern => !pattern.startsWith('!'))
+
+  return positive(first).some(a =>
+    positive(second).some(b => {
+      if (a.startsWith('**') || b.startsWith('**')) return true
+
+      const [left, right] = [literalPrefix(a), literalPrefix(b)]
+
+      return left.startsWith(right) || right.startsWith(left)
+    })
+  )
+}

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -41,6 +41,18 @@ export const link = (
   if (tsgolint) {
     symlinkSync(join(PACKAGE_ROOT, 'node_modules/oxlint-tsgolint'), join(root, 'node_modules/oxlint-tsgolint'))
   }
+}
+
+/**
+ * Make the ESLint fixture's TypeScript, version 6 with its JavaScript API, and typescript-eslint
+ * resolvable from a project, as after an install. Linking twice changes nothing.
+ */
+export const linkTypescript = (root: string): void => {
+  mkdirSync(join(root, 'node_modules'), { recursive: true })
+
+  for (const name of ['typescript', 'typescript-eslint'])
+    if (!existsSync(join(root, 'node_modules', name)))
+      symlinkSync(join(PACKAGE_ROOT, 'test/fixtures/eslint/node_modules', name), join(root, 'node_modules', name))
 }
 
 /**

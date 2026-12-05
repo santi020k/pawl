@@ -1,14 +1,22 @@
 /** Reading an ESLint config the way ESLint resolves it: the rules it turns on for sample files, and its ignores. */
 
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, isAbsolute, join, matchesGlob, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { type Pack } from '../../catalog/packs.ts'
+import type { Pack } from '../../catalog/packs.ts'
 import { importVia, packPreset, pluginPreset } from '../../engines/eslint/load.ts'
 import { ESLINT_LEGACY_CONFIG_FILES, firstExisting } from '../../project/config-files.ts'
 import { listFiles } from '../../project/files.ts'
-import { ALWAYS_IGNORED, DEFAULT_IGNORES, literalBrackets, makeIgnore, WALK_SKIP } from '../../project/ignores.ts'
-import { type Level } from '../../types.ts'
+import {
+  ALWAYS_IGNORED,
+  DEFAULT_IGNORES,
+  gitignorePatterns,
+  literalBrackets,
+  makeIgnore,
+  WALK_SKIP
+} from '../../project/ignores.ts'
+import type { Level } from '../../types.ts'
+import { toPosix } from '../../utils/fs.ts'
 import { readJson } from '../../utils/json.ts'
 
 /** Patterns pawl skips by default, so a migrated config need not list them. */
@@ -26,7 +34,7 @@ export interface EslintConfig {
   plugins?: Record<string, { rules?: Record<string, { meta?: { type?: string } }> }>
 }
 
-interface EslintApi {
+export interface EslintApi {
   calculateConfigForFile: (file: string) => Promise<EslintConfig | undefined>
 }
 
@@ -209,11 +217,69 @@ const COVERED_GLOBS = [...COVERED]
 const isCovered = (pattern: string): boolean =>
   pattern.split('/').some(segment => COVERED.has(segment) || COVERED_GLOBS.some(glob => glob.test(segment)))
 
+const GLOB = /[*?{}[\]]/
+
+/** Whether an ignore pattern skips the folder `dir` itself: `dir`, `dir/` or `dir/**`, or a glob for it. */
+const skipsFolder = (pattern: string, dir: string): boolean => {
+  const body = pattern.replace(/^\//, '')
+  const folder = body.replace(/\/(\*\*)?$/, '')
+
+  return matchesGlob(dir, body) || (folder !== body && matchesGlob(dir, folder))
+}
+
+/**
+ * Whether a re-inclusion takes its files back after the patterns before it. ESLint does not look
+ * inside a folder it skips, so a file in one stays skipped: `vendor/**` and then `!vendor/own.js`
+ * keeps `own.js` out, where `vendor/**\/*` would let it back in. Undefined when the folders it
+ * names are a glob, so it depends on the file.
+ */
+const takesBack = (before: readonly string[], negated: string): boolean | undefined => {
+  const folders = negated.replace(/^\//, '').split('/').slice(0, -1)
+
+  if (folders.some(part => GLOB.test(part))) return undefined
+
+  return !folders.some((_, depth) => {
+    const dir = folders.slice(0, depth + 1).join('/')
+    let skipped = false
+
+    for (const pattern of before) {
+      const back = pattern.startsWith('!')
+
+      if (skipsFolder(back ? pattern.slice(1) : pattern, dir)) skipped = !back
+    }
+
+    return skipped
+  })
+}
+
 /**
  * The old ignore patterns worth writing down: each one once, without those the defaults cover, and
  * without a copy for one workspace (`apps/web/**\/generated`) of a pattern for every folder (`**\/generated`).
+ * A list with re-inclusions is kept in order as written, without a re-inclusion that takes nothing
+ * back. One that may depend on the file is kept and added to `unsure`.
  */
-export const keptIgnores = (patterns: readonly string[]): string[] => {
+export const keptIgnores = (patterns: readonly string[], unsure: string[] = []): string[] => {
+  // A `!` pattern takes back a file an earlier one skipped, so the list keeps its order and its
+  // patterns as written. Only a repeat goes: the last copy of a pattern is the one that decides.
+  if (patterns.some(pattern => pattern.startsWith('!'))) {
+    const last = new Map(patterns.map((pattern, index) => [pattern, index]))
+
+    return patterns.flatMap((pattern, index) => {
+      if (pattern === '' || pattern === '!' || last.get(pattern) !== index) return []
+
+      if (pattern.startsWith('!')) {
+        const taken = takesBack(patterns.slice(0, index), pattern.slice(1))
+
+        if (taken === false) return []
+
+        if (taken === undefined) unsure.push(pattern)
+      }
+
+      // A folder pattern such as `out/` names the files inside it for pawl.
+      return [pattern.endsWith('/') ? `${pattern}**` : pattern]
+    })
+  }
+
   const kept = [
     ...new Set(
       patterns
@@ -231,10 +297,41 @@ export const keptIgnores = (patterns: readonly string[]): string[] => {
 }
 
 /**
- * The folders the old config skips everywhere, read from its global `ignores`. Node imports a
+ * The folder a config entry's `basePath` names, relative to the root and with forward slashes: ''
+ * for the root itself. Undefined for a value that is not a path or a folder outside the root.
+ */
+export const basePathOf = (root: string, value: unknown): string | undefined => {
+  if (typeof value !== 'string') return undefined
+
+  const path = relative(root, resolve(root, value))
+
+  if (path === '..' || path.startsWith(`..${sep}`) || isAbsolute(path)) return undefined
+
+  return toPosix(path)
+}
+
+/** A pattern written from the root for one written from a `basePath` folder. */
+export const fromBase = (base: string, pattern: string): string => {
+  if (base === '') return pattern
+
+  const negated = pattern.startsWith('!')
+  const body = (negated ? pattern.slice(1) : pattern).replace(/^\.?\//, '')
+
+  return `${negated ? '!' : ''}${base}/${body}`
+}
+
+const IGNORE_KEYS = new Set(['ignores', 'name', 'basePath'])
+
+/** A pattern without the slashes that make no difference when two ignore lists are compared. */
+const bare = (pattern: string): string => pattern.replace(/^\//, '').replace(/\/$/, '')
+
+/**
+ * The folders the old config skips everywhere, read from its global `ignores`. An entry with a
+ * `basePath`, such as a .gitignore that `includeIgnoreFile` brings in, has its patterns written from
+ * the root. Those of the root .gitignore are left out: pawl reads that file itself. Node imports a
  * TypeScript config by itself as long as its syntax is erasable; one it cannot import is not read.
  */
-export const readIgnores = async (file: string): Promise<string[] | undefined> => {
+export const readIgnores = async (file: string, unsure: string[] = []): Promise<string[] | undefined> => {
   if (!/\.[cm]?[jt]s$/.test(file)) return undefined
 
   try {
@@ -243,14 +340,35 @@ export const readIgnores = async (file: string): Promise<string[] | undefined> =
 
     if (!Array.isArray(entries)) return undefined
 
-    const patterns = (entries as Record<string, unknown>[])
+    const root = dirname(file)
+    let rootGitignore: Set<string> | undefined
+    const patterns = (entries.flat(Number.POSITIVE_INFINITY) as unknown[])
       .filter(
-        entry => Array.isArray(entry.ignores) && Object.keys(entry).every(key => key === 'ignores' || key === 'name')
+        (entry): entry is Record<string, unknown> =>
+          typeof entry === 'object' &&
+          entry !== null &&
+          Array.isArray((entry as Record<string, unknown>).ignores) &&
+          Object.keys(entry).every(key => IGNORE_KEYS.has(key))
       )
-      .flatMap(entry => entry.ignores as unknown[])
-      .filter((pattern): pattern is string => typeof pattern === 'string' && !pattern.startsWith('!'))
+      .flatMap(entry => {
+        const own = (entry.ignores as unknown[]).filter(
+          (pattern): pattern is string => typeof pattern === 'string' && pattern.length > 0
+        )
 
-    return keptIgnores(patterns)
+        if (!('basePath' in entry)) return own
+
+        const base = basePathOf(root, entry.basePath)
+
+        if (base === undefined) return []
+
+        if (base !== '') return own.map(pattern => fromBase(base, pattern))
+
+        rootGitignore ??= new Set(gitignorePatterns(root).map(bare))
+
+        return own.filter(pattern => !rootGitignore?.has(bare(pattern)))
+      })
+
+    return keptIgnores(patterns, unsure)
   } catch {
     return undefined
   }

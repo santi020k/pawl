@@ -17,7 +17,51 @@ For flat configs, migration also reads the ordered config entries, including ent
 
 The migration report lists the ordered scopes. Review them alongside the rule differences before accepting the migration. Options under `overrides` still use ESLint's shape; Biome needs its own `biomeOptions`.
 
-Pawl cannot represent every ESLint scope. Migration stops before writing files for unsupported patterns or scope features, including AND-pattern arrays, local `ignores`, `basePath`, scoped parser or processor settings, scoped formatting or import-sorting rules, and option inheritance that cannot be carried safely. The error identifies what needs manual attention. Simplify or convert those entries before trying again; `--keep-config` does not bypass this check.
+An entry with a `basePath` is read from that folder: its `files` are written from the root, as in `apps/web/**/*.ts`, and an entry without `files` covers `apps/web/**`. When a later entry repeats what an earlier one already set for the same files, it is left out, so a workspace keeps only what it changes.
+
+## Workspace projects
+
+Configs built with `defineConfig({ projects })` from `@santi020k/eslint-config-basic` migrate too. Their ignores, including the `.gitignore` of a project folder, become `ignore` patterns written from the root, such as `apps/web/generated.js`. The root `.gitignore` is left out: pawl reads it itself.
+
+## Large scoped configs
+
+A config with more than 24 entries scoped to some files, such as one built with `projects`, repeats the same entries for every folder. Replayed one by one, they'd make a policy nobody could read. So `migrate` compares such a config by what it does instead:
+
+1. It takes one file of each kind (TypeScript, JavaScript, tests, config files, Astro, JSON, YAML, Markdown and so on) in each workspace package and in the rest of the repo, preferring source files. Files in folders such as `scripts`, `bin`, `tests`, `fixtures`, `e2e`, `examples` and `docs` get samples of their own, so their exceptions are compared too. So do files in a scope of the old config that their neighbours are not in, such as `src/generated/**/*.js`, or that the scope's own `ignores` skip, and a fix for them names that scope, with its exclusions, not the whole folder. A file pattern of the old config that no sample is in, such as `future/**/*.js` for a folder with no files yet, gets a made-up file, `future/x.js`, so what it sets is kept for the files it will have. Each alternative of a brace pattern, such as `{future,legacy}/**/*.js`, is checked and made up on its own. A pattern no file can stand for is listed under "Left out".
+2. For each of those files, it asks ESLint what the old config runs and what pawl runs, with pawl's packs and the technologies it detects in each package.
+3. Where they match, nothing is written. A framework a project turned on, such as Astro or Tailwind, is usually covered this way: pawl gives a technology's rules to the packages that use it.
+4. Where they differ, the level most files want goes under `rules`. A kind of file most folders treat alike gets one override, such as `**/*.{test,spec}.*`. A folder that differs gets `apps/web/**`, and a single kind of file in it gets `apps/web/**/*.ts`.
+5. It checks the policy against every sample again. Where a broad override came out looser than the old config, it adds an exact one. No sampled file is checked less strictly than before by a rule pawl runs on it.
+
+The report's "Compared by effect" section counts what matched, what was kept, the overrides and the exact fixes. Rules the old config ran on files pawl doesn't run them on are left out with a note. Examples are type-aware rules inside `.astro` files, or a framework's rules in packages that don't use it.
+
+A sample stands for its folder and kind, and for its `scripts`, `tests` or similar folder when it sits in one. Review the overrides for files unlike their sample. With `--extends`, `migrate` replays the entries instead.
+
+## Adopting the standard
+
+```sh
+npx @santi020k/pawl migrate --adopt-standard
+```
+
+By default, `migrate` keeps every level of the old config that differs from pawl's. With `--adopt-standard` it keeps only what pawl would not enforce: a rule the old config ran that pawl doesn't, or a rule pawl runs with other options. Everywhere else it takes pawl's standard:
+
+- A rule both run at another level, such as `warn` against `error`, takes pawl's level.
+- A rule the old config turned off that pawl runs stays on. Its existing findings go into the baseline.
+
+Nothing the old config enforced is dropped on a file pawl runs the rule on. As in any comparison by effect, a rule pawl doesn't run on some files, such as a type-aware rule inside `.astro` files, is left out there; "Left out" in the report names those rules, so review them. The report lists the rules under "Adopted from the standard", with both levels, and names the ones that will now report findings and the ones that now run at pawl's lower level, such as `warn` where the old config had `error`. Without the flag, the stricter old level stays. The flag always compares by effect, as for a large scoped config, and doesn't work with `--extends`. The library option is `adoptStandard`.
+
+## Partial migrations
+
+Some parts of an ESLint config have no place in the policy. Migration carries everything else, lists each part it left out under "Left out" in `.pawl/migration.md`, and says what to do about it:
+
+- Parser, globals, plugin settings, `language` and processors set for some files only. Pawl sets these from what it detects and from its packs. Set `runtime`, `packs` or `technologies` if a folder needs something else.
+- Local `ignores` that have no plain glob form, such as a `!` re-inclusion. Other local ignores become exclusions after the override's files, as in `['/apps/web/**/*.js', '!/apps/web/legacy/**']`, so the skipped files keep what they had. Where that can't be written, the entry's stricter levels cover the skipped files too, and its looser levels, and options that differ from what those files had, are left out. No file ends up looser than before. Add an override for the files that should be looser. Ignores that only name code blocks inside other files, such as `**/*.md/*.ts`, need nothing: pawl lints those blocks with its own packs.
+- Formatting and import-ordering rules set for some files only. The formatter and import sorting apply one style everywhere; set `style` if the code follows another.
+- A rule set under two names in one entry, such as `no-unused-vars` and `@typescript-eslint/no-unused-vars`. Pawl has one rule for both and keeps the stricter level.
+- A rule whose level changes in an entry whose files had different options before it. The override takes the options set last; check them.
+- A `basePath` outside the project.
+
+Migration still stops before writing files for what it can't carry safely: AND-pattern arrays, patterns that differ across engines, scoped `linterOptions`, and severity-only rules that would inherit options from a pawl preset or a parent policy. The error says what needs manual attention. `--keep-config` doesn't bypass this check.
 
 ## What it writes
 
@@ -50,6 +94,8 @@ Once the shared config is gone your project needs those plugins itself. `migrate
 
 The ignore patterns of your config are carried over, from a JavaScript or a TypeScript config. A pattern pawl already skips by default is left out, also when it is repeated for each workspace, as in `packages/a/**/dist`. A path of your own, such as `apps/web/public/archive`, is kept.
 
+A list with `!` patterns keeps its order and its patterns as written, so `generated/**/*` and then `!generated/keep.js` still checks `keep.js`. ESLint looks inside no folder it skips, so a re-inclusion after `vendor/**` or `vendor/` takes nothing back and is left out. One whose folders are a glob, such as `!**/keep.js`, is kept, and `migrate` says pawl may now check files ESLint didn't.
+
 ## Onto a company policy
 
 ```sh
@@ -66,12 +112,13 @@ Parent file overrides are supported with the precedence described below. Unsuppo
 
 ## Options
 
-| Option          | Meaning                                                 |
-| --------------- | ------------------------------------------------------- |
-| `--dry-run`     | Show the plan and change nothing                        |
-| `--keep-config` | Write the policy and leave the ESLint config file alone |
-| `--extends`     | Build on a policy and carry over only what differs      |
-| `--yes`         | Do not ask before writing                               |
+| Option             | Meaning                                                                              |
+| ------------------ | ------------------------------------------------------------------------------------ |
+| `--dry-run`        | Show the plan and change nothing                                                     |
+| `--keep-config`    | Write the policy and leave the ESLint config file alone                              |
+| `--extends`        | Build on a policy and carry over only what differs                                   |
+| `--adopt-standard` | Take pawl's levels where it runs the rule too; keep only what pawl would not enforce |
+| `--yes`            | Do not ask before writing                                                            |
 
 `pawl init` does not read an ESLint config: with an `.eslintrc` it says so and points here, because migrating is the only way that file's rules reach the policy. Run `pawl migrate` first, in place of `init`.
 

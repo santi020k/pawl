@@ -1,7 +1,7 @@
 /** How a finding reads in every output: the names of its rule, its fix, and its message on one line. */
 
 import { getRule } from '../catalog/rules.ts'
-import { type Finding } from '../types.ts'
+import type { Finding } from '../types.ts'
 import { weakerTestsAdvice } from './tests.ts'
 
 /** The engine's own name for the rule, so it can be searched in that engine's docs. */

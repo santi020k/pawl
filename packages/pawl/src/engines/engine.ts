@@ -2,9 +2,9 @@ import { spawn } from 'node:child_process'
 import { accessSync, constants, existsSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { delimiter, dirname, join, resolve } from 'node:path'
-import { type Project } from '../policy/project.ts'
-import { type Toolset } from '../project/toolset.ts'
-import { type EngineName, type Finding, type SetupIssue } from '../types.ts'
+import type { Project } from '../policy/project.ts'
+import type { Toolset } from '../project/toolset.ts'
+import type { EngineName, Finding, SetupIssue } from '../types.ts'
 import { readJson } from '../utils/json.ts'
 
 /** What every engine run takes. */
@@ -54,8 +54,12 @@ export interface Engine {
   version: (root: string) => string | undefined
   /** The setup problem when the project runs the engine but has not installed it. */
   missing: SetupIssue
-  /** Compare the engine's config files with what the policy calls for. */
-  inspect: (project: Project) => EngineState
+  /**
+   * Compare the engine's config files with what the policy calls for. `runs` is false when the
+   * caller will not run the engine, as when it is missing, too old or has nothing to check: the
+   * inspection then leaves out what only a run needs, such as loading the project's TypeScript.
+   */
+  inspect: (project: Project, context?: { runs: boolean }) => EngineState
   run: (options: RunOptions) => Promise<EngineRun>
 }
 
@@ -115,6 +119,9 @@ export const runNode = (
   env?: Record<string, string>
 ): Promise<RunResult> => runProgram(process.execPath, [script, ...args], cwd, [label, ...shown].join(' '), env)
 
+/** The exit code of a Node process that aborted on Windows: 128 plus SIGABRT, as a shell reports it. */
+const NODE_ABORT_CODE = 134
+
 /**
  * Run a program and collect its output, as `runNode` does for a Node script. `command` is the
  * command as a person would type it. With `timeoutMs`, a program that is still running after that
@@ -168,11 +175,22 @@ export const runProgram = (
         clearTimeout(timer)
         notStarted(cause)
       })
-      child.on('close', (code, signal) => {
+      child.on('close', (code, exitSignal) => {
         clearTimeout(timer)
 
-        if (code === null) {
-          reject(new EngineError(`The process was terminated${signal ? ` by ${signal}` : ''}.`, { command }))
+        // Windows has no signals: there Node aborts, as when the heap runs out, with exit code 134.
+        const nodeAborted = process.platform === 'win32' && program === process.execPath && code === NODE_ABORT_CODE
+        const signal = nodeAborted ? 'SIGABRT' : exitSignal
+
+        if (code === null || signal) {
+          // What it printed before it died says why, such as Node's report that the heap ran out.
+          reject(
+            new EngineError(`The process was terminated${signal ? ` by ${signal}` : ''}.`, {
+              command,
+              ...(signal ? { signal } : {}),
+              stderr: Buffer.concat(stderr).toString('utf8')
+            })
+          )
 
           return
         }
@@ -239,13 +257,25 @@ export const runChunked = async <F>(
   const named = files ?? []
   const chunks = named.length > 0 ? chunkFiles(named) : [['.']]
   const runs: F[][] = []
+  // One run with its files, or several with a count.
+  const shownFor = (done: readonly (readonly string[])[]): string => {
+    const [only = []] = done
 
-  for (const chunk of chunks) runs.push(await run(chunk))
+    return `${shown} ${done.length === 1 ? only.join(' ') : `(${done.flat().length} files in ${done.length} runs)`}`
+  }
 
-  const [only = []] = chunks
-  const targets = chunks.length === 1 ? only.join(' ') : `(${named.length} files in ${chunks.length} runs)`
+  for (const [index, chunk] of chunks.entries()) {
+    try {
+      runs.push(await run(chunk))
+    } catch (error) {
+      // The chunks before it ran, and a fix wrote their files: the failure says so.
+      if (error instanceof EngineError && index > 0) throw ranBefore(error, [shownFor(chunks.slice(0, index))])
 
-  return { findings: runs.flat(), command: `${shown} ${targets}` }
+      throw error
+    }
+  }
+
+  return { findings: runs.flat(), command: shownFor(chunks) }
 }
 
 /** How many lines readReport tries. Each try reads the rest of the output, so they are counted. */
@@ -279,13 +309,46 @@ export const readReport = <T>(stdout: string, open: '{' | '['): T | undefined =>
 export class EngineError extends Error {
   /** The command that failed, as a person would type it. */
   readonly command: string
+  /** The signal that stopped the process, when one did, such as `SIGABRT`. */
+  readonly signal: string | undefined
+  /** What the process wrote to stderr before a signal stopped it. */
+  readonly stderr: string | undefined
+  /**
+   * The runs of the same engine that ended before this one failed, as a person would type them:
+   * the earlier chunks of a long file list. A fix has written their files.
+   */
+  readonly ran: readonly string[]
 
-  constructor(message: string, { command, cause }: { command: string; cause?: unknown }) {
+  constructor(
+    message: string,
+    {
+      command,
+      cause,
+      signal,
+      stderr,
+      ran = []
+    }: { command: string; cause?: unknown; signal?: string; stderr?: string; ran?: readonly string[] }
+  ) {
     super(message, cause === undefined ? undefined : { cause })
     this.name = 'EngineError'
     this.command = command
+    this.signal = signal
+    this.stderr = stderr
+    this.ran = ran
   }
 }
+
+/** The same failure, with the runs that ended before it added in front of the ones it names. */
+export const ranBefore = (error: EngineError, ran: readonly string[]): EngineError =>
+  ran.length === 0
+    ? error
+    : new EngineError(error.message, {
+        command: error.command,
+        cause: error.cause,
+        ...(error.signal === undefined ? {} : { signal: error.signal }),
+        ...(error.stderr === undefined ? {} : { stderr: error.stderr }),
+        ran: [...ran, ...error.ran]
+      })
 
 /**
  * An engine's JSON report, or an EngineError that says why there is none. `valid` checks the

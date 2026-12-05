@@ -1,9 +1,9 @@
 /** Detect incompatible import-sort owners before any engine is allowed to write. */
 import { join } from 'node:path'
-import { type Project } from '../../policy/project.ts'
+import type { Project } from '../../policy/project.ts'
 import { BIOME_CONFIG_FILES, firstExisting } from '../../project/config-files.ts'
 import { makeIgnore } from '../../project/ignores.ts'
-import { type SetupIssue } from '../../types.ts'
+import type { SetupIssue } from '../../types.ts'
 import { isRecord, readJsonc } from '../../utils/json.ts'
 import { importFromProject } from './load.ts'
 

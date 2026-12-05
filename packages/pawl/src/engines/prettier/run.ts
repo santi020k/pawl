@@ -1,8 +1,17 @@
 import { listFiles } from '../../project/files.ts'
-import { makeIgnore, toEslintIgnores } from '../../project/ignores.ts'
-import { type Finding } from '../../types.ts'
+import { makeIgnore, skippedFolders, toEslintIgnores } from '../../project/ignores.ts'
+import type { Finding } from '../../types.ts'
 import { toPosix } from '../../utils/fs.ts'
-import { binVersion, EngineError, type EngineRun, type RunOptions, resolveBin, runChunked, runNode } from '../engine.ts'
+import {
+  binVersion,
+  EngineError,
+  type EngineRun,
+  type RunOptions,
+  ranBefore,
+  resolveBin,
+  runChunked,
+  runNode
+} from '../engine.ts'
 
 const BIN = { packageName: 'prettier', bin: 'prettier', fallback: 'bin/prettier.cjs' }
 
@@ -148,7 +157,12 @@ const runWith =
  * the files or folders the run is for. Prettier is given them by name, in a run without those
  * patterns, so a file pawl checks is never left out.
  */
-const takenBack = (root: string, ignore: readonly string[], targets: readonly string[] | undefined): string[] => {
+const takenBack = (
+  root: string,
+  ignore: readonly string[],
+  targets: readonly string[] | undefined,
+  gitignore: boolean
+): string[] => {
   if (!ignore.some(pattern => pattern.startsWith('!'))) return []
 
   const skippedByPrettier = makeIgnore(ignore.filter(pattern => !pattern.startsWith('!')))
@@ -157,7 +171,10 @@ const takenBack = (root: string, ignore: readonly string[], targets: readonly st
   const within = (file: string): boolean =>
     named.length === 0 || named.some(target => target === '.' || file === target || file.startsWith(`${target}/`))
 
-  return listFiles(root).filter(file => within(file) && skippedByPrettier(file) && !skippedByPawl(file))
+  // Without the .gitignore, as the check lists them: what git ignores too, in every folder a `!` reaches.
+  const listed = gitignore ? listFiles(root) : listFiles(root, { gitignored: true, skip: skippedFolders(ignore) })
+
+  return listed.filter(file => within(file) && skippedByPrettier(file) && !skippedByPawl(file))
 }
 
 /** Run the project's Prettier. Each file it would change is one formatting finding. */
@@ -185,7 +202,7 @@ export const runPrettier = async ({
     // .gitignore names the other file alone.
     ...(gitignore ? [] : ['--ignore-path', '.prettierignore'])
   ]
-  const back = takenBack(root, ignore, files)
+  const back = takenBack(root, ignore, files, gitignore)
   const main = await runChunked(
     files,
     `prettier ${mode}`,
@@ -194,7 +211,14 @@ export const runPrettier = async ({
 
   if (back.length === 0) return main
 
-  const again = await runChunked(back, `prettier ${mode}`, runWith(root, bin, mode, quiet, write))
+  let again: { findings: Finding[]; command: string }
+
+  try {
+    again = await runChunked(back, `prettier ${mode}`, runWith(root, bin, mode, quiet, write))
+  } catch (error) {
+    // The main run ended, and with --write its files are written: the failure says so.
+    throw error instanceof EngineError ? ranBefore(error, [main.command]) : error
+  }
 
   return { findings: [...main.findings, ...again.findings], command: main.command }
 }

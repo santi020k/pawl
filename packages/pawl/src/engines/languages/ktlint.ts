@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { type Finding } from '../../types.ts'
+import type { Finding } from '../../types.ts'
 import { chunkFiles, EngineError, findOnPath, readReport } from '../engine.ts'
 import {
   asArgument,

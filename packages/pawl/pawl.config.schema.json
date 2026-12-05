@@ -111,6 +111,26 @@
         "type": "object"
       }
     },
+    "globals": {
+      "description": "Global variables the code may use that no runtime defines: a list of names, which are read-only, or names mapped to \"readonly\" or \"writable\".",
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "enum": ["readonly", "writable"]
+          }
+        }
+      ]
+    },
     "overrides": {
       "type": "array",
       "description": "Rule levels and options for some files only. Later entries win.",
@@ -147,6 +167,26 @@
             "additionalProperties": {
               "type": "object"
             }
+          },
+          "globals": {
+            "description": "Global variables the code may use that no runtime defines: a list of names, which are read-only, or names mapped to \"readonly\" or \"writable\".",
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "uniqueItems": true
+              },
+              {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string",
+                  "enum": ["readonly", "writable"]
+                }
+              }
+            ]
           }
         }
       }

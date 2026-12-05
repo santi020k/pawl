@@ -164,6 +164,7 @@ describe('the rows of the doctor', () => {
       compatibility: [{ name: 'node', wanted: '>=22.18.0', installed: '22.0.0', ok: false }],
       languages: [],
       suggestedPacks: [],
+      inactivePacks: [],
       guards: [],
       guardsImportsOnly: false,
       limitations: [],

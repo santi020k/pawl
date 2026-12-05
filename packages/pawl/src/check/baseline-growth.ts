@@ -5,7 +5,7 @@
  * that branch, and fails when it allows more, unless a person accepted that with a commit trailer.
  */
 
-import { type Finding } from '../types.ts'
+import type { Finding } from '../types.ts'
 import { plural } from '../utils/text.ts'
 import { BASELINE_FILE, type Baseline } from './baseline.ts'
 

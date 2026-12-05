@@ -6,8 +6,8 @@ import { canonicalName, getRule, isGated, notFor, scopedRule, type Technology } 
 import { extraGlobals, ownGlobals, RUNTIME_GLOBALS } from '../../catalog/runtimes.ts'
 import { effectiveRules, overrideRules } from '../../policy/levels.ts'
 import { findProjectRoot } from '../../policy/load.ts'
-import { loadProject } from '../../policy/project.ts'
-import { testRunnerFiles } from '../../policy/test-runners.ts'
+import { loadProject, type Project } from '../../policy/project.ts'
+import { testRunnerExclusions, testRunnerFiles } from '../../policy/test-runners.ts'
 import { ESLINT_CONFIG_FILES, OXLINT_CONFIG_FILES, PAWL_CONFIG_FILES } from '../../project/config-files.ts'
 import { allTechnologies, packageTechnologies, technologies as repoTechnologies } from '../../project/detect.ts'
 import {
@@ -16,13 +16,16 @@ import {
   literalBrackets,
   makeIgnore,
   orderedEngineScopes,
+  projectSkippedFolders,
   toEngineGlob,
   toEslintIgnores
 } from '../../project/ignores.ts'
-import { type Policy, type Runtime } from '../../types.ts'
+import type { Policy, Runtime } from '../../types.ts'
 import { isRecord } from '../../utils/json.ts'
 import { toList } from '../../utils/list.ts'
+import { installedVersion } from '../../utils/semver.ts'
 import { oxlintCovers, tsgolintInstalled } from '../oxlint/config.ts'
+import { outsideTsconfig, splitDefaultProject } from './default-project.ts'
 import {
   follow,
   importFromProject,
@@ -140,6 +143,8 @@ export interface EslintPlanOptions extends EslintIntegrationOptions {
   packages?: Record<string, PackageScope>
   /** The dependencies of the root package.json. A pack the root needs is repo-wide. */
   rootDependencies?: readonly string[]
+  /** Patterns for the test files that import `node:test`. Vitest's and Jest's rules leave them alone. */
+  nodeTestFiles?: readonly string[]
 }
 
 /** What one package of a monorepo uses beyond the rest of the repo. */
@@ -168,8 +173,11 @@ const within = (files: readonly unknown[], dir: string, dirs: readonly string[] 
   })
 
 /**
- * The packages a pack is for, when only some packages of a monorepo depend on what it is for.
- * Undefined means the whole repo: the policy named it, the root depends on it, or it has its own files.
+ * The packages a pack is for, when only some packages of a monorepo depend on what it is for. That
+ * holds for a pack the policy names too: naming `next` switches the pack on, it does not make Next's
+ * rules judge a React library beside the app. Undefined means the whole repo: the pack switched on
+ * because ESLint is the linter, the root depends on it, no package does, the integration gave it its
+ * own files, or its preset brings its own.
  */
 const packDirs = (
   pack: Pack,
@@ -178,7 +186,9 @@ const packDirs = (
 ): string[] | undefined => {
   const packages = Object.entries(options.packages ?? {})
 
-  if (reason !== 'suggested' || pack.spread || packages.length === 0) return undefined
+  if (reason === 'auto' || pack.spread || packages.length === 0) return undefined
+
+  if (options.packFiles?.[pack.name]) return undefined
 
   if (pack.when.some(name => (options.rootDependencies ?? []).includes(name))) return undefined
 
@@ -262,8 +272,11 @@ const splitRule = (name: string): string | undefined => {
 const entryFor = (packs: readonly string[], pack: Pack): string | undefined =>
   packs.find(entry => entry === pack.name || entry.startsWith(`${pack.name}/`))
 
+/** What decides whether a pack is wanted. */
+type Activation = Pick<EslintPlanOptions, 'policy' | 'biomeActive' | 'oxlintActive' | 'typescript' | 'dependencies'>
+
 /** A pack is wanted when the policy names it, the project depends on what it is for, or ESLint is the linter. */
-const wants = (pack: Pack, options: EslintPlanOptions): 'named' | 'auto' | 'suggested' | undefined => {
+const wants = (pack: Pack, options: Activation): 'named' | 'auto' | 'suggested' | undefined => {
   if (entryFor(options.policy.packs, pack)) return 'named'
 
   const eslintLints = !options.biomeActive && options.oxlintActive !== true
@@ -301,6 +314,8 @@ interface Build {
   packRules: Map<string, Rules>
   packBlocks: PackBlock[]
   needsTypes: boolean
+  /** Root config files no tsconfig includes past the default project's limit, or pawl could not place: linted untyped. */
+  untypedRootConfigs: string[]
   coveredByBiome: string[]
   notEnforced: EslintPlan['notEnforced']
   activePacks: string[]
@@ -517,6 +532,9 @@ const applyGuards = ({ options, coreRules, coveredByBiome }: Build): void => {
   if (syntax) coreRules[SYNTAX_RULE] = [syntax.level, ...syntax.options]
 }
 
+/** A bare level that switches a rule on, with no options of its own. */
+const isOnLevel = (value: RuleValue): boolean => value === 'warn' || value === 'error' || value === 1 || value === 2
+
 /** Options the policy sets for rules whose level comes from a pack or a preset. */
 const applyOptions = ({ options, coreRules, pluginRules, tsRules, packRules }: Build): void => {
   const { policy } = options
@@ -532,7 +550,34 @@ const applyOptions = ({ options, coreRules, pluginRules, tsRules, packRules }: B
 
       if (current !== undefined && severity !== 'off' && severity !== 0) rules[name] = [severity, ...ruleOptions]
     }
+
+    // A rule a pack's preset turns on, at a level only, takes the standard's options for it: the
+    // typescript pack's prefer-nullish-coalescing keeps the standard's ignorePrimitives.
+    for (const [name, current] of Object.entries(rules)) {
+      const standard = getRule(name)?.options?.eslint
+
+      if (standard && getRule(name)?.name === name && !(name in remainingOptions) && isOnLevel(current))
+        rules[name] = [current, ...standard]
+    }
   }
+}
+
+/**
+ * Each item once, at its last place. In a list where the last match decides, as ignores with `!`
+ * patterns are, the earlier copies of an item never decide, so dropping them changes nothing.
+ */
+const lastOfEach = (items: readonly string[]): string[] => {
+  const seen = new Set<string>()
+  const kept: string[] = []
+
+  for (const item of items.toReversed()) {
+    if (seen.has(item)) continue
+
+    seen.add(item)
+    kept.push(item)
+  }
+
+  return kept.toReversed()
 }
 
 /** The ignores, the base block for scripts and the TypeScript block. */
@@ -541,15 +586,13 @@ const baseConfigs = async (build: Build): Promise<FlatConfig[]> => {
   const { root, policy, typescript } = options
 
   // The defaults, the root .gitignore and the policy's own patterns, in that order, as pawl reads them.
-  const ignores = [
-    ...new Set([
-      ...ALWAYS_IGNORED.map(dir => `**/${dir}/**`),
-      ...allIgnores(root, policy, options.ignores).flatMap(toEslintIgnores)
-    ])
-  ]
+  // The last pattern that matches decides, so a repeated one keeps only its latest place.
+  const patterns = lastOfEach(allIgnores(root, policy, options.ignores))
+  const ignores = lastOfEach([...ALWAYS_IGNORED.map(dir => `**/${dir}/**`), ...patterns.flatMap(toEslintIgnores)])
   const config: FlatConfig[] = [{ name: 'pawl/ignores', ignores }]
   const tseslint = ts.module
-  const globals = await globalsFor(root, options.runtimes ?? ['node', 'browser'])
+  // The policy's own globals, such as a host application's API, go beside the runtimes'.
+  const globals = { ...(await globalsFor(root, options.runtimes ?? ['node', 'browser'])), ...policy.globals }
   const otherPlugins = Object.fromEntries(
     [...plugins].flatMap(([prefix, loaded]) => (prefix !== TS_PREFIX && loaded.module ? [[prefix, loaded.module]] : []))
   )
@@ -569,12 +612,20 @@ const baseConfigs = async (build: Build): Promise<FlatConfig[]> => {
   })
 
   if (tseslint) {
+    // Root config files no tsconfig includes go to typescript-eslint's default project, up to its
+    // limit. The ones ESLint ignores take no place; the ones pawl cannot place are linted untyped.
+    const { allow, untyped, undecided } = build.needsTypes
+      ? splitDefaultProject(await outsideTsconfig(root, options.pluginRoots), makeIgnore(patterns))
+      : { allow: [], untyped: [], undecided: [] }
+    const projectService = allow.length > 0 ? { allowDefaultProject: allow } : true
+
+    build.untypedRootConfigs = [...untyped, ...undecided]
     config.push({
       name: 'pawl/typescript',
       files: TS_FILES,
       languageOptions: {
         ...(tseslint.parser ? { parser: tseslint.parser } : {}),
-        parserOptions: build.needsTypes ? { projectService: true, tsconfigRootDir: root } : {}
+        parserOptions: build.needsTypes ? { projectService, tsconfigRootDir: root } : {}
       },
       plugins: { [TS_PREFIX]: tseslint.plugin },
       rules: tsRules
@@ -894,6 +945,15 @@ const overrideConfigs = async (build: Build): Promise<FlatConfig[]> => {
     for (const [part, { files, excluded }] of orderedEngineScopes(override.files).entries()) {
       const suffix = part === 0 ? '' : `/${part}`
       const ignores = excluded.length > 0 ? { ignores: excluded } : {}
+      // ESLint adds these to the globals of the blocks before, for the files of the override.
+      if (Object.keys(override.globals).length > 0) {
+        config.push({
+          name: `pawl/override/${index}${suffix}/globals`,
+          files,
+          ...ignores,
+          languageOptions: { globals: { ...override.globals } }
+        })
+      }
       if (Object.keys(rules).length > 0) {
         config.push({
           name: `pawl/override/${index}${suffix}`,
@@ -1003,9 +1063,14 @@ const PROCESSOR_FILES = ['**/?*.astro/**', '**/?*.md/**', '**/?*.mdx/**']
  * often leaves them out, as Vite's and Svelte's templates do, and typescript-eslint's project service
  * cannot parse a file no tsconfig includes, so they are linted without a TypeScript program.
  */
-const TOOL_CONFIG_FILES = [...PAWL_CONFIG_FILES, ...ESLINT_CONFIG_FILES, ...OXLINT_CONFIG_FILES]
-  .filter(name => /\.[cm]?ts$/.test(name))
-  .map(name => `**/${name}`)
+const TOOL_CONFIG_NAMES = [...PAWL_CONFIG_FILES, ...ESLINT_CONFIG_FILES, ...OXLINT_CONFIG_FILES].filter(name =>
+  /\.[cm]?ts$/.test(name)
+)
+
+const TOOL_CONFIG_FILES = TOOL_CONFIG_NAMES.map(name => `**/${name}`)
+
+/** True when ESLint lints a file without type information, as one of the tool config files above. */
+export const isUntypedToolConfig = (file: string): boolean => TOOL_CONFIG_NAMES.includes(file.split('/').at(-1) ?? '')
 
 /** Only a path below a non-script host filename may opt out of project-aware linting. */
 const processorPattern = (pattern: string): { files: string; host: string } => {
@@ -1029,15 +1094,33 @@ const processorPattern = (pattern: string): { files: string; host: string } => {
   return { files: parts.join('/'), host: parts.slice(0, host + 1).join('/') }
 }
 
-/** Reject real host-shaped directories, including ignored or empty ones that could gain physical source later. */
-const processorFiles = (root: string, extra: readonly string[]): string[] => {
+/** The most folders the processor scope check walks: a safety net for a tree pawl does not skip. */
+const PROCESSOR_WALK_LIMIT = 10_000
+
+/**
+ * A test for a folder pawl skips, so the processor scope check does not walk it: one the defaults,
+ * the root .gitignore or the policy ignores, as ESLint's config does (see `projectSkippedFolders`).
+ */
+const skippedFolder = (options: EslintPlanOptions): ((dir: string) => boolean) =>
+  projectSkippedFolders(options.root, options.policy, options.ignores)
+
+/**
+ * Reject real host-shaped directories, including ignored or empty ones that could gain physical
+ * source later. The walk does not go into a folder pawl skips, which can hold tens of thousands of
+ * others, such as build output or agent worktrees; the folder itself is still checked.
+ */
+const processorFiles = (
+  root: string,
+  extra: readonly string[],
+  skipped: (dir: string) => boolean = () => false
+): string[] => {
   const patterns = [...PROCESSOR_FILES, ...extra].map(processorPattern)
   const matchesHost = patterns.map(({ host }) => makeIgnore([host]))
   const visited = new Set<string>()
   let scanned = 0
   const realRoot = realpathSync(root)
   const walk = (dir: string, relative: string, depth = 0): void => {
-    if (depth > 64 || scanned++ >= 10_000)
+    if (depth > 64 || scanned++ >= PROCESSOR_WALK_LIMIT)
       throw new Error(
         'Cannot verify processor output scopes within the directory scan limit. Narrow the project root before enabling this integration.'
       )
@@ -1060,7 +1143,8 @@ const processorFiles = (root: string, extra: readonly string[]): string[] => {
         throw new Error(
           `Processor output scope collides with physical directory "${child}". Rename the directory or remove the ambiguous untypedFiles scope; physical source must retain type-aware rules.`
         )
-      walk(path, child, depth + 1)
+      // ESLint lints nothing in a folder pawl skips, so nothing below it can take a processor's scope.
+      if (!skipped(child)) walk(path, child, depth + 1)
     }
     visited.delete(real)
   }
@@ -1082,9 +1166,15 @@ const needsTypeInformation = (name: string, plugins: Readonly<Record<string, unk
 }
 
 /** Keep the host parser, but never attach a TypeScript project to processor fragments. */
-const integrateConfig = (config: FlatConfig[], options: EslintPlanOptions, plan: EslintPlan): FlatConfig[] => {
-  const virtual = processorFiles(options.root, options.untypedFiles ?? [])
-  const untyped = [...virtual, ...TOOL_CONFIG_FILES]
+const integrateConfig = (
+  config: FlatConfig[],
+  options: EslintPlanOptions,
+  plan: EslintPlan,
+  rootConfigs: readonly string[] = []
+): FlatConfig[] => {
+  const virtual = processorFiles(options.root, options.untypedFiles ?? [], skippedFolder(options))
+  const toolConfigs = [...TOOL_CONFIG_FILES, ...rootConfigs]
+  const untyped = [...virtual, ...toolConfigs]
   const all = [...config, ...configBlocks(options.baseConfig ?? [])]
   const plugins: Record<string, unknown> = Object.assign(
     {},
@@ -1134,7 +1224,7 @@ const integrateConfig = (config: FlatConfig[], options: EslintPlanOptions, plan:
       },
       {
         name: 'pawl/tool-configs',
-        files: TOOL_CONFIG_FILES,
+        files: toolConfigs,
         languageOptions: { parserOptions: { project: null, projectService: false } },
         rules: typeRules
       }
@@ -1238,22 +1328,35 @@ const integrateConfig = (config: FlatConfig[], options: EslintPlanOptions, plan:
   return result
 }
 
-const scopeRunnerRules = (config: FlatConfig[], policy: Policy): FlatConfig[] =>
+/**
+ * A test runner's rules keep to its files: those the policy's `testRunners` gives it, or, for Vitest
+ * and Jest when the policy gives them none, every file but the node:test suites. A policy override
+ * keeps the files it names, so a rule it turns on for a node:test file stays on there.
+ */
+const scopeRunnerRules = (config: FlatConfig[], options: EslintPlanOptions): FlatConfig[] =>
   config.flatMap(block => {
     if (!isRecord(block.rules)) return [block]
+    const { policy, nodeTestFiles = [] } = options
+    const override = typeof block.name === 'string' && block.name.startsWith('pawl/override/')
     const kept = { ...block.rules }
     const scoped: FlatConfig[] = []
     for (const [name, value] of Object.entries(block.rules)) {
       const patterns = testRunnerFiles(policy, name)
-      if (!patterns) continue
+      const excluded = patterns || override ? [] : testRunnerExclusions(policy, name, nodeTestFiles)
+      if (!patterns && excluded.length === 0) continue
       delete kept[name]
       const files = Array.isArray(block.files) ? block.files : SCRIPT_FILES
       scoped.push({
         ...block,
         name: `${typeof block.name === 'string' ? block.name : 'pawl/shared'}/runner/${name}`,
-        files: files.flatMap(file =>
-          patterns.map(pattern => [...(Array.isArray(file) ? file : [file]), toEngineGlob(pattern)])
-        ),
+        files: patterns
+          ? files.flatMap(file =>
+              patterns.map(pattern => [...(Array.isArray(file) ? file : [file]), toEngineGlob(pattern)])
+            )
+          : files,
+        ...(excluded.length > 0
+          ? { ignores: [...(Array.isArray(block.ignores) ? block.ignores : []), ...excluded.map(toEngineGlob)] }
+          : {}),
         rules: { [name]: value }
       })
     }
@@ -1304,6 +1407,7 @@ export const eslintPlan = async (given: EslintPlanOptions): Promise<EslintPlan> 
     packRules: new Map(),
     packBlocks: [],
     needsTypes: false,
+    untypedRootConfigs: [],
     coveredByBiome: [],
     notEnforced: [],
     activePacks: [],
@@ -1325,7 +1429,7 @@ export const eslintPlan = async (given: EslintPlanOptions): Promise<EslintPlan> 
 
   const plan = { config, coveredByBiome, notEnforced, activePacks, availablePacks }
 
-  plan.config = scopeRunnerRules(integrateConfig(config, options, plan), options.policy)
+  plan.config = scopeRunnerRules(integrateConfig(config, options, plan, build.untypedRootConfigs), options)
   validateSuppliedRules(plan.config, options, plan)
 
   return plan
@@ -1342,6 +1446,53 @@ export interface EslintOptions extends EslintIntegrationOptions {
   pluginRoots?: readonly string[]
   /** Actual plugin objects registered under explicit ESLint namespaces. */
   plugins?: Readonly<Record<string, unknown>>
+}
+
+/**
+ * True when the ESLint plan for a project turns on type information, as `eslintPlan` does: a pack
+ * that reads types is on, as the typescript pack is when the policy names it or ESLint is the
+ * linter of a TypeScript project, or the policy gives ESLint a typescript-eslint rule that reads
+ * types, such as `@typescript-eslint/no-floating-promises`, which no fast linter covers. A pack is
+ * on as the plan decides (see `wants`), so a dependency that suggests a type-aware pack, with its
+ * plugin installed, counts too. Without loading a plugin, so an engine can ask while it inspects.
+ */
+export const planNeedsTypes = ({ root, policy, detection, tools }: Project): boolean => {
+  const biomeActive = tools.linter === 'biome'
+  const oxlintActive = tools.linter === 'oxlint'
+  const activation: Activation = {
+    policy,
+    biomeActive,
+    oxlintActive,
+    typescript: detection.typescript,
+    dependencies: detection.dependencies
+  }
+  // A type-aware pack switches on as `loadPacks` decides: named or for the linter, or suggested by a
+  // dependency, as Stencil's is by @stencil/core, when its plugin is installed.
+  const packReadsTypes = PACKS.some(pack => {
+    if (pack.typeAware !== true) return false
+
+    const reason = wants(pack, activation)
+
+    return reason === 'suggested' ? installedVersion(root, pack.plugin) !== undefined : reason !== undefined
+  })
+
+  if (packReadsTypes) return true
+  const oxlintTypeAware = oxlintActive && tsgolintInstalled(root)
+
+  return [
+    ...effectiveRules(policy, { typescript: detection.typescript, technologies: allTechnologies(detection) })
+  ].some(([name, level]) => {
+    const def = getRule(name)
+
+    if (level === 'off' || notFor(name, 'eslint') || def?.typeAware !== true) return false
+    // A fast linter runs it, as placeRules leaves it to Biome or Oxlint.
+    if ((biomeActive && def.biome !== undefined) || (oxlintActive && oxlintCovers(def.name, oxlintTypeAware)))
+      return false
+    // Where Biome lints, ESLint takes such a rule only when the policy names it.
+    if (biomeActive && policy.rules[name] === undefined) return false
+
+    return splitRule(scopedRule(name, 'eslint') ?? name) === TS_PREFIX
+  })
 }
 
 /** The plan for a project as it stands on disk. */
@@ -1374,6 +1525,8 @@ export const eslintPlanFor = async (
       ])
     ),
     rootDependencies: detection.rootDependencies,
+    // Each a path, not a glob: anchored at the root, its brackets matched as they are.
+    nodeTestFiles: detection.nodeTests.map(file => `./${literalBrackets(file)}`),
     dependencies: detection.dependencies,
     runtimes: detection.runtimes,
     ignores: detection.ignores

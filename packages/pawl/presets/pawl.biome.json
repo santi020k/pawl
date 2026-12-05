@@ -92,9 +92,11 @@
         "noUselessReturn": "warn",
         "noUselessStringConcat": "warn",
         "noUselessTernary": "warn",
-        "noUselessUndefined": "warn",
+        "noUselessUndefined": {
+          "level": "warn",
+          "fix": "none"
+        },
         "noUselessUndefinedInitialization": "warn",
-        "noVoid": "warn",
         "useArrayFind": "warn",
         "useArraySome": "warn",
         "useArrowFunction": "warn",
@@ -153,7 +155,10 @@
         "noCommonJs": "warn",
         "noInferrableTypes": "warn",
         "noNamespace": "error",
-        "noNegationElse": "warn",
+        "noNegationElse": {
+          "level": "warn",
+          "fix": "none"
+        },
         "noNestedTernary": "warn",
         "noNonNullAssertion": "warn",
         "noParameterAssign": "warn",
@@ -181,7 +186,7 @@
         "useImportType": {
           "level": "warn",
           "options": {
-            "style": "inlineType"
+            "style": "auto"
           }
         },
         "useNumberNamespace": "warn",

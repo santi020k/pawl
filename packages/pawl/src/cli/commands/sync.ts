@@ -4,7 +4,7 @@ import { EXIT_OK } from '../../check/result.ts'
 import { formatWritten } from '../../setup/init.ts'
 import { describeActions } from '../../setup/plan.ts'
 import { planSync } from '../../setup/sync.ts'
-import { type Flags } from '../args.ts'
+import type { Flags } from '../args.ts'
 import { terminal } from '../audience.ts'
 import { endDryRun, out } from '../io.ts'
 

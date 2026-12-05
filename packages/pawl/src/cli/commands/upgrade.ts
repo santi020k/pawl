@@ -2,7 +2,7 @@
 
 import { EXIT_OK, EXIT_SETUP } from '../../check/result.ts'
 import { planUpgrade } from '../../setup/upgrade.ts'
-import { type Flags } from '../args.ts'
+import type { Flags } from '../args.ts'
 import { terminal } from '../audience.ts'
 import { endDryRun, installQuietly, out, printNotes, runInstall, tail } from '../io.ts'
 import { spinner } from '../ui.ts'

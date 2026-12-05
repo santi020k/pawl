@@ -1,5 +1,5 @@
 /** Each doc page as Markdown at its URL plus ".md", such as /guide/getting-started.md, for coding agents. */
-import { type APIRoute, type GetStaticPaths, type InferGetStaticPropsType } from 'astro'
+import type { APIRoute, GetStaticPaths, InferGetStaticPropsType } from 'astro'
 
 import { docs, pageMarkdown, textResponse } from './_llms.ts'
 

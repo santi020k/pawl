@@ -1,7 +1,7 @@
 /** The files and settings pawl writes into a project, as text it can compare and update. */
 
-import { type PackageManager } from '../project/detect.ts'
-import { type PolicyInput } from '../types.ts'
+import type { PackageManager } from '../project/detect.ts'
+import type { PolicyInput } from '../types.ts'
 import { isRecord, type JsonRecord } from '../utils/json.ts'
 import { PACKAGE_NAME } from '../version.ts'
 

@@ -1,8 +1,9 @@
-import { existsSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { scopedName } from '../../catalog/rules.ts'
 import { projectPath } from '../../project/files.ts'
-import { type Finding } from '../../types.ts'
+import type { Finding } from '../../types.ts'
 import { ancestors, toPosix } from '../../utils/fs.ts'
 import { isRecord } from '../../utils/json.ts'
 import {
@@ -38,6 +39,23 @@ interface OxlintDiagnostic {
 const TSCONFIG_ERROR = 'typescript(tsconfig-error)'
 
 /**
+ * The program Oxlint starts for tsgolint. The package's bin is a Node launcher for the binary of
+ * the platform, and Windows cannot start a script, so name that binary, found the way the launcher
+ * finds it. The launcher stays when the binary is not where it looks.
+ */
+export const tsgolintProgram = (entry: string): string => {
+  const binary = `@oxlint-tsgolint/${process.platform}-${process.arch}/tsgolint${process.platform === 'win32' ? '.exe' : ''}`
+
+  try {
+    // From the launcher's real folder, as Node resolves it: package managers link packages in.
+    return createRequire(realpathSync(entry)).resolve(binary)
+  } catch {
+    // Not installed, not exported or not readable: the launcher still runs where scripts can.
+    return entry
+  }
+}
+
+/**
  * Where to tell Oxlint to find tsgolint, or undefined when it finds it itself. Oxlint looks for
  * node_modules/.bin/tsgolint from the project up, and only there, so a copy it cannot see, as in
  * a layout without a .bin folder, has to be named.
@@ -49,7 +67,7 @@ const tsgolintEnv = (root: string): Record<string, string> | undefined => {
 
   if (ancestors(root).some(dir => existsSync(join(dir, 'node_modules/.bin/tsgolint')))) return undefined
 
-  return { OXLINT_TSGOLINT_PATH: bin }
+  return { OXLINT_TSGOLINT_PATH: tsgolintProgram(bin) }
 }
 
 /** Oxlint's rule name as it appears in a config: core rules bare, the rest as plugin/rule. */

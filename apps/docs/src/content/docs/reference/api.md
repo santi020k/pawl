@@ -1,14 +1,19 @@
 ---
 
 title: API
-description: "The @santi020k/pawl API: definePolicy and the eslint() config for config files, and everything else the CLI does, exported for tools that build on pawl."
+description: "The @santi020k/pawl API: definePolicy and eslint() for config files, the policy helpers, check and the JSON report, and the internal entry the CLI is built from."
 head: [{ tag: title, content: "API reference: @santi020k/pawl exports | pawl" }]
 ---
 
-Everything the CLI does is exported, so other tools can build on it. The package is ESM and has no dependencies.
+The package has two entries. It is ESM and has no dependencies.
+
+- `@santi020k/pawl` is what config files, policy packages and tools that run pawl use. Semantic versioning covers it: from 1.0, only a major release changes or removes one of its exports. See [Versioning and support](/reference/versioning/).
+- `@santi020k/pawl/internal` is what the CLI is built from. Any release may change it, a patch included.
+
+The generated [`api.md`](https://github.com/santi020k/pawl/blob/main/packages/pawl/api.md) lists every export of the stable entry with its declaration, and the names of the internal one. No name is exported from both.
 
 :::caution[Before 1.0]
-Until 1.0, a minor release may change the API; the [changelog](/changelog/) says what changed. The source of truth is [`src/index.ts`](https://github.com/santi020k/pawl/blob/main/packages/pawl/src/index.ts).
+Until 1.0, a minor release may change the stable entry too; the [changelog](/changelog/) says what changed.
 :::
 
 ## In config files
@@ -29,40 +34,55 @@ export default eslint({ root: import.meta.dirname })
 
 ## Exports
 
-| Area      | Exports                                                                                                                                              |
-| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Check     | `check`, `exitCode`, `EXIT_OK`, `EXIT_FINDINGS`, `EXIT_SETUP`                                                                                        |
-| Project   | `loadProject`, `toolset`, `findProjectRoot`, `analyzeLintTraversal`, `analyzeTaskReachability`                                                       |
-| Setup     | `planInit`, `planAdd`, `planSync`, `applyPlan`, `recordBaseline`, `formatWritten`                                                                    |
-| Migrate   | `planMigrate`, `describeMigration`, `MIGRATION_REPORT`                                                                                               |
-| Detect    | `detect`, `describe`, `technologies`, `allTechnologies`, `packageTechnologies`, `needsEslint`, `filePacks`, `DETECTABLE`                             |
-| Policy    | `definePolicy`, `loadPolicy`, `resolvePolicy`, `mergeLayers`, `effectiveRules`, `defaultPolicy`, `DEFAULT_STYLE`, `POLICY_KEYS`, `POLICY_SCHEMA`     |
-| Rules     | `RULES`, `getRule`, `findRule`, `canonicalName`, `GATED_TAGS`, `RUNTIMES`, `explainRule`                                                             |
-| Packs     | `PACKS`, `getPack`, `suggestedPacks`                                                                                                                 |
-| Ignores   | `ALWAYS_IGNORED`, `DEFAULT_IGNORES`                                                                                                                  |
-| Baseline  | `createBaseline`, `readBaseline`, `applyBaseline`, `scanSuppressions`, `BASELINE_FILE`                                                               |
-| Output    | `format`, `formatPretty`, `formatAgent`, `formatEditor`, `formatGithub`, `formatSarif`, `formatJson`, `CHECK_REPORT_VERSION`, `readCheckReport`      |
-| Biome     | `biomeConfig`, `biomeProjectConfig`, `biomePackageConfig`, `biomeTechConfig`, `biomeTechPreset`, `checkBiomeConfig`, `BIOME_PRESET`, `BIOME_VERSION` |
-| ESLint    | `eslint`, `eslintPlan`, `eslintPlanFor`                                                                                                              |
-| Oxlint    | `oxlintConfig`, `oxlintCovers`, `checkOxlintConfig`, `OXLINT_RULES`, `OXLINT_VERSION`                                                                |
-| Prettier  | `prettierConfig`, `checkPrettierConfig`                                                                                                              |
-| Languages | `checkLanguages`, `LANGUAGES`, `LANGUAGE_INFO`                                                                                                       |
-| Doctor    | `doctor`, `formatDoctor`, `satisfies`                                                                                                                |
-| Version   | `VERSION`                                                                                                                                            |
+| Area        | Exports                                                                                         |
+| ----------- | ----------------------------------------------------------------------------------------------- |
+| Policy      | `definePolicy`, `defaultPolicy`, `loadPolicy`, `resolvePolicy`, `mergeLayers`, `effectiveRules` |
+| ESLint      | `eslint`, `eslintPlan`, `eslintPlanFor`                                                         |
+| Rules       | `RULES`, `getRule`, `findRule`, `canonicalName`, `GATED_TAGS`                                   |
+| Check       | `check`, `exitCode`, `EXIT_OK`, `EXIT_FINDINGS`, `EXIT_SETUP`                                   |
+| JSON report | `formatJson`, `readCheckReport`, `CHECK_REPORT_VERSION`                                         |
+| Format      | `formatFile`, `formatFiles`                                                                     |
+| Version     | `VERSION`                                                                                       |
 
-Every setup command works the same way: a `plan*` function reads the disk and returns a plan of `SetupAction`s and notes, and `applyPlan` writes them.
+A policy package can test itself with these: resolve it with `resolvePolicy`, read the level of each rule with `effectiveRules`, check that it names only catalog rules with `getRule`, and check its locks with `mergeLayers`, which reports each `LockViolation`.
 
 ```ts
-import { applyPlan, planSync } from '@santi020k/pawl'
+import { effectiveRules, resolvePolicy } from '@santi020k/pawl'
 
-const plan = await planSync(process.cwd())
+import policy from '../index.js'
 
-applyPlan(plan)
+const rules = effectiveRules(await resolvePolicy(policy, import.meta.filename), { typescript: true })
 ```
+
+## Formatting generated code
+
+A code generator that writes source into the repo can format it the way `pawl fix` would, so the files it writes pass `pawl check` without a formatting run after it. `formatFile(path, content, options?)` gives back the formatted text; `formatFiles(files, options?)` takes `{ path, content }` entries and gives them back in the same order.
+
+```ts title="scripts/generate.ts"
+import { writeFileSync } from 'node:fs'
+import { formatFiles } from '@santi020k/pawl'
+
+const files = await formatFiles(
+  [
+    { path: 'src/generated/tokens.ts', content: tokensSource },
+    { path: 'src/generated/tokens.json', content: JSON.stringify(tokens) }
+  ],
+  { root: import.meta.dirname }
+)
+
+for (const { path, content } of files) writeFileSync(path, content)
+```
+
+- They run the project's own Biome with the `biome.json` pawl writes, so the policy's [style](/reference/config/#style) applies, and the path picks the language: JavaScript, TypeScript, JSON, CSS, GraphQL, HTML, and the scripts of Vue, Svelte and Astro files. Biome ships its HTML formatter switched off, and pawl's standard leaves it so: HTML comes back as it is unless `biome.json` sets `html.formatter.enabled`. Any other file, such as Markdown or Swift, comes back as it is.
+- A relative `path` is from `root`. Without `root`, it is from the current folder, and each file is formatted by its own project: the nearest folder with a pawl config, else with a `package.json`. The files come back in the order given either way.
+- They run the Biome each project installed. Install the version pawl pins, `BIOME_VERSION`, as `pawl upgrade` does: another version may format differently from the one `pawl check` runs. With another version they still format, and emit one `PAWL_BIOME_VERSION` process warning per project.
+- `concurrency` sets how many Biome processes run at once; the number of CPUs by default. Pawl runs Biome's native binary when it can, so each file costs one process.
+- They format a path the policy ignores too: the caller chose to write it.
+- When Biome is not installed, they reject with what to install. When Biome cannot format a file, such as one that does not parse, they reject with an error that starts with `Biome could not format <path>:`, followed by what Biome said. A project that formats with Prettier has Biome's formatter switched off, so Biome refuses there too.
 
 ## Types
 
-`Policy`, `PolicyInput`, `TestRunner`, `StyleOptions`, `Level`, `Finding`, `SetupIssue`, `LockViolation`, `EngineChoice`, `EngineName`, `FormatterChoice`, `FormatterName`, `CheckOptions`, `CheckResult`, `CheckReport`, `CheckReportRead`, `ReadCheckReportOptions`, `Project`, `Baseline`, `BaselineResult`, `Suppression`, `Detection`, `DetectOptions`, `Detectable`, `FileFormat`, `Framework`, `Runtime`, `Override`, `OverrideInput`, `DoctorReport`, `Compatibility`, `JsonSchema`, `OxlintContext`, `PackageManager`, `WorkspaceTool`, `SetupAction`, `SetupPlan`, `SyncPlan`, `InitOptions`, `InitPlan`, `InitMode`, `MigrateOptions`, `MigratePlan`, `RuleChange`, `OutputFormat`, `Pack`, `RuleDef`, `RuleTag`, `RuleContext`, `Technology`, `Toolset`, `BiomeContext`, `EslintIntegrationOptions`, `EslintOptions`, `EslintPlan`, `EslintPlanOptions`, `FlatConfig`, `PackageScope`, `Language`, `LanguageInfo`, `LanguageProject`, `LanguageEngine`, `LanguagesInput`, `LanguageTools`, `LanguageCheckOptions`, `LanguageCheckResult`.
+`PolicyInput`, `Policy`, `Level`, `Override`, `OverrideInput`, `StyleOptions`, `TestRunner`, `Detectable`, `Framework`, `Runtime`, `Language`, `GlobalAccess`, `GlobalsInput`, `LanguagesInput`, `LanguageTools`, `LanguageEngine`, `EngineChoice`, `EngineName`, `FormatterChoice`, `FormatterName`, `RuleDef`, `RuleTag`, `RuleContext`, `Technology`, `LockViolation`, `Finding`, `SetupIssue`, `CheckOptions`, `CheckResult`, `CheckReport`, `CheckReportRead`, `ReadCheckReportOptions`, `EslintOptions`, `EslintIntegrationOptions`, `EslintPlan`, `EslintPlanOptions`, `FlatConfig`, `PackageScope`, `FormatFileInput`, `FormatFileOptions`.
 
 ## Biome presets
 
@@ -83,7 +103,6 @@ plugin roots, explicit plugin bindings, shared base configuration, untyped proce
 files and pack scopes. See [Shared ESLint configs](/guide/existing-eslint/#shared-eslint-plugins) for the
 composition order and locked-floor guarantees.
 
-`planInit({ root, baseline: false })` omits automatic baseline creation.
 `check({ root, eslintCache: true })` opts into the declared deterministic cache
 contract; see [ESLint caching](/guide/speed/#cache-eslint-checks).
 
@@ -91,3 +110,21 @@ contract; see [ESLint caching](/guide/speed/#cache-eslint-checks).
 `readCheckReport(stdout, status, { ci })` at a subprocess boundary and treat
 invalid output or operational failure as failure. See the
 [JSON report contract](/reference/report/).
+
+## The internal entry
+
+`@santi020k/pawl/internal` exports the setup planners (`planInit`, `planAdd`, `planSync`, `planMigrate`, `applyPlan`), detection (`detect`, `loadProject`, `toolset`), the engine configs (`biomeConfig`, `oxlintConfig`, `prettierConfig` and their checks), the baseline functions, the doctor, `explainRule`, the pack catalog, the other output formats (`format`, `formatPretty`, `formatAgent`, `formatEditor`, `formatGithub`, `formatSarif`) and the diagnostics `analyzeLintTraversal` and `analyzeTaskReachability`.
+
+Use the CLI where you can: its commands, flags, exit codes and output formats are covered by semantic versioning, and the functions behind them are not. If you import from the internal entry, pin an exact pawl version.
+
+Every setup command works the same way: a `plan*` function reads the disk and returns a plan of `SetupAction`s and notes, and `applyPlan` writes them.
+
+```ts
+import { applyPlan, planSync } from '@santi020k/pawl/internal'
+
+const plan = await planSync(process.cwd())
+
+applyPlan(plan)
+```
+
+`planInit({ root, baseline: false })` omits automatic baseline creation.

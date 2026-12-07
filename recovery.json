@@ -1,0 +1,60 @@
+{
+  "repository": "santi020k/pawl",
+  "default_branch": "main",
+  "local_refs": {
+    "refs/heads/0.6.0/api-snapshot": "4b3bfb7bff000779552ed21e39881add42bac82e",
+    "refs/heads/0.6.0/baseline-guard": "7f358ece8e098bda22d46b9f6449c866f2afbd29",
+    "refs/heads/0.6.0/bench-lint": "34ffe046b7ece96ce1db94b70ca231027c150a12",
+    "refs/heads/0.6.0/benchmarks": "5b7f1b2028f1f72ac3bc64db49a1c2e7beb2e780",
+    "refs/heads/0.6.0/ci-annotations": "e97eb834cb2a23ca0bcc1d44639957056c4b6fcb",
+    "refs/heads/0.6.0/ci-canary-windows": "6d764356cad18f733801173b97004de4a89f60c0",
+    "refs/heads/0.6.0/docs-adoption-pages": "b63334ec4e57132ff8b2993b515f902cf0a1cd11",
+    "refs/heads/0.6.0/docs-case-studies": "541a5bc636e3bf0a6e6e1a0872f759d8cd2bbe9b",
+    "refs/heads/0.6.0/flaky-test-ratchet": "32cae512e72ed68d5f904d4917eb8fdd7bbca51b",
+    "refs/heads/0.6.0/github-format-default": "2775c52a33841027ce510318188ab9c28f4c44dd",
+    "refs/heads/0.6.0/improvements": "14bfffa15dddc77b28496416dd737231a0e12364",
+    "refs/heads/0.6.0/peer-ranges": "b4100fc0971bd37743baaa8d838a771add1e0f11",
+    "refs/heads/0.6.0/release": "ea4c874930d5612d11a6e6cd63da689e2d9d31b1",
+    "refs/heads/0.6.0/skill-single-source": "7e2638d91d1c1fa7e632a2019f191a674053a389",
+    "refs/heads/0.6.0/solid": "7155714887dc4828877a52b08e9070ca5bae96b8",
+    "refs/heads/0.6.0/upgrade-command": "8328c3400a405417d59b0baec50a205c969fa355",
+    "refs/heads/0.7.0/stability-contract": "fcde23b10f565ab37dd9adbf90585f0d75cbdf04",
+    "refs/heads/0.8.0/config-outdated": "498b9ffb61f610a62dcdbb71baa19d742c49785f",
+    "refs/heads/0.8.0/migrate-compact": "7618513a2c2c6cc675050f158ffd9e97ae397a5d",
+    "refs/heads/0.8.0/oxlint-typed": "990f8f0f449d763ec921325266a2c025e6c37fdb",
+    "refs/heads/0.8.0/roadmap-small": "f54051b78056e693798247f165a782a5b35ff185",
+    "refs/heads/0.8.0/sync-staleness": "480f78fd8ebb7399955953aef4af5ef5aa3168c4",
+    "refs/heads/fix/migration-overrides": "a5668f56af3546076d3f4a9e7db669d3a95b1937",
+    "refs/heads/fix/spread-pack-plugins": "da9244342db8b9263f3c8c893012a1f83e6bc92f",
+    "refs/heads/main": "26a1f95a7a506cc959c26c7e42d0745f76737c49",
+    "refs/heads/release/v0.8.0": "22676415f7a46afc290b30c7598e56b2d81d0d45",
+    "refs/stash": "ca81b31341406bdce08b57a677f1784e862e28ab",
+    "refs/tags/v0.1.0": "850b38dcfa656a5f6b8932687a07b1f5a44e9d6b",
+    "refs/tags/v0.2.0": "f96ede7ae8927e14477ea60ad10b57494f0789c3",
+    "refs/tags/v0.3.0": "a5668f56af3546076d3f4a9e7db669d3a95b1937",
+    "refs/tags/v0.4.0": "14e2b71915d90db2ba0669cee178485ce193c644",
+    "refs/tags/v0.5.0": "bbf43ec5d7156df173753342cdf1259ff035ca67",
+    "refs/tags/v0.6.0": "26a1f95a7a506cc959c26c7e42d0745f76737c49"
+  },
+  "worktrees": [
+    {
+      "name": "Projects/santi020k/pawl",
+      "branch": "fix/migration-overrides",
+      "head": "a5668f56af3546076d3f4a9e7db669d3a95b1937",
+      "staged_snapshot": null,
+      "working_snapshot": "b87d2aaedb7666d7c1d01281448ef68dc946a4b8",
+      "files_changed": 19
+    },
+    {
+      "name": "Projects/santi020k/.worktrees/pawl-080-config-outdated",
+      "branch": "0.8.0/config-outdated",
+      "head": "498b9ffb61f610a62dcdbb71baa19d742c49785f",
+      "staged_snapshot": null,
+      "working_snapshot": "4fdb2fce2580178d40ba354d466a023414223087",
+      "files_changed": 10
+    }
+  ],
+  "stashes": [
+    "ca81b31341406bdce08b57a677f1784e862e28ab"
+  ]
+}

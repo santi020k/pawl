@@ -3,6 +3,8 @@
 import { BASELINE_FILE } from '../../check/baseline.ts'
 import { unparsedNote } from '../../check/output.ts'
 import { EXIT_OK, EXIT_SETUP } from '../../check/result.ts'
+import { GENERATED_FILE } from '../../engines/generated.ts'
+import { loadProject, type Project } from '../../policy/project.ts'
 import { describe, detect } from '../../project/detect.ts'
 import { recordGenerated } from '../../setup/generated.ts'
 import {
@@ -169,6 +171,23 @@ const showPlan = (plan: InitPlan, ui: Rail, term: Terminal): void => {
   ])
 }
 
+/**
+ * Record what init wrote in `.pawl/generated.json`, when the project's policy loads. A
+ * pawl.config.ts imports pawl, so before pawl is installed it does not load: `loaded` is false then,
+ * and `pawl sync` records the files once it is.
+ */
+const recordWritten = async (root: string): Promise<{ loaded: boolean; wrote: 'create' | 'update' | undefined }> => {
+  let project: Project
+
+  try {
+    project = await loadProject(root)
+  } catch {
+    return { loaded: false, wrote: undefined }
+  }
+
+  return { loaded: true, wrote: await recordGenerated(root, project) }
+}
+
 /** Install with a spinner for a person, or quietly for an agent, and say what to run when it fails. */
 const install = async (root: string, command: string, term: Terminal, ui?: Rail): Promise<boolean> => {
   if (!ui && !term.agent) return runInstall(root, command)
@@ -252,7 +271,8 @@ export const runInit = async (
     return EXIT_OK
   }
 
-  if (plan.actions.length > 0 && !flags.yes && !(await confirm('Apply these changes?'))) {
+  // The record of what init writes is one of its writes: the plan lists it, and the person agrees to it.
+  if (plannedWrites(plan).length > 0 && !flags.yes && !(await confirm('Apply these changes?'))) {
     if (ui) ui.end('Nothing was changed.')
     else out('Nothing was changed.')
 
@@ -261,7 +281,11 @@ export const runInit = async (
 
   applyPlan(plan)
 
-  if (ui && plan.actions.length > 0) ui.step(`Wrote ${plural(plan.actions.length, 'file')}`)
+  // What a later check compares the config files with, to tell a pawl update from an edit.
+  const before = await recordWritten(root)
+  const wrote = plan.actions.length + (before.wrote ? 1 : 0)
+
+  if (ui && wrote > 0) ui.step(`Wrote ${plural(wrote, 'file')}`)
 
   const installed = plan.install === undefined || (await install(root, plan.install, term, ui))
 
@@ -282,8 +306,18 @@ export const runInit = async (
       plan.actions.map(action => action.path)
     )
 
-  // What a later check compares the config files with, to tell a pawl update from an edit.
-  await recordGenerated(root)
+  // Again after the install, which can change what the files are written from, such as the
+  // oxlint-tsgolint that gives Oxlint the rules that need type information.
+  const after = await recordWritten(root)
+
+  if (!before.loaded && after.wrote) ui?.step(`Wrote ${GENERATED_FILE}`)
+
+  if (!after.loaded) {
+    const note = `Run "pawl sync" once pawl is installed, to record what init wrote in ${GENERATED_FILE}.`
+
+    if (ui) ui.note(note)
+    else printNotes([note])
+  }
 
   // With --no-baseline there is nothing to record, and the plan's notes already said so.
   const status = plan.baseline === false ? undefined : ui?.spinner(`Recording the baseline${term.sym.ellipsis}`)

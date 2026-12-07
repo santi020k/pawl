@@ -17,14 +17,14 @@ export const prettier: Engine = {
     message: 'This project formats with Prettier, but Prettier is not installed.',
     fix: 'Add prettier to devDependencies.'
   },
-  inspect: project => {
+  inspect: (project, context) => {
     const config = checkPrettierConfig(project.root, project.policy)
 
     return {
       ...(config.file ? { config: config.file } : {}),
       status: config.status,
       runnable: true,
-      issues: config.issue ? [config.file ? outdatedIssue(project, config.file, config.issue) : config.issue] : []
+      issues: config.issue ? [config.file ? outdatedIssue(project, config.file, config.issue, context?.changed) : config.issue] : []
     }
   },
   run: runPrettier

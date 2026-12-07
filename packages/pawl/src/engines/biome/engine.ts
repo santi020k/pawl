@@ -27,7 +27,7 @@ export const biome: Engine = {
     message: 'This project uses Biome, but Biome is not installed.',
     fix: `Add @biomejs/biome@${BIOME_VERSION} to devDependencies.`
   },
-  inspect: project => {
+  inspect: (project, context) => {
     const { root, policy, detection, tools } = project
     const context = biomeContextFor(root, policy, detection, tools)
     const config = checkBiomeConfig(root, policy, context)
@@ -35,7 +35,7 @@ export const biome: Engine = {
     const issues = config.issue ? [config.issue] : []
 
     if (config.file && config.issue?.code === 'biome-config-stale')
-      issues[0] = outdatedIssue(project, config.file, config.issue)
+      issues[0] = outdatedIssue(project, config.file, config.issue, context?.changed)
 
     for (const file of nested) {
       issues.push({
@@ -49,11 +49,16 @@ export const biome: Engine = {
       if (state.status === 'ok') continue
 
       issues.push(
-        outdatedIssue(project, state.file, {
-          code: 'biome-config-stale',
-          message: `${stale(`${state.file}, one of pawl's own rules for Biome,`, state.status === 'missing')}.`,
-          fix: 'Run "pawl sync".'
-        })
+        outdatedIssue(
+          project,
+          state.file,
+          {
+            code: 'biome-config-stale',
+            message: `${stale(`${state.file}, one of pawl's own rules for Biome,`, state.status === 'missing')}.`,
+            fix: 'Run "pawl sync".'
+          },
+          context?.changed
+        )
       )
     }
 

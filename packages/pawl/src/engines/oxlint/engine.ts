@@ -21,7 +21,7 @@ export const oxlint: Engine = {
     message: 'This project lints with Oxlint, but Oxlint is not installed.',
     fix: 'Add oxlint to devDependencies.'
   },
-  inspect: (project, { runs } = { runs: true }) => {
+  inspect: (project, { runs, changed } = { runs: true }) => {
     const { root, policy, detection } = project
     const context = oxlintContextFor(detection, root)
     const config = checkOxlintConfig(root, policy, context)
@@ -30,7 +30,7 @@ export const oxlint: Engine = {
     const issues = config.issue ? [config.issue] : []
 
     if (config.issue?.code === 'oxlint-config-stale')
-      issues[0] = outdatedIssue(project, OXLINT_CONFIG_FILE, config.issue)
+      issues[0] = outdatedIssue(project, OXLINT_CONFIG_FILE, config.issue, changed)
 
     if (tsgolintMissing) {
       issues.push({

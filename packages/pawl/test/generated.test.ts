@@ -10,6 +10,7 @@ import { type CheckResult, exitCode, isBlocked } from '../src/check/result.ts'
 import { biome } from '../src/engines/biome/engine.ts'
 import type { Engine } from '../src/engines/engine.ts'
 import {
+  formatGenerated,
   GENERATED_FILE,
   generatedHash,
   generatedInputs,
@@ -32,6 +33,9 @@ import { VERSION } from '../src/version.ts'
 import { link, PACKAGE_ROOT, project, write } from './helpers.ts'
 
 const OLDER = '0.0.1-older'
+
+/** `.pawl/generated.json` for the fixture of the format test, as this pawl writes it. */
+const GOLDEN = 'pending'
 
 const MANIFEST = { name: 'fixture', private: true, type: 'module' }
 
@@ -125,7 +129,9 @@ describe('config files an older pawl wrote', () => {
   it('ignores a record that is not one pawl wrote', async () => {
     const root = await outdatedOxlint()
     const good = readJsonFile(root, GENERATED_FILE)
-    const inputs = readGenerated(root)?.inputs ?? {}
+    const inputs = readGenerated(root)?.inputs
+
+    if (!inputs) throw new Error('Expected the record pawl wrote')
 
     expect(await codes(root, oxlint)).toEqual(['config-outdated'])
 
@@ -136,22 +142,27 @@ describe('config files an older pawl wrote', () => {
       { ...good, version: 2 },
       { ...good, pawl: undefined },
       { ...good, pawl: '' },
+      // Not a version as semantic versioning writes it.
+      { ...good, pawl: 'older' },
+      { ...good, pawl: 'v0.0.1' },
+      { ...good, pawl: '0.1' },
       { ...good, files: { [OXLINT_CONFIG_FILE]: 'not a hash' } },
       { ...good, files: [] },
       // A record from before the inputs were recorded, or with inputs pawl did not write.
       { ...good, inputs: undefined },
       { ...good, inputs: {} },
-      { ...good, inputs: { ...inputs, policy: 'not a hash' } }
+      { ...good, inputs: { ...inputs, policy: 'not a hash' } },
+      { ...good, inputs: { ...inputs, project: 'a'.repeat(64) } },
+      { ...good, inputs: { ...inputs, project: { ...inputs.project, dependencies: { '': [1] } } } },
+      { ...good, inputs: { ...inputs, project: { ...inputs.project, markers: { 'deno.json': 'no' } } } },
+      { ...good, inputs: { ...inputs, project: { ...inputs.project, languages: { rust: [{ dir: '' }] } } } },
+      // An input this pawl does not compute, as a newer pawl might write.
+      { ...good, inputs: { ...inputs, engines: 'a'.repeat(64) } }
     ]) {
       write(root, { [GENERATED_FILE]: record })
       expect(readGenerated(root), JSON.stringify(record)).toBeUndefined()
       expect(await codes(root, oxlint)).toEqual(['oxlint-config-stale'])
     }
-
-    // Well formed, but with an input this pawl does not compute, as a newer pawl might write.
-    write(root, { [GENERATED_FILE]: { ...good, inputs: { ...inputs, engines: 'a'.repeat(64) } } })
-    expect(readGenerated(root)).toBeDefined()
-    expect(await codes(root, oxlint)).toEqual(['oxlint-config-stale'])
   })
 
   it('ignores a record that is not a plain file in a plain .pawl folder', async () => {
@@ -183,6 +194,24 @@ describe('config files an older pawl wrote', () => {
     await writtenBy(root, VERSION, [OXLINT_CONFIG_FILE])
 
     expect(await codes(root, oxlint)).toEqual(['oxlint-config-stale'])
+  })
+
+  it('counts only a record an older pawl wrote, by its version', async () => {
+    const root = await synced({ 'pawl.config.json': { engine: 'oxlint' } })
+
+    olderOxlintConfig(root)
+
+    // A newer pawl, as after a downgrade, and this release under another build.
+    for (const pawl of ['999.0.0', `${VERSION}+build`]) {
+      await writtenBy(root, pawl, [OXLINT_CONFIG_FILE])
+      expect(await codes(root, oxlint), pawl).toEqual(['oxlint-config-stale'])
+    }
+
+    // An older release, an older prerelease, and a prerelease of this release.
+    for (const pawl of ['0.0.1', '0.0.1-beta.1', `${VERSION.replace(/[-+].*$/, '')}-0`]) {
+      await writtenBy(root, pawl, [OXLINT_CONFIG_FILE])
+      expect(await codes(root, oxlint), pawl).toEqual(['config-outdated'])
+    }
   })
 
   it('does not count formatting or key order as an edit', async () => {
@@ -288,7 +317,16 @@ describe('what an outdated config file is written from', () => {
       // A technology.
       { 'package.json': { ...MANIFEST, dependencies: { react: '^19.0.0' } } },
       // A runtime.
-      { 'wrangler.toml': 'name = "fixture"\n' }
+      { 'wrangler.toml': 'name = "fixture"\n' },
+      // A workspace package.
+      {
+        'package.json': { ...MANIFEST, workspaces: ['packages/*'] },
+        'packages/web/package.json': { name: 'web' }
+      },
+      // Astro components, with no package that names Astro.
+      { 'src/page.astro': '<p>hi</p>\n' },
+      // A Rust crate, whose build folder the config skips.
+      { 'crates/core/Cargo.toml': '[package]\nname = "core"\n' }
     ]) {
       const root = await outdatedOxlint()
 
@@ -297,10 +335,22 @@ describe('what an outdated config file is written from', () => {
     }
   })
 
-  it('does not count a dependency no config file is written from', async () => {
+  it('reports a file as stale when a dependency its config is written from went away', async () => {
+    const root = await outdatedOxlint({ 'package.json': { ...MANIFEST, dependencies: { react: '^19.0.0' } } })
+
+    expect(await codes(root, oxlint)).toEqual(['config-outdated'])
+    write(root, { 'package.json': MANIFEST })
+    expect(await codes(root, oxlint)).toEqual(['oxlint-config-stale'])
+  })
+
+  it('does not count what no config file is written from', async () => {
     const root = await outdatedOxlint()
 
-    write(root, { 'package.json': { ...MANIFEST, dependencies: { 'left-pad': '^1.3.0' } } })
+    // A dependency nothing makes anything of, a version change, and a Swift package, which has no build folder to skip.
+    write(root, {
+      'package.json': { ...MANIFEST, version: '2.0.0', dependencies: { 'left-pad': '^1.3.0' } },
+      'Package.swift': '// swift-tools-version:5.9\n'
+    })
     expect(await codes(root, oxlint)).toEqual(['config-outdated'])
   })
 
@@ -323,8 +373,129 @@ describe('what an outdated config file is written from', () => {
     const after = generatedInputs(await loadProject(root))
 
     expect(after.policy).not.toBe(before.policy)
-    expect(after.project).toBe(before.project)
+    expect(after.project).toEqual(before.project)
     expect(after.records).toBe(before.records)
+  })
+})
+
+describe('a release that makes more of what the project already had', () => {
+  /** .oxlintrc.json as a pawl that made nothing of the project's dependencies wrote it. */
+  const writtenWithout = async (root: string): Promise<void> => {
+    const twin = await synced({ 'pawl.config.json': { engine: 'oxlint' } })
+
+    write(root, { [OXLINT_CONFIG_FILE]: readFileSync(join(twin, OXLINT_CONFIG_FILE), 'utf8') })
+    await writtenBy(root, OLDER, [OXLINT_CONFIG_FILE])
+  }
+
+  it.each([
+    ['a guard', 'openai'],
+    ['a technology', 'react']
+  ])('reports a file as outdated when the release adds %s for a dependency the project had', async (_kind, name) => {
+    const root = await synced({
+      'package.json': { ...MANIFEST, dependencies: { [name]: '*' } },
+      'pawl.config.json': { engine: 'oxlint' }
+    })
+
+    // The release writes the file differently for the dependency; the pawl before it did not.
+    await writtenWithout(root)
+    expect(await codes(root, oxlint)).toEqual(['config-outdated'])
+
+    // The record keeps the dependency as the project names it, not what a pawl made of it, so this
+    // pawl, which makes more of it, finds it on both sides.
+    expect(readGenerated(root)?.inputs.project.dependencies).toEqual({ '': [name] })
+  })
+})
+
+describe('the record format', () => {
+  it('stays as pinned here, so that a change to it is a decision', async () => {
+    const root = project({
+      'package.json': {
+        name: 'golden',
+        private: true,
+        type: 'module',
+        workspaces: ['packages/*'],
+        dependencies: { openai: '6.0.0', 'left-pad': '1.3.0' }
+      },
+      'packages/web/package.json': { name: 'web', dependencies: { react: '19.0.0' } },
+      'pawl.config.json': { engine: 'oxlint', rules: { 'no-console': 'error' }, maxWarnings: 0 },
+      'crates/core/Cargo.toml': '[package]\nname = "core"\n',
+      'wrangler.toml': 'name = "golden"\n',
+      'biome.json': '{ "extends": ["@santi020k/pawl/biome"] }\n',
+      '.oxlintrc.json': '{ "rules": {} }\n',
+      [OXLINT_OWNERSHIP_FILE]: { version: 1, globals: [] }
+    })
+    const text = formatGenerated(generatedRecord(await loadProject(root), [OXLINT_CONFIG_FILE, 'biome.json']))
+
+    expect(text).toBe(GOLDEN.replace('<VERSION>', VERSION))
+
+    write(root, { [GENERATED_FILE]: text })
+    expect(readGenerated(root)).toEqual(JSON.parse(text))
+  })
+})
+
+describe('a branch checked with --since', () => {
+  const git = (root: string, ...args: string[]): void => {
+    const result = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: root })
+
+    if (result.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${String(result.stderr)}`)
+  }
+
+  /** An outdated Oxlint project committed on `main`, checked out on a branch, `feature`. */
+  const branched = async (): Promise<string> => {
+    const root = project({
+      'package.json': MANIFEST,
+      'pawl.config.json': { engine: 'oxlint' },
+      '.gitignore': 'node_modules/\n'
+    })
+
+    link(root)
+    git(root, 'init', '-q', '-b', 'main')
+    applyPlan(await planSync(root))
+    await recordGenerated(root)
+    olderOxlintConfig(root)
+    await writtenBy(root, OLDER, [OXLINT_CONFIG_FILE, 'biome.json'])
+    git(root, 'add', '-A')
+    git(root, 'commit', '-qm', 'set up')
+    git(root, 'checkout', '-qb', 'feature')
+
+    return root
+  }
+
+  const setupCodes = async (root: string, since?: string): Promise<string[]> =>
+    (await check({ root, ...(since === undefined ? {} : { since }) })).setup.map(issue => issue.code)
+
+  it('reports a file as outdated when the branch changed neither it nor the record', async () => {
+    const root = await branched()
+
+    write(root, { 'src/a.js': 'export const a = 1\n' })
+    expect(await setupCodes(root, 'main')).toEqual(['config-outdated'])
+  })
+
+  it('reports a file as stale when the branch edited it and rewrote the record to match', async () => {
+    const root = await branched()
+
+    // The record vouches for itself: rewritten with the edit, it makes the file read as outdated.
+    olderOxlintConfig(root)
+    await writtenBy(root, OLDER, [OXLINT_CONFIG_FILE, 'biome.json'])
+    expect(await setupCodes(root)).toEqual(['config-outdated'])
+
+    // Against the base of the branch, the edit shows, uncommitted and committed.
+    expect(await setupCodes(root, 'main')).toEqual(['oxlint-config-stale'])
+    git(root, 'commit', '-qam', 'edit the config')
+
+    const result = await check({ root, since: 'main' })
+
+    expect(result.setup.map(issue => issue.code)).toEqual(['oxlint-config-stale'])
+    expect(exitCode(result, true)).toBe(2)
+  })
+
+  it('reports a file as stale when the branch changed only the record', async () => {
+    const root = await branched()
+
+    write(root, { [GENERATED_FILE]: JSON.stringify(readJsonFile(root, GENERATED_FILE)) })
+    git(root, 'commit', '-qam', 'reformat the record')
+    expect(await setupCodes(root)).toEqual(['config-outdated'])
+    expect(await setupCodes(root, 'main')).toEqual(['oxlint-config-stale'])
   })
 })
 

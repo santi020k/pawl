@@ -6,7 +6,7 @@
 import { existsSync, lstatSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { biomeContextFor, checkBiomeConfig, checkRuleFiles } from '../engines/biome/state.ts'
-import { GENERATED_FILE, generatedRecord } from '../engines/generated.ts'
+import { formatGenerated, GENERATED_FILE, generatedRecord } from '../engines/generated.ts'
 import { checkOxlintConfig, oxlintContextFor } from '../engines/oxlint/config.ts'
 import { checkPrettierConfig } from '../engines/prettier/config.ts'
 import { loadProject, type Project } from '../policy/project.ts'
@@ -59,9 +59,8 @@ const assertDestination = (root: string): void => {
 const recordExists = (root: string): boolean =>
   lstatSync(join(root, GENERATED_FILE), { throwIfNoEntry: false }) !== undefined
 
-/** The record as pawl writes it: sorted file names and no dates, so it does not churn. */
 const recordText = (project: Project, files: readonly string[]): string =>
-  `${JSON.stringify(generatedRecord(project, files), null, 2)}\n`
+  formatGenerated(generatedRecord(project, files))
 
 /**
  * What `--dry-run` lists for the record: written, updated, or left alone. `configs` are the config
@@ -97,11 +96,14 @@ export const planRecord = (
  * edited or a policy change left behind. Run after `sync` or `init` has written and formatted them.
  * Only files in line with the policy are recorded. The record is written when it changes. Returns
  * how the file was written, or undefined when it was left as it was. Throws when `.pawl` or the
- * record is not a plain folder and file inside the project.
+ * record is not a plain folder and file inside the project. Pass `project` when it is loaded already.
  */
-export const recordGenerated = async (root: string): Promise<'create' | 'update' | undefined> => {
-  const project = await loadProject(root)
-  const files = generatedFiles(project)
+export const recordGenerated = async (
+  root: string,
+  project?: Project
+): Promise<'create' | 'update' | undefined> => {
+  const loaded = project ?? (await loadProject(root))
+  const files = generatedFiles(loaded)
 
   if (files.length === 0 && !recordExists(root)) return undefined
 
@@ -109,7 +111,7 @@ export const recordGenerated = async (root: string): Promise<'create' | 'update'
 
   const path = join(root, GENERATED_FILE)
   const before = existsSync(path) ? readFileSync(path, 'utf8') : undefined
-  const text = recordText(project, files)
+  const text = recordText(loaded, files)
 
   if (text === before) return undefined
 

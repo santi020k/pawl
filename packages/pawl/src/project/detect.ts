@@ -66,6 +66,8 @@ export interface Detection {
   languages: LanguageProject[]
   /** Patterns to skip that detection found: the build folders of those projects. */
   ignores: string[]
+  /** Astro components found in the files, whatever the dependencies say. */
+  astroFiles: boolean
   /** Where the code runs: what the policy names, else what the dependencies and files say. */
   runtimes: Runtime[]
   /** File formats found near the top of the repo, each of which a pack can lint. */
@@ -249,6 +251,27 @@ const BUN_PACKAGES = ['bun-types', '@types/bun']
 
 const WORKER_PACKAGES = ['wrangler', '@cloudflare/workers-types', '@cloudflare/vitest-pool-workers']
 
+const BUN_FILES = ['bunfig.toml']
+
+const DENO_FILES = ['deno.json', 'deno.jsonc']
+
+const WORKER_FILES = ['wrangler.toml', 'wrangler.json', 'wrangler.jsonc']
+
+const TURBO_FILES = ['turbo.json', 'turbo.jsonc']
+
+/**
+ * The files at the root whose presence decides what detection finds for the config files pawl
+ * writes: the config of a runtime, and Turborepo's. Detection reads each of them by name.
+ */
+export const DETECTION_FILES: readonly string[] = [...BUN_FILES, ...DENO_FILES, ...WORKER_FILES, ...TURBO_FILES]
+
+/**
+ * True when detection makes something of a dependency that the config files pawl writes depend
+ * on: a framework, whose rules they hold, or a runtime, whose globals they name.
+ */
+export const detectsDependency = (name: string): boolean =>
+  FRAMEWORK_PACKAGES.some(([pkg]) => pkg === name) || BUN_PACKAGES.includes(name) || WORKER_PACKAGES.includes(name)
+
 /** Where the code runs, from the dependencies, the frameworks and a few config files. */
 const detectRuntimes = (
   root: string,
@@ -257,10 +280,9 @@ const detectRuntimes = (
   hasManifest: boolean
 ): Runtime[] => {
   const has = (names: readonly string[]): boolean => names.some(name => existsSync(join(root, name)))
-  const bun = BUN_PACKAGES.some(name => dependencies.has(name)) || has(['bunfig.toml'])
-  const deno = has(['deno.json', 'deno.jsonc'])
-  const worker =
-    WORKER_PACKAGES.some(name => dependencies.has(name)) || has(['wrangler.toml', 'wrangler.json', 'wrangler.jsonc'])
+  const bun = BUN_PACKAGES.some(name => dependencies.has(name)) || has(BUN_FILES)
+  const deno = has(DENO_FILES)
+  const worker = WORKER_PACKAGES.some(name => dependencies.has(name)) || has(WORKER_FILES)
   const frontend = frameworks.some(framework => FRONTEND.includes(framework))
   const server = frameworks.some(framework => SERVER.includes(framework))
   const runtimes: Runtime[] = []
@@ -482,7 +504,7 @@ const frameworksIn = (names: Iterable<string>): Framework[] => {
 }
 
 const detectWorkspaceTool = (root: string): WorkspaceTool | undefined => {
-  if (existsSync(join(root, 'turbo.json')) || existsSync(join(root, 'turbo.jsonc'))) return 'turbo'
+  if (TURBO_FILES.some(name => existsSync(join(root, name)))) return 'turbo'
 
   return existsSync(join(root, 'nx.json')) ? 'nx' : undefined
 }
@@ -605,6 +627,7 @@ export const detect = (root: string, options: DetectOptions = {}): Detection => 
     formats: [...probe.formats].sort(),
     languages,
     ignores: languageIgnores(languages),
+    astroFiles: probe.astro,
     excluded,
     // Only a repo with another test runner needs to know: the files are then kept from its rules.
     nodeTests:

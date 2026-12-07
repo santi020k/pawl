@@ -37,6 +37,18 @@ export interface EngineState {
   issues: SetupIssue[]
 }
 
+/** What the caller of an inspection knows about the run. */
+export interface InspectContext {
+  /** False when the engine will not run, as when it is missing, too old or has nothing to check. */
+  runs: boolean
+  /**
+   * With `--since`, the files the branch changed since it left the ref. A config file the branch
+   * changed, or a record of what pawl wrote that it changed, is the branch's doing, so it is never
+   * reported as made stale by a pawl update.
+   */
+  changed?: ReadonlySet<string>
+}
+
 /**
  * One engine pawl drives. The check and the doctor go through this, so every engine is
  * set up, checked for, run and reported the same way.
@@ -59,7 +71,7 @@ export interface Engine {
    * caller will not run the engine, as when it is missing, too old or has nothing to check: the
    * inspection then leaves out what only a run needs, such as loading the project's TypeScript.
    */
-  inspect: (project: Project, context?: { runs: boolean }) => EngineState
+  inspect: (project: Project, context?: InspectContext) => EngineState
   run: (options: RunOptions) => Promise<EngineRun>
 }
 

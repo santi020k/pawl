@@ -284,6 +284,9 @@ export const check = async (options: CheckOptions): Promise<CheckResult> => {
   // Under `gitignore: false` the engines check what git ignores too, so pawl lists it, past its own ignores.
   const repoFiles = (): string[] => (cachedFiles ??= listFiles(root, policyListing(root, policy, detection.ignores)))
   const named = options.files ? namedScope(root, options.files, repoFiles) : gitScope(root, options, setup)
+  // With --since, what the branch changed, before any scope or ignore narrows it: the config files
+  // and pawl's record of what it wrote, which an update cannot have changed on the branch.
+  const changed = options.since !== undefined && !options.files && named ? new Set(named.files) : undefined
   const asked = options.scope === 'root' ? rootScope(named, repoFiles, detection.workspace.packages) : named
   const scoped = asked && {
     targets: asked.targets.filter(file => !ignored(file)),
@@ -358,7 +361,10 @@ export const check = async (options: CheckOptions): Promise<CheckResult> => {
       const installed = engine.installed(root)
       const old = installed ? tooOld.get(engine.name) : undefined
       // Whether it runs is known before the inspection, which can then skip what only a run needs.
-      const state = engine.inspect(project, { runs: installed && !old && !idle && !noTargets })
+      const state = engine.inspect(project, {
+        runs: installed && !old && !idle && !noTargets,
+        ...(changed ? { changed } : {})
+      })
 
       if (!installed) return { findings: [], setup: [...state.issues, engine.missing], commands: [] }
 

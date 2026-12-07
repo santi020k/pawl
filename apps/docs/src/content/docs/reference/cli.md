@@ -5,6 +5,8 @@ description: "Every pawl command and option: init, check, fix, sync, add, migrat
 head: [{ tag: title, content: "CLI reference: every pawl command and option | pawl" }]
 ---
 
+Run commands from the project root. The examples use `pawl` as shorthand for the [locally installed CLI](/guide/install/#run-the-local-cli), such as `npx pawl` or `pnpm exec pawl`.
+
 | Command               | What it does                                                   |
 | --------------------- | -------------------------------------------------------------- |
 | `pawl init`           | Set up this repo                                               |
@@ -28,7 +30,11 @@ head: [{ tag: title, content: "CLI reference: every pawl command and option | pa
 | `--max-warnings <n>` | Fail when there are more than `n` new warnings                          |
 | `--verbose`          | Show the engine commands that ran                                       |
 
-`[files]` are files and folders, each relative to the folder pawl runs in or absolute, as lint-staged passes them; a folder stands for every file in it, and a path outside the project is left out. Outside a git repository nothing can say what changed, so `--changed` checks every file. `--since` takes the place of `--changed` and of a list of files; see [Only what a pull request changed](/guide/ci/#only-what-a-pull-request-changed). `--ci` is on automatically when the `CI` environment variable is set, as CI services set it; an empty value, `0` and `false` mean it is not. `--max-warnings` counts only warnings the baseline does not allow, and fails with exit code 1; when the policy sets [`maxWarnings`](/reference/config/#maxwarnings), the lower limit wins. `--format agent` prints one JSON line per finding, errors first, with a `fix` where pawl has one; see [Coding agents](/guide/agents/). `--format json` prints the whole result as one document.
+`[files]` are files and folders, each relative to the folder pawl runs in or absolute, as lint-staged passes them; a folder stands for every file in it, and a path outside the project is left out. Outside a git repository nothing can say what changed, so `--changed` checks every file. `--since` cannot be combined with `--changed` or a list of files; pawl exits with code 2 if you combine them. See [Only what a pull request changed](/guide/ci/#only-what-a-pull-request-changed). `--ci` is on automatically when the `CI` environment variable is set, as CI services set it; an empty value, `0` and `false` mean it is not. `--max-warnings` takes a whole number of zero or more, counts only warnings the baseline does not allow, and fails with exit code 1; when the policy sets [`maxWarnings`](/reference/config/#maxwarnings), the lower limit wins. `--format agent` prints one JSON line per finding, errors first, with a `fix` where pawl has one; see [Coding agents](/guide/agents/). `--format json` prints the whole result as one document.
+
+## Recording the baseline
+
+`pawl baseline` records the current findings across the project, respecting the policy's ignores. It does not take the file filters for `check` and `fix`: `--changed`, `--since` and file arguments do not limit what it records. Review the change to `.pawl/baseline.json` before committing it, since this accepts current findings as the new allowance. If part of the check cannot run, pawl exits with code 2 and leaves the baseline unchanged. See [The ratchet](/guide/ratchet/).
 
 ## Options for init
 
@@ -45,6 +51,8 @@ head: [{ tag: title, content: "CLI reference: every pawl command and option | pa
 | `--hooks`            | Add a pre-commit hook that checks changed files                       |
 | `--no-editor`        | Skip editor settings                                                  |
 | `--no-install`       | Do not run the package manager                                        |
+
+Without an interactive terminal, `init` and `migrate` accept their plans without prompting. Use `--dry-run` to inspect a plan without writing files or installing packages. After a deferred or failed install, follow [the recovery steps](/guide/install/#finish-a-deferred-or-failed-install) to complete setup and create the baseline if it is missing.
 
 ## Options for doctor
 

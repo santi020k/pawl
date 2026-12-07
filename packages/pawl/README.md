@@ -39,13 +39,15 @@ npx @santi020k/pawl migrate
 
 `migrate` reads your `eslint.config.js` the way ESLint resolves it, compares it with the pawl standard, and writes the difference:
 
-- `pawl.config.ts` with the rule levels and options that differ, the packs for the plugins you use, the style from your formatting rules or Prettier config, and your ignores.
+- `pawl.config.ts` with the rule levels and options that differ, ordered overrides for supported file scopes, the packs for the plugins you use, the style from your formatting rules or Prettier config, and your ignores.
 - `eslint.config.js` as one line, `export default eslint({ root: import.meta.dirname })`. The old file is kept as `eslint.config.before-pawl.js`.
 - `.pawl/migration.md`, a full account: what was kept, what the formatter replaces, what the standard adds.
 
 Then it runs `init`, so the tools are installed and the baseline is recorded. `--dry-run` shows the plan and changes nothing. `--keep-config` leaves the ESLint config file alone.
 
-A legacy `.eslintrc` works too, as long as the project has ESLint 8 or 9: pawl reads it, writes a new `eslint.config.js`, and leaves the old file for you to delete. ESLint 10 no longer reads `.eslintrc`, so there convert it with `npx @eslint/migrate-config` first.
+Flat-config file scopes keep their order and apply to future files, including scopes imported from shared configs. Migration stops before writing when a scope cannot be preserved, such as local ignores, AND-pattern arrays or scoped formatting rules. The report lists the preserved scopes for review. See the [migration guide](https://pawl.santi020k.com/guide/migrate/) for the supported forms and limitations.
+
+Convert a legacy `.eslintrc` with `npx @eslint/migrate-config <config-file>` first and review the flat config. Migration no longer flattens legacy configs from samples, which could lose inherited overrides.
 
 ## Daily use
 

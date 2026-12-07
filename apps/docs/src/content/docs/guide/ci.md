@@ -5,6 +5,8 @@ description: "Run pawl in CI and before each commit: --ci fails on new findings 
 head: [{ tag: title, content: "CI and hooks: GitHub Actions and pre-commit | pawl" }]
 ---
 
+Run commands from the project root after installing dependencies, including development dependencies. The examples use `pawl` as shorthand for the [local CLI command for your package manager](/guide/install/#run-the-local-cli).
+
 ## In CI
 
 ```sh
@@ -39,20 +41,26 @@ pawl check --ci --since origin/main
 
 `--since <ref>` checks only the files the branch changed since it left `<ref>`: its commits, plus anything not committed yet. What `<ref>` gained afterwards is left out. Use it when a full run is too slow for every pull request, or to bring a large repo under the standard one pull request at a time.
 
-It needs the history that joins the branch to `<ref>`. In GitHub Actions, check out with `fetch-depth: 0` and pass the base branch:
+It needs the history that joins the branch to `<ref>`. In a GitHub Actions job triggered by `pull_request`, check out with `fetch-depth: 0` and pass the base branch. These are steps to add to your workflow, with Node and dependency installation included for npm:
 
 ```yaml
 - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
   with:
     fetch-depth: 0
+- uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+  with:
+    node-version: 22
+- run: npm ci
 - run: npx pawl check --ci --since "origin/$BASE_REF"
   env:
     BASE_REF: ${{ github.base_ref }}
 ```
 
+Use your package manager's setup and frozen-lockfile install steps in place of `npm ci` when needed. `github.base_ref` is populated for pull requests; a push job should run the full check or supply an explicit comparison ref.
+
 When git does not know the ref, or the clone is too shallow to join it to the branch, the check stops with exit code 2. It never falls back to checking nothing.
 
-The scope is whole files, not changed lines. A file the pull request touches is checked in full, and the [baseline](/guide/ratchet/) still allows the findings it already had. A partial run cannot see findings in files the branch did not touch, so keep a full `pawl check --ci` on the main branch.
+The scope is whole files, not changed lines. A file the pull request touches is checked in full, and the [baseline](/guide/ratchet/) still allows the findings it already had. A partial run cannot see findings in files the branch did not touch, so keep a full `pawl check --ci` on the main branch. Also run the full check on a pull request that changes the shared policy, engine config, tool versions or lockfile: those changes can affect files absent from the changed-file list.
 
 A pull request that touches thousands of files is checked too. When the list is too long for one command line, pawl runs each engine several times on part of it, one run after the other, and `--verbose` shows the command once with the number of files and runs.
 
@@ -104,6 +112,8 @@ For pnpm and yarn it enables Corepack and installs with `--frozen-lockfile`; for
 ```sh
 npx pawl check --changed
 ```
+
+`--changed` checks the current contents of changed tracked files and untracked files, including unstaged edits. It does not check only the staged snapshot. Keep a full check in CI even when hooks pass.
 
 It uses the hook manager the repo already has:
 

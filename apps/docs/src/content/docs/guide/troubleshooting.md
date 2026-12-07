@@ -7,6 +7,8 @@ head: [{ tag: title, content: "Troubleshooting: pawl doctor and exit codes | paw
 
 Start with `pawl doctor`. Most problems below show up there first.
 
+The examples use `pawl` as shorthand for the [locally installed CLI](/guide/install/#run-the-local-cli). Run them from the project root with your package manager, such as `npx pawl doctor` or `pnpm exec pawl doctor`.
+
 ## pawl doctor
 
 ```sh
@@ -58,6 +60,18 @@ Then it lists each problem, or `No problems found.` A problem is:
 `--ci` is on automatically when the `CI` environment variable is set, as CI services set it; an empty value, `0` and `false` mean it is not.
 
 ## Common problems
+
+### The shell cannot find pawl
+
+`init` installs pawl in the project's `devDependencies`, not as a global command. Use your package manager to run the local executable, as described above. On a fresh clone, install the project's dependencies first. The `check` and `fix` scripts that `init` adds can also be run with your package manager, such as `npm run check` or `pnpm run check`.
+
+### Setup stopped before recording the baseline
+
+An install failure or `init --no-install` can leave the config files written but no baseline. Complete the install, then follow [the recovery steps](/guide/install/#finish-a-deferred-or-failed-install). Create a baseline only if it is missing; an existing baseline should be kept unless you intend to accept new findings.
+
+### --since cannot find the base branch
+
+`--since` needs a git repository, a known ref and enough history to find the commit that the branches share. Fetch the base branch if the ref is missing, or fetch the full history if the clone is shallow. In GitHub Actions, set `fetch-depth: 0` on `actions/checkout`. Run the check again with the correct ref. Pawl exits with code 2 when it cannot resolve the comparison; it does not silently check no files. See [Only what a pull request changed](/guide/ci/#only-what-a-pull-request-changed).
 
 ### An engine is not installed
 
@@ -130,7 +144,7 @@ In CI, `--ci` is on, and any setup problem fails the run with 2, not only the on
 pawl sync
 ```
 
-Commit what it writes. In a monorepo, a package that starts using a new technology also needs `pawl sync`; see [Monorepos](/guide/monorepos/).
+Run `pawl doctor` and `pawl check --ci` again, then review and commit what `sync` writes. If the doctor still reports a tool version problem, install the version it names; syncing config files does not install tools. In a monorepo, a package that starts using a new technology also needs `pawl sync`; see [Monorepos](/guide/monorepos/).
 
 ### biome.json does not extend the pawl standard
 

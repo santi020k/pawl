@@ -56,6 +56,25 @@ In a pnpm workspace it adds `-w`, so the tools go in the root.
 
 If the install fails, pawl prints the command to run yourself and exits with code 2. With `--no-install`, it writes the packages into `devDependencies` instead and leaves the install to you.
 
+### Finish a deferred or failed install
+
+Run the install command pawl printed after a failure, or your package manager's install command after `--no-install`. Then run the locally installed CLI as described below. If `.pawl/baseline.json` has not been created, run `pawl baseline` to record the existing findings; `init` cannot record them until the tools are installed and can run. Keep an existing baseline unless you intend to accept new findings.
+
+Run `pawl doctor` and `pawl check` to verify the setup, then review and commit the config files, `package.json`, the lockfile and the baseline together.
+
+## Run the local CLI
+
+Pawl is installed in the project, so a shell command needs the package manager to find its executable. Throughout the docs, `pawl <command>` is shorthand for the matching command below, run from the project root:
+
+| Package manager | Example             |
+| --------------- | ------------------- |
+| npm             | `npx pawl doctor`   |
+| pnpm            | `pnpm exec pawl doctor` |
+| yarn            | `yarn pawl doctor`  |
+| Bun             | `bunx pawl doctor`  |
+
+Replace `doctor` with the command and flags you need. In a `package.json` script, use `pawl` directly: package managers make local executables available to scripts. `init` adds `check` and `fix` scripts, which you can run with `npm run check` or `pnpm run check`; if those names already exist, it uses `pawl:check` and `pawl:fix` instead.
+
 ## The tools
 
 Pawl has no dependencies. Every engine, formatter and ESLint plugin is an optional peer: your project installs the ones it uses, and pawl loads them from there.
@@ -95,10 +114,10 @@ Each optional [pack](/guide/packs/) runs one ESLint plugin, and the plugin is an
 ## Check the install
 
 ```sh
-pawl doctor
+npx pawl doctor
 ```
 
-It prints the pawl version, the tools in use and whether each one is installed at a version pawl works with. See [Troubleshooting](/guide/troubleshooting/#pawl-doctor).
+Use the equivalent command above for your package manager. It prints the pawl version, the tools in use and whether each one is installed at a version pawl works with. See [Troubleshooting](/guide/troubleshooting/#pawl-doctor).
 
 ## Verify the package
 

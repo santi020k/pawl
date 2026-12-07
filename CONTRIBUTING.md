@@ -4,15 +4,13 @@ Thank you for improving pawl. Read [AGENTS.md](AGENTS.md) first: it holds the ru
 
 ## Setup
 
-Use Node.js 22.18 or newer and pnpm (the version in `packageManager`):
+Use Node.js 22.18 or newer and pnpm (the version in `packageManager`). Before installing the hooks, install the [Quality CLI](https://github.com/santi020k/quality#readme) using its installation instructions and confirm `quality --version` works in your shell. Quality reads the hooks from [`quality.yml`](quality.yml).
 
 ```sh
 pnpm install
 pnpm hooks:install   # commit-msg, pre-commit and pre-push hooks, run by Quality
 pnpm ok              # the full gate CI runs
 ```
-
-The hooks come from [`quality.yml`](quality.yml) and need the [Quality CLI](https://github.com/santi020k/quality).
 
 ## Commits
 
@@ -32,9 +30,10 @@ Use a Conventional Commit title, keep changes focused and add tests for behavior
 
 1. Start from an up-to-date `main` and create the branch. Changesets decides the version: run `pnpm changeset status` to see it, then `git switch -c release/v<version>`.
 2. Run `pnpm version-packages`. It consumes the changesets and writes the versions, the changelogs and the lockfile. It needs a `GITHUB_TOKEN` to link pull requests in the changelog. Commit the result.
-3. Run `pnpm release:check`, then push the branch and open the pull request with `gh pr create --template release.md`. CI runs the same check: the branch name, every package version and the changelogs must agree, no changeset may be left, and the version must be new on npm and untagged.
-4. Merge the pull request. `.github/workflows/release.yml` runs on `main`: it validates the repository, unless CI already passed on the pull request's head and the merged commit has exactly those files, publishes the versions npm does not have with provenance through trusted publishing, installs them from the registry, then creates the `v<version>` tag and the GitHub release on the merged commit. Last, it starts the docs deploy, so the [changelog page](https://pawl.santi020k.com/changelog/) shows the release with its date; the merge itself does not deploy the docs, so a release deploys them once. If the docs did not deploy, start the Release run again, or run `gh workflow run deploy-docs.yml --ref main`.
-5. Check the release on npm and GitHub, then delete the release branch.
+3. Before the first push or pull request, have a fresh independent review subagent inspect the complete diff against `main` for correctness, regressions, security, compatibility, tests, documentation and release automation. Fix valid findings and document the disposition of every finding; request a final independent review if the fixes materially change the release. Run `pnpm ok` and `pnpm release:check` on the final revision, then push the branch and open the pull request with `gh pr create --template release.md`. CI runs the same check: the branch name, every package version and the changelogs must agree, no changeset may be left, and the version must be new on npm and untagged.
+4. Inspect the latest required checks, security checks, Codex and human reviews, and review conversations. Resolve actionable findings and rerun affected checks before merging the pull request. `.github/workflows/release.yml` runs on `main`: it validates the repository, unless CI already passed on the pull request's head and the merged commit has exactly those files, publishes the versions npm does not have with provenance through trusted publishing, installs them from the registry, then creates the `v<version>` tag and the GitHub release on the merged commit. Last, it starts the docs deploy, so the [changelog page](https://pawl.santi020k.com/changelog/) shows the release with its date; the merge itself does not deploy the docs, so a release deploys them once. If the docs did not deploy, start the Release run again, or run `gh workflow run deploy-docs.yml --ref main`.
+5. Wait for the Release workflow and the separate Deploy Docs workflow to succeed. Verify the exact released version of both `@santi020k/pawl` and `@santi020k/pawl-policy` on npm, their provenance, and that the GitHub release tag resolves to the merged commit. Smoke-check the deployed homepage, a guide and the changelog: they must load and show the expected release where applicable. A successful Release run alone does not prove the separately dispatched docs deployment succeeded.
+6. After verification, delete the remote release branch. In a clean, idle checkout, switch to `main`, fetch and fast-forward it to `origin/main`, then delete the local release branch once its work is confirmed integrated. Preserve unrelated changes and active checkouts; finish on `main`.
 
 Work for the next version can start before the current one is out: create its `release/v<version>` branch early and open feature pull requests into it. CI checks those pull requests like the ones into `main`, and each still needs a changeset. Run `pnpm version-packages` on the branch only when the release is ready.
 
@@ -63,4 +62,24 @@ Secrets live in Doppler, in the `pawl` project, never in the repository. The `pr
 
 Publishing to npm needs no secret at all: it goes through trusted publishing.
 
-For local work, `doppler setup` reads [`doppler.yaml`](doppler.yaml) and selects the `dev` config, and `doppler run -- <command>` runs a command with its secrets. Never commit a secret or an `.env` file.
+Normal builds, checks and docs development need no secrets and run without Doppler. For work that needs secrets, install the [Doppler CLI](https://docs.doppler.com/docs/install-cli), then run these commands from the repository root:
+
+```sh
+doppler login --scope .
+doppler setup --project pawl --config dev --no-interactive
+doppler run -- pnpm docs:dev
+```
+
+[`doppler.yaml`](doppler.yaml) also selects `pawl/dev` when running interactive `doppler setup`. Scope the login and setup to each checkout; do not use `prd` for local development. Never commit a secret or an `.env` file, or print the injected environment.
+
+### Deployment sync
+
+Keep one GitHub Actions sync from Doppler `pawl/prd` to repository `santi020k/pawl`, environment `docs-production`. Sync `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` as secrets, not variables. The environment allows deployments from `main` only. The workflow consumes the synced secrets directly, so it needs no Doppler service token or CLI in CI, and the docs build does not receive Cloudflare credentials.
+
+To verify the connection without revealing values:
+
+1. In Doppler, open `pawl` → `prd` → **Config Syncs** and confirm the GitHub destination is `santi020k/pawl/docs-production` and the status is **In Sync**.
+2. Run `gh secret list --repo santi020k/pawl --env docs-production` and confirm both Cloudflare names are present. This lists metadata only; it does not prove the values are valid.
+3. Inspect the latest **Deploy Docs** run. Its initial check rejects missing credentials before installing dependencies or building; a successful Cloudflare deployment verifies that the credentials work.
+
+If a sync fails, repair the existing connection and check its status before retrying the deployment. Keep the last working integration until its replacement has been verified. GitHub cannot return stored secret values, so do not delete a sync or its source secrets as a troubleshooting step. Changes to production secrets or their destination require explicit authorization.

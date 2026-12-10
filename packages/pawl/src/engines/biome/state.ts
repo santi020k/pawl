@@ -70,12 +70,9 @@ export const checkRuleFiles = (
       const relative = dir ? `${dir}/${file}` : file
       const path = join(root, relative)
       const current = existsSync(path) ? readFileSync(path, 'utf8').replaceAll('\r\n', '\n') : undefined
-      if (current !== undefined) contents[file] = current
-      return {
-        file: relative,
-        content,
-        status: current === undefined ? 'missing' : current === content ? 'ok' : 'stale'
-      }
+      if (current === undefined) return { file: relative, content, status: 'missing' }
+      contents[file] = current
+      return { file: relative, content, status: current === content ? 'ok' : 'stale' }
     })
     if (
       dir === '' &&

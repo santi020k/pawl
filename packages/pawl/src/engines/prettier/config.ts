@@ -1,7 +1,13 @@
+import { lstatSync } from 'node:fs'
 import { join } from 'node:path'
 import { firstExisting, PRETTIER_CONFIG_FILES } from '../../project/config-files.ts'
 import type { Policy, SetupIssue } from '../../types.ts'
-import { readJson, readJsonc } from '../../utils/json.ts'
+import { unsafePawlDirectory } from '../../utils/fs.ts'
+import { isRecord, readJson, readJsonc } from '../../utils/json.ts'
+
+import { matchesPreviousGeneration } from '../generation.ts'
+
+export const PRETTIER_GENERATION_FILE = '.pawl/prettier-generation.json'
 
 /** The Prettier options that express the standard's style. */
 export const prettierConfig = (policy: Policy): Record<string, string | number | boolean> => {
@@ -28,7 +34,7 @@ export interface PrettierConfigCheck {
  * Compare the project's Prettier config with the standard's style.
  * Only JSON configs can be read; a config written in JavaScript is left to its owner.
  */
-export const checkPrettierConfig = (root: string, policy: Policy): PrettierConfigCheck => {
+export const checkPrettierConfig = (root: string, policy: Policy, forSync = false): PrettierConfigCheck => {
   const file = firstExisting(root, PRETTIER_CONFIG_FILES)
 
   if (!file) {
@@ -52,6 +58,14 @@ export const checkPrettierConfig = (root: string, policy: Policy): PrettierConfi
   const drifted = Object.entries(prettierConfig(policy)).filter(([key, expected]) => value[key] !== expected)
 
   if (drifted.length === 0) return { status: 'ok', file }
+
+  if (!forSync && !unsafePawlDirectory(root)) {
+    const path = join(root, PRETTIER_GENERATION_FILE)
+    const stat = lstatSync(path, { throwIfNoEntry: false })
+    const record = stat?.isFile() && stat.nlink === 1 ? readJson<unknown>(path) : undefined
+    if (isRecord(record) && matchesPreviousGeneration(record, [file, policy.style], value))
+      return { status: 'ok', file }
+  }
 
   return {
     status: 'stale',

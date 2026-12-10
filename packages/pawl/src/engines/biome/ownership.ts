@@ -39,7 +39,7 @@ export const biomeOwnership = (
 }
 
 /** The ownership record, when it is a plain file in a plain .pawl folder inside the project. */
-const readRecord = (root: string): JsonRecord | undefined => {
+export const biomeOwnershipRecord = (root: string): JsonRecord | undefined => {
   if (unsafePawlDirectory(root)) return undefined
 
   const metadata = lstatSync(join(root, BIOME_OWNERSHIP_FILE), { throwIfNoEntry: false })
@@ -65,7 +65,7 @@ export const isBiomeOwnershipFor = (text: string, file: string): boolean => {
 
 /** Missing, malformed and older metadata grant no permission to replace existing scopes. */
 export const ownsBiomeOverrides = (root: string, file: string, config: JsonRecord): boolean => {
-  const record = readRecord(root)
+  const record = biomeOwnershipRecord(root)
   const hash = overridesHash(config)
 
   return record?.config === file && (record.overridesHash === hash || record.previousOverridesHash === hash)
@@ -82,7 +82,7 @@ const recordGlobals = (record: JsonRecord | undefined): string[] => {
  * when there is none: then a name the policy dropped looks like one the project added, and stays.
  */
 export const recordedBiomeGlobals = (root: string, file: string, config: JsonRecord): string[] =>
-  ownsBiomeOverrides(root, file, config) ? recordGlobals(readRecord(root)) : []
+  ownsBiomeOverrides(root, file, config) ? recordGlobals(biomeOwnershipRecord(root)) : []
 
 /**
  * True when the verified record matches this biome.json exactly: it holds no unfinished write and
@@ -95,7 +95,7 @@ export const biomeRecordCurrent = (
   config: JsonRecord,
   globals: readonly string[]
 ): boolean => {
-  const record = readRecord(root)
+  const record = biomeOwnershipRecord(root)
 
   return (
     record?.config === file &&

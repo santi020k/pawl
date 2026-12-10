@@ -24,10 +24,10 @@ Sizes are relative: S is a contained change in one layer, M touches several laye
 
 - [ ] Confirm the choices the versioning page makes, and change the page where they differ: a rule a minor release adds starts off, and only a major turns rules on or raises levels; a guard can gain a retired API in a minor; `--format agent` and `pretty` may change wording in a minor; a Node.js line is dropped only in a major, after its end of life.
 - [ ] `pawl check` keeps passing after a 1.x update without `pawl sync` (M). Today it exits 2 when the files `sync` writes differ from what the installed pawl would write. Tell a file pawl's own update made stale from one someone edited, and only fail on the second.
-- [ ] Windows as a required check (M): fix what fails in the Windows job, then drop `continue-on-error`.
-- [ ] Freeze the baseline (S): a JSON schema for `.pawl/baseline.json`, generated and covered by `check:generated` like the config schema, and a test that reads a baseline written by each earlier release.
-- [ ] Guard the standard (S): a release check that compares each rule's level and strict level with the last release, and fails a minor release that turns a rule on or raises a level.
-- [ ] Run `scripts/check-pack-plugins.ts` in the release workflow, not only in the weekly canary (S).
+- [x] Require the Windows package tests and self-check in CI and before publishing.
+- [x] Freeze the baseline (S): a JSON schema for `.pawl/baseline.json`, generated and covered by `check:generated` like the config schema, and a test that reads a baseline written by each earlier release.
+- [x] Check catalog levels in default and strict mode against the previous compatible release before merging a release branch and before publishing. A new enabled rule or an increased level fails the check.
+- [x] Test every pack against its oldest and newest plugin version before publishing and in the weekly canary.
 - [ ] Look over the CLI and the config once more for renames or changed defaults wanted before the freeze: `pawl --help`, each command's flags and the config reference (S).
 
 ## Outside the code

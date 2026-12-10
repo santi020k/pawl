@@ -42,7 +42,7 @@ Read the release's notes in the [changelog](/changelog/) first. Until 1.0, a min
    npm install -D --save-exact @biomejs/biome@2.6.8
    ```
 
-3. Run `pawl sync`. It rewrites the files pawl writes from the policy where the new release writes them differently: the root `biome.json`, the rules in `.pawl/rules/`, `.oxlintrc.json` and the Prettier config. ESLint reads the policy live, so it has nothing to sync. Until these files match, `pawl check` in CI exits with code 2.
+3. Run `pawl sync`. It rewrites the files pawl writes from the policy where the new release writes them differently: the root `biome.json`, the rules in `.pawl/rules/`, `.oxlintrc.json` and the Prettier config. ESLint reads the policy live, so it has nothing to sync. A stale config normally makes `pawl check --ci` exit with code 2. A compatible Pawl update can keep using generated Biome, Oxlint and Prettier configs, including existing Biome guard files, while their contents and inputs match the previous release’s record. Commit `.pawl/biome-overrides.json`, `.pawl/oxlint-globals.json` and `.pawl/prettier-generation.json` alongside the files they describe when Pawl creates them. Running `pawl sync` updates the generated files and their records.
 
 4. Run `pawl check`. A release that adds a rule, or makes one stricter, can report findings the baseline does not cover, and they fail like any new finding. Fix them, or run `pawl baseline` to accept them; the change to `.pawl/baseline.json` shows in review.
 

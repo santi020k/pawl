@@ -18,6 +18,7 @@ import type { Level, Policy, Runtime, SetupIssue } from '../../types.ts'
 import { ancestors, unsafePawlDirectory } from '../../utils/fs.ts'
 import { isRecord, readJson, readJsonc, sameJson, sortKeys } from '../../utils/json.ts'
 import { plural } from '../../utils/text.ts'
+import { engineInputs, matchesPreviousGeneration } from '../generation.ts'
 import { OXLINT_RULES, OXLINT_TYPE_AWARE_RULES } from './rules.ts'
 
 /** Oxlint's own name back to the neutral one, for reading its report. */
@@ -375,17 +376,21 @@ export const oxlintOwnership = (
  * The policy globals pawl last wrote into .oxlintrc.json. Empty without a plain, readable record:
  * then a name the policy dropped looks like one the project added, and stays.
  */
-export const recordedOxlintGlobals = (root: string): string[] => {
+const oxlintRecord = (root: string): Record<string, unknown> | undefined => {
   const path = join(root, OXLINT_OWNERSHIP_FILE)
 
-  if (unsafePawlDirectory(root)) return []
+  if (unsafePawlDirectory(root)) return undefined
 
   const stat = lstatSync(path, { throwIfNoEntry: false })
 
-  if (!stat?.isFile() || stat.isSymbolicLink()) return []
+  if (!stat?.isFile() || stat.isSymbolicLink()) return undefined
 
   const record = readJson<unknown>(path)
-  const globals = isRecord(record) && record.version === 1 ? record.globals : undefined
+  return isRecord(record) && record.version === 1 ? record : undefined
+}
+
+export const recordedOxlintGlobals = (root: string): string[] => {
+  const globals = oxlintRecord(root)?.globals
 
   return Array.isArray(globals) ? globals.filter((name): name is string => typeof name === 'string') : []
 }
@@ -450,7 +455,12 @@ export interface OxlintConfigCheck {
 }
 
 /** Compare the project's .oxlintrc.json with what the policy calls for. */
-export const checkOxlintConfig = (root: string, policy: Policy, context?: OxlintContext): OxlintConfigCheck => {
+export const checkOxlintConfig = (
+  root: string,
+  policy: Policy,
+  context?: OxlintContext,
+  forSync = false
+): OxlintConfigCheck => {
   const path = join(root, OXLINT_CONFIG_FILE)
 
   if (!existsSync(path)) {
@@ -496,6 +506,15 @@ export const checkOxlintConfig = (root: string, policy: Policy, context?: Oxlint
   ) {
     return { status: 'ok' }
   }
+
+  // A compatible upgrade may render the same policy differently. Sync can still refresh the file.
+  if (
+    !forSync &&
+    current &&
+    oxlintRecordCurrent(root, policy) &&
+    matchesPreviousGeneration(oxlintRecord(root)?.generation, engineInputs(policy, context), current)
+  )
+    return { status: 'ok' }
 
   return {
     status: 'stale',

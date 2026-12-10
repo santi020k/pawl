@@ -50,7 +50,8 @@ const KINDS: readonly Kind[] = [
   { test: /\.ya?ml$/, globs: ['*.yaml', '*.yml'] },
   { test: /\.md$/, globs: ['*.md'] },
   { test: /\.toml$/, globs: ['*.toml'] },
-  { test: /\.html$/, globs: ['*.html'] }
+  { test: /\.html$/, globs: ['*.html'] },
+  { test: /\.d\.[cm]?ts$/, globs: ['*.d.ts', '*.d.mts', '*.d.cts'] }
 ]
 
 const kindOf = (file: string): number => KINDS.findLastIndex(kind => kind.test.test(file))
@@ -487,7 +488,7 @@ export interface EffectiveResult {
   fixes: number
   /** Rules the old config ran on some sampled file that pawl does not run there, whatever the policy says. */
   cannotRun: string[]
-  /** A rule and file that stayed looser than the old config even after an exact fix. */
+  /** A sampled rule and file with a lower level or different options after the final comparison. */
   unmatched: string[]
   /** Rules whose old options pawl's plugin for them refuses, so they keep pawl's options. */
   rejectedOptions: string[]
@@ -878,26 +879,29 @@ export const compareEffective = async ({
       const left = best ? ofKind.length - best.count : Number.POSITIVE_INFINITY
 
       /** Place a fix once: one that changed nothing the first time will not the second. */
-      const fix = (files: string[], tier: number, value: Value, indexes: number[]): void => {
+      const fix = (files: string[], tier: number, value: Value, indexes: number[]): boolean => {
         const id = `${JSON.stringify(files)}\0${name}\0${JSON.stringify(sortedKeys(value))}`
 
-        if (tried.has(id)) return
+        if (tried.has(id)) return false
 
         tried.add(id)
         place(files, tier, kind, name, value)
         lastFixes.push({ key: `${tier}:${JSON.stringify(files)}`, name, indexes })
         fixed += 1
+
+        return true
       }
 
       // The tier keeps each fix after every compact override, in the order it was found.
       if (best && new Set(ofKind.map(other => samples[other]?.dir)).size > 1 && left < items.length) {
-        fix(
+        const added = fix(
           globsIn('', kind),
           4 + round * 2,
           best.value,
-          items.map(item => item.index)
+          items.filter(item => same(item.value, best.value)).map(item => item.index)
         )
-        continue
+
+        if (added) continue
       }
 
       for (const { index, value } of items) {

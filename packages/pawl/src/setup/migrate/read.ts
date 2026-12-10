@@ -66,7 +66,8 @@ const SAMPLE_KINDS: ReadonlyArray<{ test: RegExp; fallback?: string }> = [
   { test: /\.ya?ml$/ },
   { test: /\.md$/ },
   { test: /\.toml$/ },
-  { test: /\.html$/ }
+  { test: /\.html$/ },
+  { test: /\.d\.[cm]?ts$/ }
 ]
 
 const TEST_FILE = /\.(test|spec)\.|(^|\/)__tests__\//
@@ -545,12 +546,12 @@ const listClasses = (pattern: string): string[] | undefined => {
   for (const char of chars) {
     const rest = listClasses(`${pattern.slice(0, open)}${globLiteral(char)}${pattern.slice(close + 1)}`)
 
-    if (!rest) return undefined
+    if (!rest || listed.length + rest.length > LISTED_LIMIT) return undefined
 
     listed.push(...rest)
   }
 
-  return listed.length <= LISTED_LIMIT ? listed : undefined
+  return listed
 }
 
 /** `@(a|b)` in a minimatch pattern, which stands for `a` or `b`. */
@@ -574,7 +575,7 @@ const listExtglobs = (pattern: string): string[] | undefined => {
   for (const choice of (group[1] ?? '').split('|')) {
     const rest = listExtglobs(`${before}${choice}${after}`)
 
-    if (!rest) return undefined
+    if (!rest || listed.length + rest.length > LISTED_LIMIT) return undefined
 
     listed.push(...rest)
   }

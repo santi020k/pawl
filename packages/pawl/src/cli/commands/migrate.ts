@@ -1,6 +1,8 @@
 /** `pawl migrate`: turn an ESLint config into a policy, then run `init`. */
 
+import { join } from 'node:path'
 import { EXIT_OK } from '../../check/result.ts'
+import { resolvePolicy } from '../../policy/load.ts'
 import { planMigrate } from '../../setup/migrate/plan.ts'
 import { describeMigration } from '../../setup/migrate/report.ts'
 import { applyPlan } from '../../setup/plan.ts'
@@ -18,6 +20,7 @@ export const runMigrate = async (root: string, flags: Flags): Promise<number> =>
   const plan = await planMigrate({
     root,
     keepConfig: flags['keep-config'] === true,
+    existingFilesOnly: flags['existing-files-only'] === true,
     adoptStandard: flags['adopt-standard'] === true,
     ...(flags.extends ? { extends: flags.extends } : {})
   })
@@ -52,6 +55,8 @@ export const runMigrate = async (root: string, flags: Flags): Promise<number> =>
     return EXIT_OK
   }
 
+  const policy = await resolvePolicy(plan.policy, join(root, 'pawl.config.ts'), 'pawl.config.ts')
+
   applyPlan(plan)
 
   if (ui) {
@@ -71,7 +76,7 @@ export const runMigrate = async (root: string, flags: Flags): Promise<number> =>
   return runInit(
     root,
     packs.length > 0 ? { ...flags, packs } : flags,
-    true,
+    policy,
     plan.policyPackage ? [plan.policyPackage] : []
   )
 }

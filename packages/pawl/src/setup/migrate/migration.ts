@@ -19,6 +19,8 @@ export interface MigrateOptions {
    * is compared by its effect on sample files. Not with `extends`.
    */
   adoptStandard?: boolean
+  /** Compare only files present in the project. Future-only scopes are not sampled. */
+  existingFilesOnly?: boolean
 }
 
 export interface RuleChange {

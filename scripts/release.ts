@@ -12,6 +12,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { checkStandard } from './standard-compatibility.ts'
 
 export interface ReleasePackage {
   name: string
@@ -180,7 +181,7 @@ const say = (message: string): void => {
 
 const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms))
 
-const check = (branch = run('git', ['rev-parse', '--abbrev-ref', 'HEAD'])): void => {
+const check = async (branch = run('git', ['rev-parse', '--abbrev-ref', 'HEAD'])): Promise<void> => {
   const problems = sourceProblems({
     branch,
     packages: readPackages(),
@@ -190,6 +191,7 @@ const check = (branch = run('git', ['rev-parse', '--abbrev-ref', 'HEAD'])): void
   })
   if (problems.length > 0)
     throw new Error(`The release branch is not ready:\n${problems.map(problem => `- ${problem}`).join('\n')}`)
+  await checkStandard(root, branch.slice(branchPrefix.length))
   say(`${branch} is ready to merge.`)
 }
 
@@ -237,8 +239,10 @@ const plan = (): void => {
   say(`publish=${publish}`)
 }
 
-const publish = (): void => {
+const publish = async (): Promise<void> => {
   const states = packageStates(readPackages())
+  const pending = states.find(({ state }) => state !== 'published')
+  if (pending) await checkStandard(root, pending.pkg.version)
   // Publish with npm's trusted publishing only: a stored token must never be the credential.
   const { NODE_AUTH_TOKEN: _nodeAuthToken, NPM_TOKEN: _npmToken, ...env } = process.env
   const work = mkdtempSync(join(tmpdir(), 'pawl-release-'))
@@ -304,10 +308,10 @@ const notes = (file: string | undefined): void => {
 
 const main = async (): Promise<void> => {
   const [command, argument] = process.argv.slice(2)
-  if (command === 'check') check(argument)
+  if (command === 'check') await check(argument)
   else if (command === 'guard') guard(argument)
   else if (command === 'plan') plan()
-  else if (command === 'publish') publish()
+  else if (command === 'publish') await publish()
   else if (command === 'verify') await verify()
   else if (command === 'notes') notes(argument)
   else throw new Error('Usage: node scripts/release.ts <check|guard|plan|publish|verify|notes>')

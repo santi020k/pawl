@@ -94,6 +94,19 @@ const SECTIONS: readonly HelpSection[] = [
     ]
   },
   {
+    title: 'Options for sync',
+    commands: ['sync'],
+    rows: [row('--dry-run', 'Show which generated files would change')]
+  },
+  {
+    title: 'Options for add',
+    commands: ['add'],
+    rows: [
+      row('--dry-run', 'Show the policy edits and package installation command'),
+      row('--no-install', 'Write the dependencies to package.json and skip installation')
+    ]
+  },
+  {
     title: 'Options for upgrade',
     commands: ['upgrade'],
     rows: [
@@ -107,6 +120,7 @@ const SECTIONS: readonly HelpSection[] = [
     rows: [
       row('--keep-config', 'Write the policy and leave the ESLint config file alone'),
       row('--extends <policy>', 'Build on a policy package or file, and carry over only what differs from it'),
+      row('--existing-files-only', 'Compare rules on files in the project and skip stand-ins for future files'),
       row('--adopt-standard', "Take pawl's levels where pawl runs the rule too; keep only what pawl would not enforce")
     ]
   },
@@ -258,6 +272,7 @@ export const OPTIONS = {
   'no-editor': { type: 'boolean' },
   'no-install': { type: 'boolean' },
   'keep-config': { type: 'boolean' },
+  'existing-files-only': { type: 'boolean' },
   'adopt-standard': { type: 'boolean' },
   extends: { type: 'string' },
   help: { type: 'boolean', short: 'h' },
@@ -267,6 +282,24 @@ export const OPTIONS = {
 export type Flags = ReturnType<typeof parseArgs<{ options: typeof OPTIONS; allowPositionals: true }>>['values']
 
 export class UsageError extends Error {}
+
+/** Refuse a write when the caller asked for a preview or a narrower scope the command cannot honour. */
+export const validateWriteScope = (command: string, args: readonly string[], flags: Flags): void => {
+  if (flags['dry-run'] && !['init', 'migrate', 'sync', 'add', 'upgrade'].includes(command))
+    throw new UsageError(`"pawl ${command}" does not support --dry-run. Run "pawl check" to inspect findings.`)
+
+  const scoped = flags.changed || flags.since !== undefined || flags.scope !== undefined
+  if (command === 'baseline' && (args.length > 0 || scoped))
+    throw new UsageError('"pawl baseline" records the whole project. Run "pawl check" to inspect a subset of files.')
+
+  if (
+    ['init', 'migrate', 'add', 'sync', 'upgrade'].includes(command) &&
+    (scoped || (command !== 'add' && args.length > 0))
+  )
+    throw new UsageError(
+      `"pawl ${command}" applies to the whole project. Run "pawl check" to inspect a subset of files.`
+    )
+}
 
 /** The value of --format, or the default for whoever runs pawl when it is not given. */
 export const outputFormat = (flags: Flags, fallback: OutputFormat = 'pretty'): OutputFormat => {

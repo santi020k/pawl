@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename, dirname, join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { getRule } from '../src/catalog/rules.ts'
 import { check } from '../src/check/check.ts'
 import { exitCode } from '../src/check/result.ts'
@@ -22,8 +22,10 @@ import { defaultPolicy, mergeLayers } from '../src/policy/merge.ts'
 import { detect } from '../src/project/detect.ts'
 import { toolset } from '../src/project/toolset.ts'
 import { doctor } from '../src/report/doctor.ts'
+import { planOxlintConfig } from '../src/setup/engine-configs.ts'
 import { planInit } from '../src/setup/init.ts'
 import { applyPlan } from '../src/setup/plan.ts'
+import * as release from '../src/version.ts'
 import { link, project, withoutTsgolint, write } from './helpers.ts'
 
 const require = createRequire(import.meta.url)
@@ -42,6 +44,54 @@ describe('Oxlint rule list', () => {
 })
 
 describe('oxlintConfig', () => {
+  it('accepts an unchanged previous generation after a compatible upgrade and sync refreshes it', async () => {
+    const root = project({
+      'package.json': { name: 'upgrade', type: 'module' },
+      'index.js': 'export const answer = 42\n'
+    })
+    link(root)
+    const version = vi.spyOn(release, 'VERSION', 'get')
+
+    const rules = OXLINT_RULES as Record<string, string>
+    const previous = rules['no-debugger'] as string
+
+    try {
+      version.mockReturnValue('1.0.0')
+      // The previous generator did not emit this mapping. Restore it to model the upgrade.
+      delete rules['no-debugger']
+      const plan = await planInit({ root, engine: 'oxlint', install: false, editor: false })
+      applyPlan(plan)
+      const { policy } = plan
+      const detection = detect(root)
+      const context = oxlintContextFor(detection, root)
+      rules['no-debugger'] = previous
+      const file = '.oxlintrc.json'
+      const generated = JSON.parse(readFileSync(join(root, file), 'utf8')) as Record<string, unknown>
+
+      expect(checkOxlintConfig(root, policy, context).status).toBe('stale')
+      version.mockReturnValue('1.1.0')
+      expect(checkOxlintConfig(root, policy, context).status).toBe('ok')
+      const result = await check({ root, files: ['index.js'] })
+      expect(result.commands).toContain('oxlint index.js')
+      expect(exitCode(result, true)).toBe(0)
+      expect(checkOxlintConfig(root, { ...policy, strict: true }, context).status).toBe('stale')
+      expect(checkOxlintConfig(root, policy, { ...context, typeAware: true }).status).toBe('stale')
+      write(root, { [file]: { ...generated, rules: {} } })
+      expect(checkOxlintConfig(root, policy, context).status).toBe('stale')
+      write(root, { [file]: generated })
+      version.mockReturnValue('2.0.0')
+      expect(checkOxlintConfig(root, policy, context).status).toBe('stale')
+      version.mockReturnValue('1.1.0')
+      const refresh = planOxlintConfig(root, policy, detection)
+      expect(refresh).toBeDefined()
+      refresh?.apply()
+      expect(planOxlintConfig(root, policy, detection)).toBeUndefined()
+    } finally {
+      rules['no-debugger'] = previous
+      version.mockRestore()
+    }
+  })
+
   it('writes the rules Oxlint enforces under its own names, with the plugins they need', () => {
     const config = oxlintConfig(defaultPolicy(), { typescript: true, technologies: ['react'] }) as {
       plugins: string[]

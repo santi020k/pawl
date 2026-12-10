@@ -9,9 +9,13 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/release.yml"
+      - ".github/workflows/windows.yml"
+      - ".github/workflows/pack-plugins.yml"
+      - "scripts/check-pack-plugins.ts"
       - "packages/pawl/**"
       - "packages/pawl-policy/**"
       - "scripts/release.ts"
+      - "scripts/standard-compatibility.ts"
       - "package.json"
       - "pnpm-lock.yaml"
       - "pnpm-workspace.yaml"
@@ -26,22 +30,19 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  prepare:
     if: github.ref == 'refs/heads/main'
-    name: Publish and tag
+    name: Check release inputs
+    timeout-minutes: 10
     runs-on: ubuntu-latest
-    timeout-minutes: 25
-    environment:
-      name: npm
-      url: https://www.npmjs.com/package/@santi020k/pawl
     permissions:
-      # To start the docs deploy once the release exists.
-      actions: write
-      # To read the checks that passed on the release pull request.
+      contents: read
       checks: read
-      contents: write
       pull-requests: read
-      id-token: write
+    outputs:
+      publish: ${{ steps.plan.outputs.publish }}
+      version: ${{ steps.plan.outputs.version }}
+      validated: ${{ steps.trusted.outputs.validated }}
 
     steps:
       - name: Check out repository
@@ -53,12 +54,6 @@ jobs:
         uses: santi020k/quality/actions/setup-pnpm@b456ccc07a80cac227cc314be16c8309557ea8e6 # v2.1.0
         with:
           node-version: 22
-
-      # npm trusted publishing (OIDC) needs a recent npm; no NPM_TOKEN is stored.
-      - name: Install npm with trusted publishing support
-        run: |
-          npm install --global npm@12.1.0
-          test "$(npm --version)" = "12.1.0"
 
       - name: Plan the release
         id: plan
@@ -80,6 +75,7 @@ jobs:
             Required checks (Node 22)
             Required checks (Node 24)
             Language tools (macOS)
+            Windows / Package
         run: |
           passed_on_pull_request() {
             local found number head name conclusions
@@ -124,16 +120,62 @@ jobs:
             echo "::notice::${reason} The gate runs here."
           fi
 
+  windows:
+    needs: prepare
+    if: needs.prepare.outputs.publish == 'true' && needs.prepare.outputs.validated != 'true'
+    uses: ./.github/workflows/windows.yml
+
+  packs:
+    needs: prepare
+    if: needs.prepare.outputs.publish == 'true'
+    uses: ./.github/workflows/pack-plugins.yml
+
+  release:
+    needs: [prepare, windows, packs]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' &&
+      (needs.packs.result == 'success' || (needs.packs.result == 'skipped' && needs.prepare.outputs.publish == 'false')) &&
+      (needs.windows.result == 'success' || (needs.windows.result == 'skipped' &&
+      (needs.prepare.outputs.publish == 'false' || needs.prepare.outputs.validated == 'true')))
+    name: Publish and tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/@santi020k/pawl
+    permissions:
+      # To start the docs deploy once the release exists.
+      actions: write
+      contents: write
+      id-token: write
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Set up pnpm workspace
+        uses: santi020k/quality/actions/setup-pnpm@b456ccc07a80cac227cc314be16c8309557ea8e6 # v2.1.0
+        with:
+          node-version: 22
+
+      # npm trusted publishing (OIDC) needs a recent npm; no NPM_TOKEN is stored.
+      - name: Install npm with trusted publishing support
+        run: |
+          npm install --global npm@12.1.0
+          test "$(npm --version)" = "12.1.0"
+
       - name: Validate repository
-        if: steps.plan.outputs.publish == 'true' && steps.trusted.outputs.validated != 'true'
+        if: needs.prepare.outputs.publish == 'true' && needs.prepare.outputs.validated != 'true'
         run: pnpm ok
 
       - name: Install the packed package like a consumer
-        if: steps.plan.outputs.publish == 'true' && steps.trusted.outputs.validated != 'true'
+        if: needs.prepare.outputs.publish == 'true' && needs.prepare.outputs.validated != 'true'
         run: pnpm run check:packed-install
 
       - name: Publish to npm with provenance
-        if: steps.plan.outputs.publish == 'true'
+        if: needs.prepare.outputs.publish == 'true'
         run: pnpm run release
 
       # Only a 404 means the release is missing; any other failure stops the run.
@@ -141,7 +183,7 @@ jobs:
         id: find
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.plan.outputs.version }}
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           if FOUND=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/v${VERSION}" --jq .tag_name 2>&1); then
             echo "released=true" >> "$GITHUB_OUTPUT"
@@ -153,14 +195,14 @@ jobs:
           fi
 
       - name: Verify the published packages
-        if: steps.plan.outputs.publish == 'true' || steps.find.outputs.released == 'false'
+        if: needs.prepare.outputs.publish == 'true' || steps.find.outputs.released == 'false'
         run: node scripts/release.ts verify
 
       - name: Create the tag and GitHub release
         if: steps.find.outputs.released == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.plan.outputs.version }}
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           TAG="v${VERSION}"
           # A published tag never moves: refuse one that points at another commit. The last line is

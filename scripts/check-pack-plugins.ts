@@ -7,7 +7,7 @@
 //   node scripts/check-pack-plugins.ts latest   each plugin at its newest version
 //
 // Needs the built package: run "pnpm --filter @santi020k/pawl run build" first. It installs with
-// npm from the registry, so it is for the weekly canary and for a person checking a range, not for
+// npm from the registry, so it runs before publication and in the weekly canary, outside
 // `pnpm ok`.
 import { spawnSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -226,7 +226,7 @@ const main = async (): Promise<void> => {
 
   if (stepSummary) appendFileSync(stepSummary, `${summary}\n`)
 
-  if (check.status === 2 || setup.length > 0) process.exitCode = 1
+  if ((check.status !== 0 && check.status !== 1) || setup.length > 0) process.exitCode = 1
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) await main()

@@ -168,6 +168,8 @@ jobs:
 
       - name: Validate repository
         if: needs.prepare.outputs.publish == 'true' && needs.prepare.outputs.validated != 'true'
+        env:
+          VITEST_MAX_WORKERS: 2
         run: pnpm ok
 
       - name: Install the packed package like a consumer

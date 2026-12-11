@@ -1,17 +1,17 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { ESLint } from 'eslint'
 import { describe, expect, it } from 'vitest'
 import { eslintPlan } from '../src/engines/eslint/plan.ts'
 import { resolvePolicy } from '../src/policy/load.ts'
 import { allTechnologies, detect, packageTechnologies, technologies } from '../src/project/detect.ts'
-import { pickGroupSamples, SAMPLE_TRIES } from '../src/setup/migrate/effective.ts'
+import { compareEffective, pickGroupSamples, SAMPLE_TRIES } from '../src/setup/migrate/effective.ts'
 import { MIGRATION_REPORT } from '../src/setup/migrate/migration.ts'
 import { planMigrate } from '../src/setup/migrate/plan.ts'
 import { applyPlan } from '../src/setup/plan.ts'
 import type { PolicyInput } from '../src/types.ts'
 import { isRecord } from '../src/utils/json.ts'
-import { link, project } from './helpers.ts'
+import { link, linkTypescript, project } from './helpers.ts'
 
 /**
  * A flat config shaped like `defineConfig({ projects })` from @santi020k/eslint-config-basic: the
@@ -156,6 +156,90 @@ describe('migrating a config too scoped to replay', { timeout: 120_000 }, () => 
     expect(await level(after, 'apps/api/src/index.test.js', 'no-console')).toBe('off')
   })
 
+  it('tries a package override after a broader override has no effect', async () => {
+    const samples = ['apps/web', 'apps/api'].map(dir => ({ dir, file: `${dir}/src/index.ts`, kind: 0 }))
+    const result = await compareEffective({
+      samples,
+      core: undefined,
+      old: { calculateConfigForFile: async () => ({ rules: { 'no-alert': 'error' } }) },
+      engineFor: async ({ overrides }) => ({
+        calculateConfigForFile: async file => {
+          const dir = samples.find(sample => sample.file === file)?.dir
+          const scoped = overrides?.find(override => override.files.includes(`${dir}/**/*.ts`))
+
+          return { rules: { 'no-alert': scoped?.rules?.['no-alert'] ?? 'off' } }
+        }
+      })
+    })
+
+    expect(result.unmatched).toEqual([])
+    expect(result.overrides).toHaveLength(2)
+  })
+
+  it('preserves empty-function options independently of empty-block options', async () => {
+    const root = fixture()
+    const file = 'packages/core/src/index.ts'
+
+    linkTypescript(root)
+    writeFileSync(join(root, file), 'export function example() {}\n')
+    writeFileSync(join(root, 'tsconfig.json'), '{}')
+    writeFileSync(
+      join(root, 'eslint.config.js'),
+      "import ts from 'typescript-eslint'\n" +
+        CONFIG.replace(
+          "...layer('apps/api'),",
+          `...layer('apps/api'),
+        { files: ['**/*.ts'], languageOptions: { parser: ts.parser }, plugins: { '@typescript-eslint': ts.plugin },
+          rules: { 'no-empty': ['warn', { allowEmptyCatch: true }], '@typescript-eslint/no-empty-function': ['error', { allow: ['arrowFunctions'] }] } },`
+        )
+    )
+
+    const before = new ESLint({ cwd: root })
+    const migration = await planMigrate({ root, existingFilesOnly: true })
+    const after = await pawlEngine(root, migration.policy)
+    const rules = ['no-empty', '@typescript-eslint/no-empty-function']
+    const configBefore = await before.calculateConfigForFile(file)
+    const configAfter = await after.calculateConfigForFile(file)
+
+    for (const rule of rules) expect(configAfter.rules[rule], rule).toEqual(configBefore.rules[rule])
+  })
+
+  it('preserves a rule that applies only to TypeScript declarations', async () => {
+    const root = fixture()
+    const source = 'packages/core/src/module.ts'
+    const declarations = ['ts', 'mts', 'cts'].map(extension => `packages/core/src/module.d.${extension}`)
+
+    for (const file of [source, ...declarations]) writeFileSync(join(root, file), 'export {}\n')
+    writeFileSync(
+      join(root, 'eslint.config.js'),
+      CONFIG.replace(
+        "...layer('apps/api'),",
+        `...layer('apps/api'),
+        { files: ['**/*.{ts,mts,cts}'], rules: { 'no-alert': 'off' } },
+        { files: ['**/*.d.{ts,mts,cts}'], rules: { 'no-alert': 'error' } },`
+      )
+    )
+
+    const migration = await planMigrate({ root })
+    const after = await pawlEngine(root, migration.policy)
+
+    expect(migration.samples.some(file => declarations.includes(file))).toBe(true)
+    for (const file of declarations) expect(await level(after, file, 'no-alert'), file).toBe('error')
+    expect(await level(after, source, 'no-alert')).toBe('off')
+  })
+
+  it('compares existing files without creating samples for empty scopes when requested', async () => {
+    const root = fixture()
+    const migration = await planMigrate({ root, existingFilesOnly: true })
+    const after = await pawlEngine(root, migration.policy)
+
+    expect(migration.samples).toContain('apps/web/src/index.js')
+    expect(migration.samples.every(file => existsSync(join(root, file)))).toBe(true)
+    expect(migration.notes.join(' ')).toContain('Compared existing files only')
+    expect(await level(after, 'apps/web/src/index.js', 'no-alert')).toBe('error')
+    expect(await level(after, 'apps/api/src/index.test.js', 'no-console')).toBe('off')
+  })
+
   it('reports what it compared, grouped and counted, and what it left out', async () => {
     const root = fixture()
     const migration = await planMigrate({ root })
@@ -235,7 +319,7 @@ describe('migrating a config too scoped to replay', { timeout: 120_000 }, () => 
 
     expect(migration.effective?.entries).toBeGreaterThan(24)
     expect(migration.samples).toContain('scripts/build.js')
-    expect(migration.leftOut.join('\n')).not.toContain('stayed looser')
+    expect(migration.leftOut.join('\n')).not.toContain('still had a lower level or different options')
 
     for (const file of ['src/index.js', 'scripts/build.js', 'scripts/future.js'])
       expect(await level(after, file, 'no-console'), file).toBe(await level(before, file, 'no-console'))
@@ -263,7 +347,7 @@ describe('migrating a config too scoped to replay', { timeout: 120_000 }, () => 
 
     expect(migration.effective?.entries).toBeGreaterThan(24)
     expect(migration.samples).toEqual(expect.arrayContaining(['scripts/b.js', 'tools/scripts/a.js']))
-    expect(migration.leftOut.join('\n')).not.toContain('stayed looser')
+    expect(migration.leftOut.join('\n')).not.toContain('still had a lower level or different options')
 
     for (const file of [
       'src/index.js',

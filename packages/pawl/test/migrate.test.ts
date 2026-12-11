@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { loadPolicy } from '../src/policy/load.ts'
@@ -247,6 +247,8 @@ describe('migrating from an ESLint config, with the real ESLint', { timeout: 60_
           '**/*.{gen,auto}.ts',
           '@(a|b)/**',
           'z/[z-a]/**',
+          'many/@(a|b)'.repeat(20),
+          `many/${'[ab]'.repeat(20)}`,
           'src/+(a|b).js'
         ])} }, { rules: { 'no-var': 'error' } }]\n`,
         'src/app/[slug]/page.js': 'export const a = 1\n'
@@ -267,7 +269,14 @@ describe('migrating from an ESLint config, with the real ESLint', { timeout: 60_
       'b'
     ])
 
-    for (const pattern of ['x/[!a]b', 'y/[a-z][a-z]', 'z/[z-a]', 'src/+(a|b).js']) {
+    for (const pattern of [
+      'x/[!a]b',
+      'y/[a-z][a-z]',
+      'z/[z-a]',
+      'many/@(a|b)'.repeat(20),
+      `many/${'[ab]'.repeat(20)}`,
+      'src/+(a|b).js'
+    ]) {
       expect(plan.notes).toContain(
         `The ignore pattern "${pattern}" has a part pawl cannot list out, such as a character class or an extglob. Add the paths it skips to "ignore" in the policy.`
       )
@@ -288,6 +297,23 @@ describe('migrating from an ESLint config, with the real ESLint', { timeout: 60_
     expect(plan.notes).toContain(
       'Could not read the Prettier config in prettier.config.js. Set "style" in the policy to match it, or "pawl fix" will format the code to the standard\'s style.'
     )
+  })
+
+  it('finishes setup from an external CLI before pawl is installed in the project', () => {
+    const root = fixture()
+
+    unlinkSync(join(root, 'node_modules/@santi020k/pawl'))
+
+    const run = spawnSync(
+      process.execPath,
+      [join(PACKAGE_ROOT, 'src/cli.ts'), 'migrate', '--existing-files-only', '--yes', '--no-install', '--no-baseline'],
+      { cwd: root, encoding: 'utf8' }
+    )
+
+    expect(run.status, run.stderr).toBe(0)
+    expect(run.stdout).toContain('Compared existing files only')
+    expect(existsSync(join(root, 'eslint.config.before-pawl.js'))).toBe(true)
+    expect(readFileSync(join(root, 'package.json'), 'utf8')).toContain('@santi020k/pawl')
   })
 
   it('shows the plan and changes nothing on a dry run, through the command line', () => {

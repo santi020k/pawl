@@ -460,10 +460,16 @@ export const planMigrate = async ({
   root,
   keepConfig = false,
   extends: parent,
+  existingFilesOnly = false,
   adoptStandard = false
 }: MigrateOptions): Promise<MigratePlan> => {
   if (adoptStandard && parent !== undefined)
     throw new Error('--adopt-standard compares with pawl alone, so it does not work with --extends. Use one of them.')
+
+  if (existingFilesOnly && parent !== undefined)
+    throw new Error(
+      '--existing-files-only compares with pawl alone, so it does not work with --extends. Use one of them.'
+    )
 
   const source = findSource(root)
   const eslint = await loadEslint(root, source)
@@ -483,10 +489,18 @@ export const planMigrate = async ({
     technologies: allTechnologies(detection),
     dependencies: detection.dependencies
   }
-  const old = await resolveSide(new eslint.Reader({ cwd: root }), pickSamples(root, detection.typescript), eslint.core)
+  const reader = new eslint.Reader({ cwd: root })
+  const scoped = scopes.overrides.map(override => override.files)
+  const folders = projectFolders(root, detection, scoped.flat())
+  const existing = existingFilesOnly ? await pickGroupSamples(root, folders, readsFile(reader), scoped) : undefined
+  const old = await resolveSide(
+    reader,
+    existing ? existing.samples.map(({ file }) => [file]) : pickSamples(root, detection.typescript),
+    eslint.core
+  )
 
-  // A future-only scope still needs its plugin and pack, even with no sample in today's tree.
-  for (const [name, rule] of scopes.rules) {
+  // Include future-only scopes when the migration compares them.
+  for (const [name, rule] of existing ? [] : scopes.rules) {
     if (!scopes.names.has(canonicalName(name))) continue
 
     const previous = old.rules.get(name)
@@ -567,7 +581,8 @@ export const planMigrate = async ({
       `Could not read the ignore patterns of ${source.name}. Add the folders to skip to "ignore" in the policy.`
     )
 
-  const effectiveMode = adoptStandard || (parent === undefined && scopes.scopedEntries > REPLAY_LIMIT)
+  const effectiveMode =
+    existingFilesOnly || adoptStandard || (parent === undefined && scopes.scopedEntries > REPLAY_LIMIT)
   let notEnforced: MigratePlan['notEnforced'] = []
   let biomeOptionNames: string[] = []
   let effectiveSummary: EffectiveSummary | undefined
@@ -583,18 +598,21 @@ export const planMigrate = async ({
 
       return new Flat({ cwd: root, overrideConfigFile: true, overrideConfig: plan.config })
     }
-    const scoped = scopes.overrides.map(override => override.files)
-    const files = scoped.flat()
 
     // What the old config does is compared with pawl alone, not with the levels a sampled comparison kept.
     delete policy.rules
 
-    const reader = new eslint.Reader({ cwd: root })
-    const folders = projectFolders(root, detection, files)
-    const groups = await pickGroupSamples(root, folders, readsFile(reader), scoped)
+    const groups = existing ?? (await pickGroupSamples(root, folders, readsFile(reader), scoped))
     // A scope no sampled file is in, such as one for files that do not exist yet, is compared on a
     // made-up file, so what it sets is kept for the files it will have.
-    const standIns = await standInSamples(scoped, folders, groups.samples, readsFile(reader))
+    const standIns = existingFilesOnly
+      ? { samples: [], unmatched: [] }
+      : await standInSamples(scoped, folders, groups.samples, readsFile(reader))
+
+    if (existingFilesOnly)
+      notes.push(
+        'Compared existing files only. Review the old config before adding files in scopes that had no sample.'
+      )
     const result = await compareEffective({
       adoptStandard,
       samples: [...groups.samples, ...standIns.samples],
@@ -671,7 +689,7 @@ export const planMigrate = async ({
 
     if (result.unmatched.length > 0)
       leftOut.push(
-        `${plural(result.unmatched.length, 'rule')} stayed looser than the old config for a sampled file (${result.unmatched.slice(0, 4).join(', ')}${result.unmatched.length > 4 ? ' and more' : ''}).${result.ineffective.length > 0 ? ` An override for ${result.ineffective.slice(0, 4).join(', ')}${result.ineffective.length > 4 ? ' and more' : ''} changed nothing and was left out: pawl turns the rule off, or runs it under another name, after the policy.` : ''} Check those files by hand.`
+        `${plural(result.unmatched.length, 'rule and file pair')} still had a lower level or different options (${result.unmatched.slice(0, 4).join(', ')}${result.unmatched.length > 4 ? ' and more' : ''}).${result.ineffective.length > 0 ? ` An override for ${result.ineffective.slice(0, 4).join(', ')}${result.ineffective.length > 4 ? ' and more' : ''} had no effect and was left out.` : ''} Check those files by hand.`
       )
 
     if (result.adopted.length > 0)
@@ -777,6 +795,9 @@ export const planMigrate = async ({
   }
 
   const formatting = effectiveResult?.formatting ?? on(old.formatting).sort()
+  // Many file overrides can need the same plugin for the same rule.
+  notEnforced = [...new Map(notEnforced.map(item => [JSON.stringify([item.rule, item.needs]), item])).values()]
+
   const summary = {
     source: source.name,
     samples: effectiveResult?.samples ?? old.samples,
@@ -833,7 +854,7 @@ export const planMigrate = async ({
     )
 
   if (notEnforced.length > 0)
-    notes.push(`${plural(notEnforced.length, 'rule or pack')} cannot run yet. See ${MIGRATION_REPORT}.`)
+    notes.push(`${plural(notEnforced.length, 'plugin requirement')} cannot run yet. See ${MIGRATION_REPORT}.`)
 
   if (leftOut.length > 0)
     notes.push(

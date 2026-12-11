@@ -8,7 +8,7 @@ import { BASELINE_FILE } from '../src/check/baseline.ts'
 import { check } from '../src/check/check.ts'
 import { formatAgent } from '../src/check/output.ts'
 import { exitCode } from '../src/check/result.ts'
-import { BIOME_PRESET, biomeTechPreset } from '../src/engines/biome/config.ts'
+import { BIOME_PRESET, BIOME_VERSION, biomeTechPreset } from '../src/engines/biome/config.ts'
 import { doctor } from '../src/report/doctor.ts'
 import { planAdd } from '../src/setup/add.ts'
 import { describePlan, formatWritten, planInit, recordBaseline } from '../src/setup/init.ts'
@@ -220,7 +220,7 @@ describe('a real project, with the real Biome', { timeout: 60_000 }, () => {
     expect(json(root, 'package.json')).toMatchObject({
       devDependencies: {
         '@santi020k/pawl': `^${VERSION}`,
-        '@biomejs/biome': '2.6.8',
+        '@biomejs/biome': BIOME_VERSION,
         eslint: '^10.0.0',
         '@eslint/js': '^10.0.0'
       }
@@ -319,7 +319,7 @@ describe('a real project, with the real Biome', { timeout: 60_000 }, () => {
     const plan = await planInit({ root, workflow: true, agents: true })
 
     expect(plan.engines).toEqual(['biome', 'eslint'])
-    expect(plan.install).toBe('pnpm add -D -w @santi020k/pawl @biomejs/biome@2.6.8 eslint')
+    expect(plan.install).toBe(`pnpm add -D -w @santi020k/pawl @biomejs/biome@${BIOME_VERSION} eslint`)
     expect(plan.actions.map(action => action.path)).toEqual([
       'biome.json',
       '.pawl/biome-overrides.json',
@@ -1087,6 +1087,31 @@ describe('dry runs', () => {
       env: { ...process.env, CI: '', GITHUB_ACTIONS: '', NO_COLOR: '1', PAWL_AGENT: '0' }
     })
 
+  it.each([
+    ['fix', '--dry-run', 'example.js'],
+    ['baseline', '--dry-run'],
+    ['baseline', '--changed'],
+    ['baseline', '--since', 'HEAD'],
+    ['baseline', '--scope', 'root'],
+    ['baseline', 'example.js'],
+    ['sync', 'example.js'],
+    ['init', '--scope', 'root'],
+    ['upgrade', '--changed'],
+    ['add', 'react', '--since', 'HEAD'],
+    ['migrate', '--scope', 'root']
+  ])('refuses unsupported write scopes before changing files: %s %s', (...args) => {
+    const source = 'var value=1;\n'
+    const baseline = '{"version":1,"findings":{"example.js":{"no-var":3}}}\n'
+    const root = project({ 'example.js': source, [BASELINE_FILE]: baseline })
+
+    const result = cli(root, ...args)
+
+    expect(result.status).toBe(2)
+    expect(result.stderr).toContain('Run "pawl check"')
+    expect(readFileSync(join(root, 'example.js'), 'utf8')).toBe(source)
+    expect(readFileSync(join(root, BASELINE_FILE), 'utf8')).toBe(baseline)
+  })
+
   it('says there is nothing to sync, with no blank lines before it', async () => {
     const root = project({ 'package.json': { name: 'fixture', private: true } })
 
@@ -1310,7 +1335,7 @@ describe("the tools are the project's choice", { timeout: 60_000 }, () => {
 
     expect((await planAdd(root, ['yaml'])).install).toBe('npm install -D eslint typescript-eslint eslint-plugin-yml')
     expect((await planInit({ root, packs: ['markdown'] })).install).toBe(
-      'npm install -D --save-exact @biomejs/biome@2.6.8 && npm install -D @santi020k/pawl eslint typescript-eslint @eslint/markdown'
+      `npm install -D --save-exact @biomejs/biome@${BIOME_VERSION} && npm install -D @santi020k/pawl eslint typescript-eslint @eslint/markdown`
     )
 
     // Biome does not fully lint Vue, so the default init runs ESLint next to it.
@@ -1320,7 +1345,7 @@ describe("the tools are the project's choice", { timeout: 60_000 }, () => {
     })
 
     expect((await planInit({ root: vue })).install).toBe(
-      'npm install -D --save-exact @biomejs/biome@2.6.8 && npm install -D @santi020k/pawl eslint typescript-eslint'
+      `npm install -D --save-exact @biomejs/biome@${BIOME_VERSION} && npm install -D @santi020k/pawl eslint typescript-eslint`
     )
   })
 })

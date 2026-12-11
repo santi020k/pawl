@@ -60,6 +60,7 @@ After changing the policy, run `pawl sync` to rewrite the Biome, Oxlint and Pret
 | `biomeOptions`   | `Record<string, Record<string, unknown>>`                          | `{}`      |
 | `globals`        | `string[]` or `Record<string, 'readonly' \| 'writable'>`           | `{}`      |
 | `overrides`      | `{ files: string[], rules?, options?, biomeOptions?, globals? }[]` | `[]`      |
+| `testRunners`    | File globs by [test runner](#testrunners)                          | `{}`      |
 | `locked`         | `string[]`                                                         | `[]`      |
 | `ignore`         | `string[]`                                                         | `[]`      |
 | `gitignore`      | `boolean`                                                          | `true`    |
@@ -185,6 +186,20 @@ export default definePolicy({
 - Rules for a technology the project does not use are left out, as at the top level.
 - A locked rule keeps its stricter level in an override too, and the attempt is reported.
 - Pawl's own Docker and Markdown checks follow an override too: `{ files: ['CHANGELOG.md'], rules: { 'pawl/markdown-no-duplicate-headings': 'off' } }`. A [guard](/guide/guards/) and the ratchet's `pawl/no-new-disable` keep one level for the whole repo.
+
+### testRunners
+
+Scope runner-specific rules in projects that mix Vitest, Jest, Playwright and Node’s test runner. Each named runner takes a nonempty list of positive globs relative to the project root. A later policy layer replaces the list for each runner it names.
+
+```ts
+testRunners: {
+  vitest: ['packages/**/*.test.ts'],
+  playwright: ['e2e/**/*.spec.ts'],
+  node: ['scripts/**/*.test.mjs']
+}
+```
+
+Use the `jest` key for Jest suites. The [mixed-runner guide](/guide/existing-eslint/#mixed-test-runners) explains how ESLint, Oxlint and Biome handle unscoped tests and shared assertions.
 
 ### locked
 

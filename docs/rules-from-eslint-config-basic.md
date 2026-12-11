@@ -107,7 +107,6 @@ These work in a policy and set the rule they stand for.
 | `n/no-missing-import`                        | `import/no-unresolved`                    |
 | `qwik/jsx-key`                               | `react/jsx-key`                           |
 | `regexp/no-useless-escape`                   | `no-useless-escape`                       |
-| `@typescript-eslint/no-empty-function`       | `no-empty`                                |
 | `@typescript-eslint/no-unsafe-function-type` | `@typescript-eslint/no-empty-object-type` |
 | `@typescript-eslint/no-unused-expressions`   | `no-unused-expressions`                   |
 | `@typescript-eslint/no-unused-vars`          | `no-unused-vars`                          |

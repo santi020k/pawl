@@ -1,11 +1,14 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import * as guards from '../src/catalog/guards.ts'
 import { check } from '../src/check/check.ts'
+import * as generator from '../src/engines/biome/config.ts'
 import { BIOME_OWNERSHIP_FILE } from '../src/engines/biome/ownership.ts'
 import { applyPlan } from '../src/setup/plan.ts'
 import { planSync } from '../src/setup/sync.ts'
+import * as release from '../src/version.ts'
 import { link, PACKAGE_ROOT, project, write } from './helpers.ts'
 
 const policy = (files: string[]) => ({
@@ -38,6 +41,80 @@ const debuggerFiles = async (root: string): Promise<string[]> => {
 }
 
 describe('generated Biome override ownership', () => {
+  it('runs with verified scopes after a compatible generator update until sync refreshes them', async () => {
+    const version = vi.spyOn(release, 'VERSION', 'get').mockReturnValue('1.0.0')
+    const original = generator.biomeProjectConfig
+    const render = vi.spyOn(generator, 'biomeProjectConfig')
+
+    try {
+      const root = await fixture()
+      const before = contents(root, 'biome.json')
+      // The new release spells out an existing Biome default in the generated file.
+      render.mockImplementation((...args) => ({ ...original(...args), formatter: { enabled: true } }))
+      version.mockReturnValue('1.1.0')
+      expect(await debuggerFiles(root)).toEqual(['new.js'])
+      expect(contents(root, 'biome.json')).toBe(before)
+
+      write(root, { 'biome.json': before.replace('old.js', 'custom.js') })
+      expect((await check({ root })).setup.map(issue => issue.code)).toContain('biome-overrides-conflict')
+      write(root, { 'biome.json': before, 'pawl.config.json': policy(['new.js']) })
+      expect((await check({ root })).setup.map(issue => issue.code)).toContain('biome-config-stale')
+      write(root, { 'pawl.config.json': policy(['old.js']) })
+      applyPlan(await planSync(root))
+      expect(contents(root, 'biome.json')).toContain('"enabled": true')
+      expect((await planSync(root)).actions).toEqual([])
+      expect(await debuggerFiles(root)).toEqual(['new.js'])
+    } finally {
+      render.mockRestore()
+      version.mockRestore()
+    }
+  })
+
+  it('keeps a previous guard running and refreshes its fingerprint when only its text changes', async () => {
+    const version = vi.spyOn(release, 'VERSION', 'get').mockReturnValue('1.0.0')
+    const original = guards.ruleFiles
+    const render = vi.spyOn(guards, 'ruleFiles')
+    try {
+      const root = project({
+        'package.json': { name: 'guard-upgrade', dependencies: { zod: '*' } },
+        'index.js': "import { z } from 'zod'\nexport const schema = z.string().optional().nullable()\n"
+      })
+      link(root)
+      applyPlan(await planSync(root))
+      const file = '.pawl/rules/zod.grit'
+      const before = contents(root, file)
+      const issueCodes = async () => (await check({ root, files: ['index.js'] })).setup.map(issue => issue.code)
+      const changeGenerator = (label: string) =>
+        render.mockImplementation((...args) =>
+          original(...args).map(rule => ({ ...rule, content: `${rule.content}// ${label}\n` }))
+        )
+
+      // Git can check the generated guard out with CRLF on Windows.
+      write(root, { [file]: before.replaceAll('\n', '\r\n') })
+      expect((await planSync(root)).actions).toEqual([])
+      changeGenerator('first update')
+      version.mockReturnValue('1.1.0')
+      const result = await check({ root, files: ['index.js'] })
+      expect(result.setup).toEqual([])
+      expect(result.findings.map(finding => finding.rule)).toContain('pawl/zod')
+      write(root, { [file]: `${before}// project edit\n` })
+      expect(await issueCodes()).toContain('biome-config-stale')
+      rmSync(join(root, file))
+      expect(await issueCodes()).toContain('biome-config-stale')
+      write(root, { [file]: before })
+      const plan = await planSync(root)
+      expect(plan.actions.map(action => action.path)).toEqual([file, BIOME_OWNERSHIP_FILE])
+      applyPlan(plan)
+      expect(contents(root, file)).toContain('first update')
+      changeGenerator('next update')
+      version.mockReturnValue('1.2.0')
+      expect(await issueCodes()).toEqual([])
+    } finally {
+      render.mockRestore()
+      version.mockRestore()
+    }
+  })
+
   it('shows a CLI sync dry-run without writing the config, metadata or backup', async () => {
     const root = await fixture()
     const before = contents(root, 'biome.json')

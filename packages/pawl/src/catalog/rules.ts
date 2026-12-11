@@ -87,7 +87,6 @@ export const RULES: readonly RuleDef[] = [
   rule('core', 'no-empty', 'suspicious/noEmptyBlockStatements', 'warn', 'No empty blocks.', {
     strict: 'error',
     guardrail: true,
-    aliases: ['@typescript-eslint/no-empty-function'],
     advice: 'Handle the case, or explain in a comment inside the block why it is empty.'
   }),
   rule('core', 'no-eval', 'security/noGlobalEval', 'error', 'No eval().'),

@@ -11,7 +11,9 @@
       "dependsOn": ["^build"]
     },
     "test": {
-      "dependsOn": ["build"]
+      "dependsOn": ["build"],
+      "env": ["DEVELOPER_DIR"],
+      "passThroughEnv": ["VITEST_MAX_WORKERS"]
     },
     "dev": {
       "cache": false,

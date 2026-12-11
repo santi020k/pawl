@@ -18,6 +18,8 @@ head: [{ tag: title, content: "CLI reference: every pawl command and option | pa
 | `pawl explain <rule>` | Show what a rule does and its level here                       |
 | `pawl doctor`         | Check the setup and the tool versions                          |
 
+`pawl baseline` records the whole project. To inspect findings on specific files or a branch before recording a baseline, run `pawl check [files]` or `pawl check --since <ref>`.
+
 ## Options for check and fix
 
 | Option               | Meaning                                                                                           |
@@ -119,11 +121,12 @@ In a terminal, when no option says what to set up, `init` asks: how to set up th
 
 `migrate` takes the options for `init`, and three of its own.
 
-| Option               | Meaning                                                                                |
-| -------------------- | -------------------------------------------------------------------------------------- |
-| `--keep-config`      | Write the policy and leave the ESLint config file alone                                |
-| `--extends <policy>` | Build on a policy package or file, and carry over only what differs from it            |
-| `--adopt-standard`   | Take pawl's levels where pawl runs the rule too; keep only what pawl would not enforce |
+| Option                  | Meaning                                                                                                   |
+| ----------------------- | --------------------------------------------------------------------------------------------------------- |
+| `--keep-config`         | Write the policy and leave the ESLint config file alone                                                   |
+| `--extends <policy>`    | Build on a policy package or file, and carry over only what differs from it                               |
+| `--existing-files-only` | Compare rules on existing files. Skip stand-ins for scopes with no sample. Incompatible with `--extends`. |
+| `--adopt-standard`      | Take pawl's levels where pawl runs the rule too; keep only what pawl would not enforce                    |
 
 ## Exit codes
 

@@ -3,10 +3,12 @@
 import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { ruleFiles } from '../catalog/guards.ts'
 import { BIOME_PRESET, type BiomeContext, biomeProjectConfig } from '../engines/biome/config.ts'
 import {
   BIOME_OWNERSHIP_FILE,
   biomeOwnership,
+  biomeOwnershipRecord,
   isBiomeOwnershipFor,
   ownsBiomeOverrides,
   recordedBiomeGlobals
@@ -22,6 +24,7 @@ import {
   syncBiomeGlobals,
   withProjectGlobals
 } from '../engines/biome/state.ts'
+import { configGeneration, engineInputs } from '../engines/generation.ts'
 import {
   checkOxlintConfig,
   mergeOxlintConfig,
@@ -32,18 +35,26 @@ import {
   oxlintOwnership,
   recordedOxlintGlobals
 } from '../engines/oxlint/config.ts'
-import { checkPrettierConfig, prettierConfig } from '../engines/prettier/config.ts'
+import { checkPrettierConfig, PRETTIER_GENERATION_FILE, prettierConfig } from '../engines/prettier/config.ts'
 import { OXLINT_CONFIG_FILE } from '../project/config-files.ts'
 import type { Detection } from '../project/detect.ts'
 import type { Toolset } from '../project/toolset.ts'
 import type { Policy } from '../types.ts'
 import { unsafePawlDirectory, writeText } from '../utils/fs.ts'
-import { isRecord, type JsonRecord, mergeDeep, readJsonc, sameJson, writeJson } from '../utils/json.ts'
+import { isRecord, type JsonRecord, mergeDeep, readJson, readJsonc, sameJson, writeJson } from '../utils/json.ts'
 import { toList } from '../utils/list.ts'
 import type { SetupAction } from './plan.ts'
 
 /** Join two `extends` lists, keeping the order and dropping repeats. */
 const mergeExtends = (first: unknown, second: unknown): unknown[] => [...new Set([...toList(first), ...toList(second)])]
+
+/** The contents the project's enabled Biome guards should have after sync finishes. */
+const biomeRulesGeneration = (policy: Policy, context: BiomeContext) => {
+  const files = context.lint === false ? [] : ruleFiles(policy, context.dependencies)
+  if (files.length === 0) return {}
+  const contents = Object.fromEntries(files.map(({ file, content }) => [file, content]))
+  return { rulesGeneration: configGeneration(engineInputs(policy, context), contents) }
+}
 
 /**
  * Plan one config write, with an exact backup. Ownership is recorded twice: as an intent before the
@@ -56,13 +67,15 @@ const biomeWrite = (
   previous: string | undefined,
   own: boolean,
   summary: string,
-  policyGlobals: readonly string[] = []
+  policy: Policy,
+  context: BiomeContext
 ): SetupAction[] => {
   const path = join(root, file)
   const backup =
     previous !== undefined && own
       ? `.pawl/backups/biome-${createHash('sha256').update(previous).digest('hex')}.json`
       : undefined
+  const policyGlobals = Object.keys(policy.globals)
   const metadataPath = join(root, BIOME_OWNERSHIP_FILE)
   const plainPath = (relative: string, directory = false): void => {
     const stat = lstatSync(join(root, relative), { throwIfNoEntry: false })
@@ -167,10 +180,14 @@ const biomeWrite = (
         preflight()
         const current = readJsonc<JsonRecord>(path).value
 
-        if (!current || !sameJson(current.overrides ?? [], value.overrides ?? []))
+        if (!current || !sameJson(current, value))
           throw new Error(`${file} changed before ownership could be recorded. Run pawl sync again.`)
 
-        writeJson(join(root, BIOME_OWNERSHIP_FILE), biomeOwnership(file, value, policyGlobals))
+        writeJson(join(root, BIOME_OWNERSHIP_FILE), {
+          ...biomeOwnership(file, value, policyGlobals),
+          generation: configGeneration(engineInputs(policy, context), value),
+          ...biomeRulesGeneration(policy, context)
+        })
       }
     })
   }
@@ -185,7 +202,7 @@ export const planBiomeConfig = (
   context: BiomeContext,
   notes: string[]
 ): SetupAction[] => {
-  const state = checkBiomeConfig(root, policy, context)
+  const state = checkBiomeConfig(root, policy, context, true)
   const file = state.file ?? 'biome.json'
   const path = join(root, file)
 
@@ -199,7 +216,8 @@ export const planBiomeConfig = (
       undefined,
       true,
       'the pawl standard for Biome',
-      Object.keys(policy.globals)
+      policy,
+      context
     )
 
   const previous = readFileSync(path, 'utf8')
@@ -254,7 +272,8 @@ export const planBiomeConfig = (
       previous,
       owned || !Array.isArray(value.overrides) || value.overrides.length === 0,
       'bring it in line with the policy',
-      Object.keys(policy.globals)
+      policy,
+      context
     )
   }
 
@@ -268,13 +287,15 @@ export const planBiomeConfig = (
     { ...value, extends: mergeExtends(expected.extends, value.extends) },
     previous,
     false,
-    'extend the pawl standard, keeping your settings on top'
+    'extend the pawl standard, keeping your settings on top',
+    policy,
+    context
   )
 }
 
 /** Write the files of pawl's own Biome rules that are missing or out of date. */
 export const planRuleFiles = (root: string, policy: Policy, context: BiomeContext): SetupAction[] =>
-  checkRuleFiles(root, policy, context).flatMap(state =>
+  checkRuleFiles(root, policy, context, [], true).flatMap(state =>
     state.status === 'ok'
       ? []
       : [
@@ -305,17 +326,7 @@ export const planPrettierConfig = (
   notes: string[],
   update: boolean
 ): SetupAction | undefined => {
-  const state = checkPrettierConfig(root, policy)
-  const expected = prettierConfig(policy)
-
-  if (state.status === 'missing') {
-    return {
-      path: '.prettierrc.json',
-      kind: 'create',
-      summary: "the standard's style for Prettier",
-      apply: () => writeJson(join(root, '.prettierrc.json'), expected)
-    }
-  }
+  const state = checkPrettierConfig(root, policy, true)
 
   if (state.status === 'unmanaged') {
     notes.push(
@@ -325,22 +336,54 @@ export const planPrettierConfig = (
     return undefined
   }
 
-  if (state.status !== 'stale' || !state.file) return undefined
+  if (state.status === 'ok') return undefined
 
-  if (!update) {
+  if (state.status === 'stale' && !update) {
     notes.push(`${state.issue?.message ?? ''} Your config is unchanged. Run "pawl sync" to adopt the standard's style.`)
 
     return undefined
   }
 
-  const path = join(root, state.file)
-  const current = readJsonc<JsonRecord>(path).value ?? {}
+  const file = state.file ?? '.prettierrc.json'
+  const path = join(root, file)
+  const record = join(root, PRETTIER_GENERATION_FILE)
+  const previous = existsSync(path) ? readFileSync(path, 'utf8') : undefined
+  const config = { ...readJsonc<JsonRecord>(path).value, ...prettierConfig(policy) }
+  const destinations = (): void => {
+    if (unsafePawlDirectory(root)) throw new Error('.pawl is not a plain folder inside the project.')
+    for (const target of [path, record]) {
+      const stat = lstatSync(target, { throwIfNoEntry: false })
+      if (stat && (!stat.isFile() || stat.nlink !== 1)) throw new Error(`${target} is not a plain file.`)
+    }
+  }
+  destinations()
+  const metadata = existsSync(record) ? readFileSync(record, 'utf8') : undefined
+  const entry = readJson<unknown>(record)
+  if (
+    metadata !== undefined &&
+    !(
+      isRecord(entry) &&
+      typeof entry.version === 'string' &&
+      typeof entry.inputs === 'string' &&
+      typeof entry.config === 'string'
+    )
+  )
+    throw new Error(`${PRETTIER_GENERATION_FILE} does not contain a Pawl generation record.`)
 
   return {
-    path: state.file,
-    kind: 'update',
-    summary: "adopt the standard's style",
-    apply: () => writeJson(path, { ...current, ...expected })
+    path: file,
+    kind: previous === undefined ? 'create' : 'update',
+    summary: previous === undefined ? "the standard's style for Prettier" : "adopt the standard's style",
+    apply: () => {
+      destinations()
+      if (
+        (existsSync(path) ? readFileSync(path, 'utf8') : undefined) !== previous ||
+        (existsSync(record) ? readFileSync(record, 'utf8') : undefined) !== metadata
+      )
+        throw new Error('The Prettier config or generation record changed after planning. Run pawl sync again.')
+      writeJson(record, configGeneration([file, policy.style], config))
+      writeJson(path, config)
+    }
   }
 }
 
@@ -355,7 +398,7 @@ export const planOxlintConfig = (
   adding: readonly string[] = []
 ): SetupAction | undefined => {
   const context = oxlintContextFor({ ...detection, dependencies: [...detection.dependencies, ...adding] }, root, adding)
-  const state = checkOxlintConfig(root, policy, context)
+  const state = checkOxlintConfig(root, policy, context, true)
   const path = join(root, OXLINT_CONFIG_FILE)
 
   if (state.status === 'ok') return undefined
@@ -388,8 +431,12 @@ export const planOxlintConfig = (
       // so a write that stops at any point leaves no generated name looking like the project's own.
       // The record is then narrowed to the policy; until it is, the check reports the config stale.
       writeJson(recordPath, oxlintOwnership(policy, recordedOxlintGlobals(root)))
-      writeJson(path, mergeOxlintConfig(current, oxlintConfig(policy, context), owned))
-      writeJson(recordPath, oxlintOwnership(policy))
+      const config = mergeOxlintConfig(current, oxlintConfig(policy, context), owned)
+      writeJson(path, config)
+      writeJson(recordPath, {
+        ...oxlintOwnership(policy),
+        generation: configGeneration(engineInputs(policy, context), config)
+      })
     }
   }
 }
@@ -414,12 +461,29 @@ export const planEngineConfigs = (
     const context = biomeContextFor(root, policy, detection, tools)
     const config = planBiomeConfig(root, policy, context, notes)
 
+    const rules = planRuleFiles(root, policy, context)
     actions.push(...config)
 
     actions.push(
       ...planBiomePackages(root, notes, policy.gitignore && policy.defaultIgnores && detection.git),
-      ...planRuleFiles(root, policy, context)
+      ...rules
     )
+    // Guard text can change while biome.json still names the same plugins. Refresh just the
+    // guard fingerprints after those files are written, preserving the config's generation.
+    if (rules.length > 0 && config.length === 0) {
+      const record = biomeOwnershipRecord(root)
+      if (record)
+        actions.push({
+          kind: 'update',
+          path: BIOME_OWNERSHIP_FILE,
+          summary: 'record the generated Biome guard files',
+          apply: () => {
+            if (!sameJson(biomeOwnershipRecord(root), record))
+              throw new Error(`${BIOME_OWNERSHIP_FILE} changed after planning. Run pawl sync again.`)
+            writeJson(join(root, BIOME_OWNERSHIP_FILE), { ...record, ...biomeRulesGeneration(policy, context) })
+          }
+        })
+    }
   }
 
   const oxlint = tools.linter === 'oxlint' ? planOxlintConfig(root, policy, detection, adding) : undefined

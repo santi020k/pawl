@@ -1,16 +1,21 @@
 import { spawnSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { applyBaseline, createBaseline } from '../src/check/baseline.ts'
 import { check } from '../src/check/check.ts'
 import { formatAgent } from '../src/check/output.ts'
 import { exitCode } from '../src/check/result.ts'
+import * as generator from '../src/engines/prettier/config.ts'
 import { prettierConfig } from '../src/engines/prettier/config.ts'
 import { parsePrettierErrors, prettierExclusions, runPrettier } from '../src/engines/prettier/run.ts'
 import { loadPolicy } from '../src/policy/load.ts'
 import { defaultPolicy } from '../src/policy/merge.ts'
 import { configIgnores } from '../src/project/ignores.ts'
+import { applyPlan } from '../src/setup/plan.ts'
+import { planSync } from '../src/setup/sync.ts'
 import type { Finding } from '../src/types.ts'
+import * as release from '../src/version.ts'
 import { link, PACKAGE_ROOT, project, write } from './helpers.ts'
 
 // What Prettier 3 printed on stderr, recorded from the real binary.
@@ -57,6 +62,45 @@ const summary = (stderr: string, targets: string[]): unknown => {
 
   return { complete, found: findings.map(finding => `${finding.file}:${finding.line}:${finding.column}`) }
 }
+
+describe('upgrading a generated Prettier config', () => {
+  it('formats with the previous JSON config and refreshes it on sync', async () => {
+    const root = project({
+      'package.json': { name: 'upgrade', type: 'module' },
+      'pawl.config.json': { engine: 'biome', formatter: 'prettier' },
+      'index.js': 'export const answer = 42\n'
+    })
+    link(root, { prettier: true })
+    const version = vi.spyOn(release, 'VERSION', 'get').mockReturnValue('1.0.0')
+    const current = generator.prettierConfig
+    const render = vi.spyOn(generator, 'prettierConfig').mockImplementation(policy => {
+      const { tabWidth: _width, ...earlier } = current(policy)
+      return earlier
+    })
+    const file = '.prettierrc.json'
+    try {
+      applyPlan(await planSync(root))
+      const before = readFileSync(join(root, file), 'utf8')
+      render.mockImplementation(current)
+      version.mockReturnValue('1.1.0')
+      const result = await check({ root, files: ['index.js'] })
+      expect(result.commands.some(command => command.startsWith('prettier'))).toBe(true)
+      expect(exitCode(result, true)).toBe(0)
+      expect(readFileSync(join(root, file), 'utf8')).toBe(before)
+      write(root, { [file]: { ...JSON.parse(before), semi: true } })
+      expect((await check({ root, files: ['index.js'] })).setup.map(issue => issue.code)).toContain(
+        'prettier-config-stale'
+      )
+      write(root, { [file]: before })
+      applyPlan(await planSync(root))
+      expect(JSON.parse(readFileSync(join(root, file), 'utf8'))).toHaveProperty('tabWidth')
+      expect((await planSync(root)).actions).toEqual([])
+    } finally {
+      render.mockRestore()
+      version.mockRestore()
+    }
+  })
+})
 
 describe('parsePrettierErrors', () => {
   it('reads one broken file, with the line and column Prettier names', () => {

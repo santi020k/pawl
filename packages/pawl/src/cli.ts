@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util'
 import { EXIT_OK, EXIT_SETUP } from './check/result.ts'
-import { type Flags, helpText, OPTIONS, unknownCommand, usageFrom } from './cli/args.ts'
+import { type Flags, helpText, OPTIONS, unknownCommand, usageFrom, validateWriteScope } from './cli/args.ts'
 import { terminal } from './cli/audience.ts'
 import { runAdd } from './cli/commands/add.ts'
 import { checkRoot, runBaseline, runCheck } from './cli/commands/check.ts'
@@ -73,6 +73,8 @@ const main = async (): Promise<number> => {
   const run = Object.hasOwn(COMMANDS, command) ? COMMANDS[command] : undefined
 
   if (!run) throw unknownCommand(command)
+
+  validateWriteScope(command, rest, flags)
 
   return run({ root, args: rest, flags })
 }

@@ -239,7 +239,7 @@ const languagesNote = (detection: Detection, policy: Policy): string | undefined
 }
 
 /** Work out everything `init` would do, without touching the disk. */
-export const planInit = async (options: InitOptions): Promise<InitPlan> => {
+export const planInit = async (options: InitOptions, migratedPolicy?: Policy): Promise<InitPlan> => {
   const {
     root,
     mode = 'auto',
@@ -254,7 +254,7 @@ export const planInit = async (options: InitOptions): Promise<InitPlan> => {
 
   assertPacks(requested)
 
-  const { policy: loaded, detection } = await loadProject(root)
+  const { policy: loaded, detection } = await loadProject(root, migratedPolicy)
   const { tools } = detection
   const choice = chooseTools(options, detection, loaded)
   const { linter, formatter } = choice

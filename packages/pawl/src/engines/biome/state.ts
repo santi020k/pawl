@@ -13,8 +13,9 @@ import { ancestors } from '../../utils/fs.ts'
 import { isRecord, type Json, type JsonObject, type JsonRecord, readJsonc, sameJson } from '../../utils/json.ts'
 import { toList } from '../../utils/list.ts'
 import { PACKAGE_NAME } from '../../version.ts'
+import { engineInputs, matchesPreviousGeneration } from '../generation.ts'
 import { BIOME_PRESET, type BiomeContext, biomeProjectConfig, isRuleValue } from './config.ts'
-import { biomeRecordCurrent, ownsBiomeOverrides, recordedBiomeGlobals } from './ownership.ts'
+import { biomeOwnershipRecord, biomeRecordCurrent, ownsBiomeOverrides, recordedBiomeGlobals } from './ownership.ts'
 
 /** Biome reads the .gitignore when the policy wants it and there is a .gitignore or a git repo to read. */
 export const biomeVcs = (root: string, policy: Pick<Policy, 'gitignore'>): boolean =>
@@ -57,20 +58,32 @@ export const checkRuleFiles = (
   root: string,
   policy: Policy,
   context: BiomeContext = {},
-  packageDirs: readonly string[] = []
+  packageDirs: readonly string[] = [],
+  forSync = false
 ): RuleFileState[] => {
   const files = context.lint === false ? [] : ruleFiles(policy, context.dependencies)
 
-  return ['', ...packageDirs].flatMap(dir =>
-    files.map(({ file, content }) => {
+  const record = forSync || files.length === 0 ? undefined : biomeOwnershipRecord(root)
+  return ['', ...packageDirs].flatMap(dir => {
+    const contents: Record<string, string> = {}
+    const states = files.map(({ file, content }): RuleFileState => {
       const relative = dir ? `${dir}/${file}` : file
       const path = join(root, relative)
-      const current = existsSync(path) ? readFileSync(path, 'utf8') : undefined
-      const stale = current === content ? 'ok' : 'stale'
-
-      return { file: relative, content, status: current === undefined ? 'missing' : stale }
+      const current = existsSync(path) ? readFileSync(path, 'utf8').replaceAll('\r\n', '\n') : undefined
+      if (current === undefined) return { file: relative, content, status: 'missing' }
+      contents[file] = current
+      return { file: relative, content, status: current === content ? 'ok' : 'stale' }
     })
-  )
+    if (
+      dir === '' &&
+      states.some(state => state.status === 'stale') &&
+      states.every(state => state.status !== 'missing') &&
+      matchesPreviousGeneration(record?.rulesGeneration, engineInputs(policy, context), contents)
+    )
+      return states.map(state => ({ ...state, status: 'ok' as const }))
+
+    return states
+  })
 }
 
 /** True when everything in `expected` is present in `actual` with the same value. */
@@ -207,7 +220,12 @@ export const presetInstalled = (root: string): boolean =>
 export const extendsPackage = (preset: string | undefined): boolean => preset?.startsWith(PACKAGE_NAME) === true
 
 /** Compare the project's biome.json with what the policy calls for. */
-export const checkBiomeConfig = (root: string, policy: Policy, context: BiomeContext = {}): BiomeConfigCheck => {
+export const checkBiomeConfig = (
+  root: string,
+  policy: Policy,
+  context: BiomeContext = {},
+  forSync = false
+): BiomeConfigCheck => {
   const file = firstExisting(root, BIOME_CONFIG_FILES)
 
   if (!file) {
@@ -274,6 +292,14 @@ export const checkBiomeConfig = (root: string, policy: Policy, context: BiomeCon
     switchedOff(value, context).length > 0 ||
     !contains(withoutGlobals(value), withoutGlobals(expected))
   ) {
+    if (
+      !forSync &&
+      ownedOverrides &&
+      recordOk &&
+      matchesPreviousGeneration(biomeOwnershipRecord(root)?.generation, engineInputs(policy, context), value)
+    )
+      return { status: 'ok', file, preset }
+
     return {
       status: 'stale',
       file,

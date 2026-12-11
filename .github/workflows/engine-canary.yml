@@ -68,27 +68,4 @@ jobs:
         run: node packages/pawl/dist/cli.js check
 
   packs:
-    name: Pack plugins (${{ matrix.versions }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        versions: [floor, latest]
-
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Set up pnpm workspace
-        uses: santi020k/quality/actions/setup-pnpm@b456ccc07a80cac227cc314be16c8309557ea8e6 # v2.1.0
-        with:
-          node-version: 22
-
-      - name: Build
-        run: pnpm --filter @santi020k/pawl run build
-
-      # Every pack on at once, in a new project, with each plugin at the floor of its range or at
-      # its newest version. A plugin that lacks a rule or a preset, or crashes, fails the job.
-      - name: Run every pack against its plugin
-        run: node scripts/check-pack-plugins.ts "${{ matrix.versions }}"
+    uses: ./.github/workflows/pack-plugins.yml

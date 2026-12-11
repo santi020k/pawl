@@ -49,6 +49,8 @@ Use a Conventional Commit title, keep changes focused and add tests for behavior
 
 A failed canary blocks nothing. Fix the floor, the pack or the upgrade on a branch, as for any other change.
 
+After building, run `pnpm check:packed-install` to exercise a consumer upgrade. It initializes temporary projects with the published CLI, installs the candidate tarball, checks with the existing Biome, Oxlint and Prettier configs, and verifies that a conflicting linter config edit fails CI.
+
 ## Benchmarks
 
 The [benchmarks page](https://pawl.santi020k.com/guide/benchmarks/) reads `apps/docs/src/data/benchmarks.json`, which `node scripts/bench.ts --write` measures after a build. Run it again when a change could move the numbers, such as a new scan or an engine upgrade, and before a release, on a quiet machine. Do not edit the numbers by hand; `scripts/bench.test.ts` checks that the file has every case.
@@ -59,7 +61,7 @@ The [benchmarks page](https://pawl.santi020k.com/guide/benchmarks/) reads `apps/
 
 1. Start from an up-to-date `main` and create the branch. Changesets decides the version: run `pnpm changeset status` to see it, then `git switch -c release/v<version>`.
 2. Run `pnpm version-packages`. It consumes the changesets and writes the versions, the changelogs and the lockfile. It needs a `GITHUB_TOKEN` to link pull requests in the changelog. Commit the result.
-3. Run `pnpm release:check`, then push the branch and open the pull request with `gh pr create --template release.md`. CI runs the same check: the branch name, every package version and the changelogs must agree, no changeset may be left, and the version must be new on npm and untagged.
+3. Run `pnpm release:check`, then push the branch and open the pull request with `gh pr create --template release.md`. CI runs the same check: the branch name, every package version and the changelogs must agree, no changeset may be left, and the version must be new on npm and untagged. The check also compares default and strict catalog levels with the previous compatible release tag on `origin`. Fetch release tags before running it locally. Under 0.x the comparison applies to patches. From 1.0 it applies to patches and minors.
 4. Merge the pull request. `.github/workflows/release.yml` runs on `main`: it validates the repository, unless CI already passed on the pull request's head and the merged commit has exactly those files, publishes the versions npm does not have with provenance through trusted publishing, installs them from the registry, then creates the `v<version>` tag and the GitHub release on the merged commit. Last, it starts the docs deploy, so the [changelog page](https://pawl.santi020k.com/changelog/) shows the release with its date; the merge itself does not deploy the docs, so a release deploys them once. If the docs did not deploy, start the Release run again, or run `gh workflow run deploy-docs.yml --ref main`.
 5. Check the release on npm and GitHub, then delete the release branch.
 

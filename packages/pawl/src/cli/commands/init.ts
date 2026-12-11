@@ -13,7 +13,7 @@ import {
   recordInitBaseline
 } from '../../setup/init.ts'
 import { applyPlan, type SetupAction } from '../../setup/plan.ts'
-import type { EngineName, FormatterName } from '../../types.ts'
+import type { EngineName, FormatterName, Policy } from '../../types.ts'
 import { plural } from '../../utils/text.ts'
 import { VERSION } from '../../version.ts'
 import { type Flags, oneOf, packList } from '../args.ts'
@@ -194,34 +194,37 @@ const install = async (root: string, command: string, term: Terminal, ui?: Rail)
 }
 
 /**
- * `migrated`: `pawl migrate` runs this right after it carried the old config into the policy.
+ * A migration passes its resolved policy so setup can run before pawl is installed locally.
  * `packages`: more packages to install, such as the policy package the migration extends.
  */
 export const runInit = async (
   root: string,
   flags: Flags,
-  migrated = false,
+  migratedPolicy?: Policy,
   packages: readonly string[] = []
 ): Promise<number> => {
   const term = terminal()
   const ui = term.rich ? rail(term) : undefined
   const { style } = term
 
-  if (ui && !migrated) ui.start(`${style.accentBadge(' pawl ')} init  ${style.dim(VERSION)}`)
+  if (ui && !migratedPolicy) ui.start(`${style.accentBadge(' pawl ')} init  ${style.dim(VERSION)}`)
 
   const { mode, asked, ...choice } = await chooseMode(root, flags, ui)
   const extras = await chooseExtras(flags, asked)
-  const plan = await planInit({
-    root,
-    mode,
-    migrated,
-    baseline: flags['no-baseline'] !== true,
-    ...extras,
-    install: flags['no-install'] !== true,
-    packages,
-    ...choice,
-    ...(flags.packs ? { packs: packList(flags.packs) } : {})
-  })
+  const plan = await planInit(
+    {
+      root,
+      mode,
+      migrated: migratedPolicy !== undefined,
+      baseline: flags['no-baseline'] !== true,
+      ...extras,
+      install: flags['no-install'] !== true,
+      packages,
+      ...choice,
+      ...(flags.packs ? { packs: packList(flags.packs) } : {})
+    },
+    migratedPolicy
+  )
 
   if (ui) {
     if (!asked) {

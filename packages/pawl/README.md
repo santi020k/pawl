@@ -4,7 +4,7 @@ Fast guardrails for AI-written code. One standard, for the linter and formatter 
 
 [Documentation](https://pawl.santi020k.com) · [Changelog](https://pawl.santi020k.com/changelog/) · [Upgrading](https://pawl.santi020k.com/guide/upgrade/)
 
-> **Before 1.0:** a minor release may change the API or the standard. Read a release's notes before you move to it.
+Pawl’s [versioning policy](https://pawl.santi020k.com/reference/versioning/) covers the CLI, public API, reports and linting standard from 1.0.
 
 ## Set up a repo
 

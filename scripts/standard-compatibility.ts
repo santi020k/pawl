@@ -54,6 +54,9 @@ export const previousStandard = (version: string, tags: readonly string[]): stri
     if (!/^v\d+\.\d+\.\d+$/.test(tag)) return false
 
     const [oldMajor, oldMinor = 0, oldPatch = 0] = tag.slice(1).split('.').map(Number)
+    // The first stable release adopts the standard already tested by 0.x consumers.
+    if (major === 1 && minor === 0 && patch === 0) return oldMajor === 0
+
     return oldMajor === major && (oldMinor === minor ? oldPatch < patch : major !== 0 && oldMinor < minor)
   })
 }

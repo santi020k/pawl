@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://quality-cli.santi020k.chatgpt.site/quality.schema.json
+# yaml-language-server: $schema=https://quality.santi020k.com/quality.schema.json
 # quality.yml — one code-quality workflow for this repository
 # This repository is pawl, so Quality treats it as Pawl-managed and leaves Biome,
 # Oxlint, ESLint and Prettier to pawl and its baseline. `pnpm ok`, which runs pawl

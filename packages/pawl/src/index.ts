@@ -10,7 +10,7 @@
 
 export type { RuleDef, RuleTag, Technology } from './catalog/rules.ts'
 export { canonicalName, findRule, GATED_TAGS, getRule, RULES } from './catalog/rules.ts'
-export type { CheckOptions } from './check/check.ts'
+export type { CheckOptions, CheckProgress } from './check/check.ts'
 export { check } from './check/check.ts'
 export { formatJson } from './check/output.ts'
 export type { CheckReport, CheckReportRead, ReadCheckReportOptions } from './check/report-contract.ts'
@@ -31,6 +31,7 @@ export { eslint, eslintPlan, eslintPlanFor } from './engines/eslint/plan.ts'
 export type { RuleContext } from './policy/levels.ts'
 export { effectiveRules } from './policy/levels.ts'
 export { loadPolicy, resolvePolicy } from './policy/load.ts'
+export type { PolicyLayer } from './policy/merge.ts'
 export { defaultPolicy, definePolicy, mergeLayers } from './policy/merge.ts'
 export type {
   Detectable,

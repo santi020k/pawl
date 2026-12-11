@@ -9,7 +9,7 @@ import type { Policy, PolicyInput } from '../types.ts'
 import { ancestors, toPosix } from '../utils/fs.ts'
 import { isRecord } from '../utils/json.ts'
 import { toList } from '../utils/list.ts'
-import { defaultPolicy, type Layer, mergeLayers } from './merge.ts'
+import { defaultPolicy, mergeLayers, type PolicyLayer } from './merge.ts'
 import { POLICY_KEYS, policyProblems } from './schema.ts'
 
 const MAX_DEPTH = 10
@@ -319,12 +319,17 @@ const loadFile = async (file: string): Promise<PolicyInput> => {
   return validate(loaded.default, file)
 }
 
-const collectLayers = async (input: PolicyInput, source: string, fromFile: string, depth: number): Promise<Layer[]> => {
+const collectLayers = async (
+  input: PolicyInput,
+  source: string,
+  fromFile: string,
+  depth: number
+): Promise<PolicyLayer[]> => {
   if (depth > MAX_DEPTH)
     throw new Error(`Policy "extends" is nested more than ${MAX_DEPTH} levels deep at ${source}. Is there a cycle?`)
 
   const parents = toList<string | PolicyInput>(input.extends)
-  const layers: Layer[] = []
+  const layers: PolicyLayer[] = []
 
   for (const parent of parents) {
     if (typeof parent === 'string') {

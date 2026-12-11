@@ -34,7 +34,7 @@ const ORDER: Record<Level, number> = { off: 0, warn: 1, error: 2 }
 /** Identity helper that gives `pawl.config.ts` and policy packages their types. */
 export const definePolicy = (policy: PolicyInput): PolicyInput => policy
 
-export interface Layer {
+export interface PolicyLayer {
   input: PolicyInput
   source: string
 }
@@ -64,7 +64,7 @@ const emptyPolicy = (): Policy => ({
 })
 
 /** Merge policy layers in order, preserving the minimum level of each locked rule. */
-export const mergeLayers = (layers: readonly Layer[]): Policy => {
+export const mergeLayers = (layers: readonly PolicyLayer[]): Policy => {
   const policy = emptyPolicy()
 
   for (const { input, source } of layers) {

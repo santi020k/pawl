@@ -167,6 +167,33 @@ try {
     ],
     project
   )
+  // Compile against the declarations npm installed, outside the workspace's TypeScript config.
+  writeFileSync(
+    join(project, 'consumer.mts'),
+    `import { check, definePolicy, eslintPlanFor, mergeLayers } from '@santi020k/pawl'
+import type { CheckProgress, EslintIntegrationOptions, PolicyLayer } from '@santi020k/pawl'
+import accessibility from '@santi020k/pawl/policies/accessibility'
+
+const layers: PolicyLayer[] = [{ source: 'consumer', input: definePolicy(accessibility) }]
+const integration: EslintIntegrationOptions = { pluginRoots: ['.'], plugins: {} }
+export const lint = () => eslintPlanFor('.', mergeLayers(layers), integration)
+export const inspect = (progress: (event: CheckProgress) => void) => check({ root: '.', progress })
+`
+  )
+  run(
+    process.execPath,
+    [
+      join(root, 'node_modules/typescript/bin/tsc'),
+      '--strict',
+      '--noEmit',
+      '--module',
+      'NodeNext',
+      '--target',
+      'ES2023',
+      'consumer.mts'
+    ],
+    project
+  )
   checkBasicMigration(join(work, tarball))
   process.stdout.write('Checked migration and clean reinstall after removing eslint-config-basic.\n')
   const releases: string[] = JSON.parse(run('npm', ['view', '@santi020k/pawl', 'versions', '--json'], root))

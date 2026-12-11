@@ -151,18 +151,18 @@ describe('the standard in component scripts', () => {
         overrides: [{ files: ['src/**'], rules: { '@typescript-eslint/dot-notation': 'error' } }]
       })
       const runner = new ESLint({ cwd: root, overrideConfigFile: true, overrideConfig: plan.config as Linter.Config[] })
-      const config = (await runner.calculateConfigForFile(join(root, COMPONENTS[kind].file))) as Linter.Config
+      const config = await runner.calculateConfigForFile(join(root, COMPONENTS[kind].file))
 
-      expect(config.languageOptions?.parserOptions).not.toMatchObject({ projectService: true })
-      expect(config.rules?.['@typescript-eslint/no-floating-promises']).toBeUndefined()
+      expect(config?.languageOptions?.parserOptions).not.toMatchObject({ projectService: true })
+      expect(config?.rules?.['@typescript-eslint/no-floating-promises']).toBeUndefined()
 
-      expect(config.rules?.['@typescript-eslint/dot-notation']).toBeUndefined()
+      expect(config?.rules?.['@typescript-eslint/dot-notation']).toBeUndefined()
 
       // The TypeScript file next to it keeps them.
-      const script = (await runner.calculateConfigForFile(join(root, 'src/index.ts'))) as Linter.Config
+      const script = await runner.calculateConfigForFile(join(root, 'src/index.ts'))
 
-      expect(script.rules?.['@typescript-eslint/no-floating-promises']).toEqual([2])
-      expect(toList(script.rules?.['@typescript-eslint/dot-notation'])[0]).toBe(2)
+      expect(script?.rules?.['@typescript-eslint/no-floating-promises']).toEqual([2])
+      expect(toList(script?.rules?.['@typescript-eslint/dot-notation'])[0]).toBe(2)
     },
     60_000
   )
@@ -200,8 +200,8 @@ describe('the standard in component scripts', () => {
     const root = componentProject('vue')
     const plan = await planFor(root, 'vue', {}, true)
     const runner = new ESLint({ cwd: root, overrideConfigFile: true, overrideConfig: plan.config as Linter.Config[] })
-    const config = (await runner.calculateConfigForFile(join(root, COMPONENTS.vue.file))) as Linter.Config
-    const severity = (rule: string): unknown => toList(config.rules?.[rule])[0]
+    const config = await runner.calculateConfigForFile(join(root, COMPONENTS.vue.file))
+    const severity = (rule: string): unknown => toList(config?.rules?.[rule])[0]
 
     // Biome's useVueMultiWordComponentNames reports a one-word name: the plugin's would report it again.
     expect(severity('vue/multi-word-component-names')).toBe(0)

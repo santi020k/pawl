@@ -4,6 +4,7 @@ import { delimiter, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { check } from '../src/check/check.ts'
 import { exitCode } from '../src/check/result.ts'
+import { BIOME_VERSION } from '../src/engines/biome/config.ts'
 import { runBiome } from '../src/engines/biome/run.ts'
 import { EngineError } from '../src/engines/engine.ts'
 import { runEslint } from '../src/engines/eslint/run.ts'
@@ -225,7 +226,7 @@ describe('Biome and Oxlint failure and report hardening', { timeout: 60_000 }, (
       'src/a.js': 'debugger;\n',
       'node_modules/@biomejs/biome/package.json': {
         name: '@biomejs/biome',
-        version: '2.6.8',
+        version: BIOME_VERSION,
         type: 'module',
         bin: { biome: './cli.js' }
       },

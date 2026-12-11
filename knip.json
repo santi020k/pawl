@@ -23,7 +23,7 @@
       "entry": ["test/**/*.test.ts"]
     },
     "apps/docs": {
-      "entry": ["og.config.mjs", "og.audit.config.mjs", "src/route-data.ts"],
+      "entry": ["og.config.mjs", "og.audit.config.mjs"],
       "ignoreDependencies": ["@fontsource-variable/geist", "@fontsource-variable/geist-mono"]
     }
   }

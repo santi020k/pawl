@@ -11,7 +11,7 @@ const work = mkdtempSync(join(tmpdir(), 'pawl-packed-'))
 const run = (command: string, args: string[], cwd: string): string =>
   execFileSync(command, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim()
 
-/** Run the candidate on files written by a published CLI, keeping the installed engines and config. */
+/** Run the candidate on files written by a published CLI, updating the exact Biome peer alongside Pawl. */
 const checkUpgrade = (tarball: string, previous: string, engine: string, formatter: string): void => {
   const project = join(work, engine)
   mkdirSync(project)
@@ -49,7 +49,12 @@ const checkUpgrade = (tarball: string, previous: string, engine: string, formatt
   run('node', check, project)
   const file = join(project, engine === 'biome' ? 'biome.json' : '.oxlintrc.json')
   const original = readFileSync(file, 'utf8')
-  install(tarball)
+  if (engine === 'biome') {
+    const manifest = JSON.parse(readFileSync(join(root, 'packages/pawl/package.json'), 'utf8')) as {
+      peerDependencies: Record<string, string>
+    }
+    install('--save-exact', tarball, `@biomejs/biome@${manifest.peerDependencies['@biomejs/biome']}`)
+  } else install(tarball)
   const lock = JSON.parse(readFileSync(join(project, 'package-lock.json'), 'utf8')) as {
     packages: Record<string, { resolved?: string }>
   }

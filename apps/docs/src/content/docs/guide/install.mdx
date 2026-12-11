@@ -57,7 +57,7 @@ At the root of a workspace, pnpm and Yarn 1 refuse to add a package unless a fla
 npm writes `^` before a version it is given, so it would not keep Biome's exact version exact in `package.json`. Under npm, `init` installs Biome first, with `--save-exact`, in a command of its own, then the rest:
 
 ```sh
-npm install -D --save-exact @biomejs/biome@2.6.8 && npm install -D @santi020k/pawl
+npm install -D --save-exact @biomejs/biome@2.6.10 && npm install -D @santi020k/pawl
 ```
 
 pnpm, Yarn and Bun keep an exact version exact, so one command installs everything.
@@ -70,7 +70,7 @@ Pawl has no dependencies. Every engine, formatter and ESLint plugin is an option
 
 | Package          | What it is for                                     | Peer range       |
 | ---------------- | -------------------------------------------------- | ---------------- |
-| `@biomejs/biome` | Lint and format. The default for both.             | `2.6.8`, exactly |
+| `@biomejs/biome` | Lint and format. The default for both.             | `2.6.10`, exactly |
 | `oxlint`         | Lint, with ESLint's rule names                     | `>=1.94.0`       |
 | `eslint`         | Lint, and the host for every [pack](/guide/packs/) | `>=9.35.0`       |
 | `prettier`       | Format                                             | `>=3.0.0`        |

@@ -95,7 +95,7 @@
   },
   "peerDependencies": {
     "@angular-eslint/eslint-plugin": ">=22.0.0",
-    "@biomejs/biome": "2.6.8",
+    "@biomejs/biome": "2.6.10",
     "@cspell/eslint-plugin": ">=10.0.0",
     "@darraghor/eslint-plugin-nestjs-typed": ">=6.18.0",
     "@eslint-react/eslint-plugin": ">=4.2.1",

@@ -233,7 +233,12 @@ describe('migrating a config too scoped to replay', { timeout: 120_000 }, () => 
     const configBefore = await before.calculateConfigForFile(file)
     const configAfter = await after.calculateConfigForFile(file)
 
-    for (const rule of rules) expect(configAfter.rules[rule], rule).toEqual(configBefore.rules[rule])
+    for (const rule of rules) {
+      const original = configBefore?.rules?.[rule]
+
+      expect(original, rule).toBeDefined()
+      expect(configAfter?.rules?.[rule], rule).toEqual(original)
+    }
   })
 
   it('preserves a rule that applies only to TypeScript declarations', async () => {

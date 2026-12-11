@@ -18,6 +18,8 @@
 
 ### Patch Changes
 
+- Update the required Biome version to 2.6.10. Run `pawl upgrade` to align the installed engine with the preset. New Oxlint setups use Oxlint 1.97.0 and oxlint-tsgolint 7.0.2009.
+
 - Keep type-aware ESLint overrides on TypeScript files when migrating component projects. Preserve Nuxt rules loaded through a shared config. Install the Vue parser alongside its plugin and retain compatible plugin versions discovered in shared configs. NestJS migrations support the 6.18 plugin used by eslint-config-basic and enable the Swagger file-upload rule on versions that provide it.
 
 - Keep the plugins needed by migrated ESLint rules installed after removing the old shared config. Resolve nested rule names such as `n/no-unsupported-features/node-builtins` through the same namespace as ESLint. The optional plugin package list on the ESLint plan is backwards compatible.

@@ -27,14 +27,28 @@ describe('mergeLayers', () => {
     expect(policy.style).toMatchObject({ quotes: 'double', semicolons: true })
   })
 
-  it('keeps strict on once a layer turns it on', () => {
+  it('keeps strict-derived locks when a later layer turns strict off', () => {
+    const name = '@typescript-eslint/no-explicit-any'
     const policy = mergeLayers([
-      { source: 'company', input: { strict: true } },
-      { source: 'repo', input: { strict: false } }
+      { source: 'company', input: { strict: true, locked: [name, 'no-empty'] } },
+      {
+        source: 'repo',
+        input: {
+          strict: false,
+          rules: { [name]: 'warn' },
+          overrides: [{ files: ['tests/**'], rules: { 'no-empty': 'off' } }]
+        }
+      }
     ])
 
-    expect(policy.strict).toBe(true)
-    expect(effectiveRules(policy).get('@typescript-eslint/no-explicit-any')).toBe('error')
+    expect(policy.strict).toBe(false)
+    expect(effectiveRules(policy).get('no-shadow')).toBe('off')
+    expect(effectiveRules(policy).get(name)).toBe('error')
+    expect(policy.overrides[0]?.rules['no-empty']).toBe('error')
+    expect(policy.lockViolations).toEqual([
+      { rule: name, wanted: 'warn', kept: 'error', source: 'repo' },
+      { rule: 'no-empty', wanted: 'off', kept: 'error', source: 'repo (overrides)' }
+    ])
   })
 
   it('refuses to loosen a locked rule and records the attempt', () => {
@@ -288,14 +302,20 @@ describe('the newer policy options', () => {
     })
   })
 
-  it('let a later layer lower the warning limit but not raise it', () => {
-    const policy = mergeLayers([
-      { source: 'company', input: { maxWarnings: 5 } },
-      { source: 'repo', input: { maxWarnings: 20 } },
-      { source: 'team', input: { maxWarnings: 2 } }
-    ])
-
-    expect(policy.maxWarnings).toBe(2)
+  it('uses the last explicit strict mode and warning limit across parents and the project', async () => {
+    const file = join(project(), 'pawl.config.json')
+    const strict = { strict: true, maxWarnings: 0 }
+    const relaxed = { strict: false, maxWarnings: 20 }
+    expect(await resolvePolicy({ extends: [strict, relaxed, {}] }, file)).toMatchObject(relaxed)
+    expect(await resolvePolicy({ extends: [relaxed, strict, {}] }, file)).toMatchObject(strict)
+    expect(await resolvePolicy({ extends: [relaxed, strict], maxWarnings: 3 }, file)).toMatchObject({
+      strict: true,
+      maxWarnings: 3
+    })
+    expect(await resolvePolicy({ extends: strict, strict: false }, file)).toMatchObject({
+      strict: false,
+      maxWarnings: 0
+    })
   })
 
   it('keep a repeated ignore pattern at its latest position, so a later layer can exclude a re-inclusion again', () => {

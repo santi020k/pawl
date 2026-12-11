@@ -39,6 +39,10 @@
       "types": "./dist/internal.d.ts",
       "import": "./dist/internal.js"
     },
+    "./policies/accessibility": {
+      "types": "./dist/policy/accessibility.d.ts",
+      "import": "./dist/policy/accessibility.js"
+    },
     "./biome": "./presets/pawl.biome.json",
     "./biome/react": "./presets/react.biome.json",
     "./biome/next": "./presets/next.biome.json",

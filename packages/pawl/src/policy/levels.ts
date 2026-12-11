@@ -17,7 +17,7 @@ export const effectiveRules = (policy: Policy, context?: RuleContext): Map<strin
   const levels = new Map<string, Level>()
 
   for (const def of RULES) {
-    if (ruleApplies(def.name, context)) levels.set(def.name, defaultLevel(def.name, policy.strict))
+    if (!def.optIn && ruleApplies(def.name, context)) levels.set(def.name, defaultLevel(def.name, policy.strict))
   }
 
   for (const [name, level] of Object.entries(policy.rules)) {

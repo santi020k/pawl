@@ -53,13 +53,14 @@ describe('@santi020k/pawl-policy', () => {
     ])
   })
 
-  it('fails on any new warning, and a repo cannot raise that limit', () => {
+  it('defaults to zero new warnings and lets a repo raise the limit', () => {
     const merged = mergeLayers([
       { input: policy, source: '@santi020k/pawl-policy' },
       { input: { maxWarnings: 20 }, source: 'pawl.config.ts' }
     ])
 
-    expect(merged.maxWarnings).toBe(0)
+    expect(policy.maxWarnings).toBe(0)
+    expect(merged.maxWarnings).toBe(20)
   })
 
   it('lets scripts and command-line entry points use the console, and nothing else', async () => {
@@ -77,12 +78,14 @@ describe('@santi020k/pawl-policy', () => {
     expect(rules.get('func-style')).toBe('off')
   })
 
-  it('cannot have strict turned off by a repo', () => {
+  it('keeps its locks when a repo turns strict off', () => {
     const merged = mergeLayers([
       { input: policy, source: '@santi020k/pawl-policy' },
       { input: { strict: false }, source: 'pawl.config.ts' }
     ])
 
-    expect(merged.strict).toBe(true)
+    expect(merged.strict).toBe(false)
+    expect(merged.lockViolations).toEqual([])
+    for (const name of policy.locked ?? []) expect(effectiveRules(merged).get(name)).toBe('error')
   })
 })

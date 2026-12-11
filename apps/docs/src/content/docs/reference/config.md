@@ -75,6 +75,23 @@ Policies to build on. Each entry is a package name, a path relative to the confi
 
 A policy package must have a default export that is a policy, and must ship JavaScript. An `extends` chain more than 10 levels deep is an error, which usually means a cycle.
 
+#### Accessibility policy
+
+Add `@santi020k/pawl/policies/accessibility` to a project's `extends` to check React web interfaces for keyboard access, accessible names, descriptive links, language tags and ARIA usage. For example, a team can keep its shared policy and adjust one accessibility rule locally in `pawl.config.json`:
+
+```json
+{
+  "extends": ["./team-policy.json", "@santi020k/pawl/policies/accessibility"],
+  "rules": { "jsx-a11y/anchor-ambiguous-text": "warn" }
+}
+```
+
+For the accessibility policy alone, set `extends` to the package subpath as a string. Run `pawl sync` and then `pawl check`. The preset sets rule levels only and respects the usual merge order and rule locks.
+
+Biome and Oxlint provide native checks. Biome also checks inline SVG titles, flags viewport settings that disable zoom, and requires a generic fallback in CSS font lists. The viewport check also works in plain HTML. All three engines check controls for an accessible name with `jsx-a11y/control-has-associated-label`. When ESLint runs these rules, install `eslint-plugin-jsx-a11y` as a dev dependency. JSX rules follow Pawl's React project detection.
+
+Linting checks source code. Use keyboard and screen reader testing on the rendered interface to assess focus order, announcements and interactions.
+
 ### engine
 
 The linter. On `auto`, Biome lints, and ESLint runs next to it when the repo has a flat ESLint config (`eslint.config.js`, `.mjs`, `.ts`, `.mts` or `.cjs`).
@@ -91,11 +108,11 @@ Optional [packs](/guide/packs/) to switch on by name. Packs for what the project
 
 ### strict
 
-Use the stricter level of every rule that has one. Rules Biome marks as unstable are on only when the policy is strict.
+Use the stricter level of every rule that has one. The last layer that sets `strict` chooses the mode. Setting it to `false` restores ordinary defaults for unlocked rules. Locked rules keep their protected levels, including levels inherited from strict mode.
 
 ### maxWarnings
 
-Fail the check, with exit code 1, when there are more new warnings than this. Warnings the baseline allows do not count. Without it, warnings never fail the check. A later layer can lower the limit but not raise it, and `pawl check --max-warnings <n>` can only lower it further.
+Fail the check, with exit code 1, when there are more new warnings than this. Warnings the baseline allows do not count. Without it, warnings never fail the check. The last layer that specifies a limit can raise or lower it. If the command also supplies `--max-warnings`, Pawl uses the smaller of the command-line and merged policy limits.
 
 ### style
 
@@ -259,20 +276,18 @@ Each tool runs with the project's own config. `rules` and `overrides` set the le
 
 ## How layers merge
 
-The default standard comes first, then each `extends` entry, then the config file. A later layer wins, with these rules:
+Pawl starts with its defaults, applies each `extends` entry from left to right, then applies the project config. For example, if a team policy sets `strict: true` and `maxWarnings: 0`, a later policy with only `maxWarnings: 5` keeps strict mode and permits five new warnings. The project can set `strict: false` and inherit that limit.
 
-| Option                                   | When two layers set it                                                |
-| ---------------------------------------- | --------------------------------------------------------------------- |
-| `engine`, `formatter`                    | The later one wins                                                    |
-| `strict`                                 | Once on, it stays on                                                  |
-| `maxWarnings`                            | The lower limit wins                                                  |
-| `style`                                  | Keys merge; a later key wins                                          |
-| `rules`                                  | A later level wins, unless the rule is locked and it is looser        |
-| `options`, `biomeOptions`                | A later entry replaces the earlier one for that rule                  |
-| `globals`                                | The names add up; a later access wins for a name                      |
-| `gitignore`, `defaultIgnores`, `runtime` | The later one wins                                                    |
-| `detect`                                 | A later `true` or `false` wins; the exclusions add up                 |
-| `languages`                              | A name adds a language; `false` removes it; an object picks its tools |
-| `packs`, `locked`, `ignore`, `overrides` | The lists add up                                                      |
+| Option                                         | When two layers set it                                                |
+| ---------------------------------------------- | --------------------------------------------------------------------- |
+| `engine`, `formatter`, `strict`, `maxWarnings` | The last layer that sets the option wins                              |
+| `style`                                        | Keys merge; a later key wins                                          |
+| `rules`                                        | A later level wins, unless the rule is locked and it is looser        |
+| `options`, `biomeOptions`                      | A later entry replaces the earlier one for that rule                  |
+| `globals`                                      | The names add up; a later access wins for a name                      |
+| `gitignore`, `defaultIgnores`, `runtime`       | The later one wins                                                    |
+| `detect`                                       | A later `true` or `false` wins; the exclusions add up                 |
+| `languages`                                    | A name adds a language; `false` removes it; an object picks its tools |
+| `packs`, `locked`, `ignore`, `overrides`       | The lists add up                                                      |
 
 A looser level for a locked rule is ignored. The stricter level is kept, and `pawl check` and `pawl doctor` report the attempt. With `--ci`, that fails the check with exit code 2.

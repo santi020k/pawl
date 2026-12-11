@@ -40,6 +40,8 @@ export interface RuleDef {
   tag: RuleTag
   /** Level in the default standard. */
   level: Level
+  /** Only emit this rule when a policy names it, preserving each engine's own defaults. */
+  optIn?: boolean
   /** Level when the policy is strict. Defaults to `level`. */
   strict?: Level
   /** Biome's rule as `group/name`, when Biome has one. Without one, Oxlint or an ESLint plugin enforces it. */
@@ -58,7 +60,9 @@ export interface RuleDef {
   advice?: string
 }
 
-type Extra = Partial<Pick<RuleDef, 'strict' | 'aliases' | 'options' | 'nursery' | 'typeAware' | 'guardrail' | 'advice'>>
+type Extra = Partial<
+  Pick<RuleDef, 'strict' | 'optIn' | 'aliases' | 'options' | 'nursery' | 'typeAware' | 'guardrail' | 'advice'>
+>
 
 const rule = (
   tag: RuleTag,
@@ -868,6 +872,42 @@ export const RULES: readonly RuleDef[] = [
   ),
   rule('react', 'jsx-a11y/scope', 'a11y/noHeaderScope', 'error', 'Use scope only on th elements.'),
   rule('react', 'jsx-a11y/tabindex-no-positive', 'a11y/noPositiveTabindex', 'error', 'No positive tabIndex values.'),
+
+  rule(
+    'react',
+    'jsx-a11y/anchor-ambiguous-text',
+    'a11y/noAmbiguousAnchorText',
+    'off',
+    'Use link text that describes its destination.',
+    { optIn: true }
+  ),
+  rule(
+    'react',
+    'jsx-a11y/control-has-associated-label',
+    'nursery/useControlLabel',
+    'off',
+    'Give interactive controls an accessible name.',
+    { optIn: true, nursery: true }
+  ),
+  rule('react', 'jsx-a11y/lang', 'a11y/useValidLang', 'off', 'Use a valid language tag on the html element.', {
+    optIn: true
+  }),
+  rule(
+    'react',
+    'jsx-a11y/no-aria-hidden-on-focusable',
+    'a11y/noAriaHiddenOnFocusable',
+    'off',
+    'Keep focusable elements visible to assistive technology.',
+    { optIn: true }
+  ),
+  rule(
+    'react',
+    'jsx-a11y/prefer-tag-over-role',
+    'a11y/useSemanticElements',
+    'off',
+    'Use a native element with the intended role.',
+    { optIn: true }
+  ),
 
   // Qwik
   rule(

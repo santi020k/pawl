@@ -689,6 +689,7 @@ export interface RuleDef {
   summary: string
   tag: RuleTag
   level: Level
+  optIn?: boolean
   strict?: Level
   biome?: string
   aliases?: string[]

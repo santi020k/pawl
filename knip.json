@@ -9,7 +9,14 @@
       "ignoreDependencies": ["@biomejs/biome"]
     },
     "packages/pawl": {
-      "entry": ["src/index.ts", "src/internal.ts", "src/cli.ts", "scripts/*.ts", "test/**/*.test.ts"],
+      "entry": [
+        "src/index.ts",
+        "src/policy/accessibility.ts",
+        "src/internal.ts",
+        "src/cli.ts",
+        "scripts/*.ts",
+        "test/**/*.test.ts"
+      ],
       "project": ["src/**/*.ts", "scripts/**/*.ts", "test/**/*.ts"]
     },
     "packages/pawl-policy": {

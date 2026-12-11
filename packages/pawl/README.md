@@ -122,13 +122,15 @@ export default definePolicy({
 
 Then run `pawl sync`. `pawl.config.js`, `.mjs` and `.json` work too.
 
+For React web accessibility, set `extends` to `'@santi020k/pawl/policies/accessibility'`, or combine it with your team policy in an array. [Accessibility policy setup and coverage](https://pawl.santi020k.com/reference/config/#accessibility-policy)
+
 | Option           | Meaning                                                                                        |
 | ---------------- | ---------------------------------------------------------------------------------------------- |
 | `extends`        | Policies to build on: a package, a relative path, or an inline policy. Later ones win.         |
 | `engine`         | The linter: `auto` (default), `biome`, `oxlint` or `eslint`.                                   |
 | `formatter`      | `auto` (default), `biome` or `prettier`.                                                       |
-| `strict`         | Use the stricter level of every rule that has one. A later layer cannot turn it off.           |
-| `maxWarnings`    | Fail the check on more new warnings than this. A later layer can only lower it.                |
+| `strict`         | Use the stricter level of every rule that has one. The last explicit value wins.               |
+| `maxWarnings`    | Fail the check on more new warnings than this. The last explicit limit wins.                   |
 | `style`          | `indent`, `lineWidth`, `quotes`, `semicolons`, `trailingCommas`, `arrowParens`.                |
 | `rules`          | Levels by rule name: `off`, `warn` or `error`.                                                 |
 | `options`        | Options by rule name, in ESLint's shape. ESLint and Oxlint take them.                          |

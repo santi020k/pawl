@@ -37,7 +37,9 @@ const level = (rule: RuleDef): string =>
 const row = (rule: RuleDef): string => {
   const unstable = rule.nursery ? `unstable in ${rule.biome ? 'Biome' : 'Oxlint'}` : ''
   const engine = !rule.biome && rule.tag !== 'pawl' ? 'Oxlint or an ESLint plugin' : ''
-  const marks = [rule.guardrail ? 'guardrail' : '', unstable, engine].filter(Boolean).join(', ')
+  const marks = [rule.optIn ? 'opt-in' : '', rule.guardrail ? 'guardrail' : '', unstable, engine]
+    .filter(Boolean)
+    .join(', ')
 
   return `| \`${rule.name}\` | ${rule.summary.replaceAll('|', '\\|').replaceAll('<', '&lt;')} | ${level(rule)} | ${rule.biome ? `\`${rule.biome}\`` : ''} | ${marks} |`
 }
@@ -56,7 +58,7 @@ const lines = [
   '',
   `On top of these, pawl turns on Biome's own recommended rules for each technology a project uses: ${GATED_TAGS.join(', ')}.`,
   '',
-  'A **guardrail** rule guards against a mistake coding agents make often. A rule that is **unstable** in the engine that enforces it is off unless the policy is strict. A rule with no Biome rule is enforced by Oxlint, or by ESLint with the plugin installed.',
+  'An **opt-in** rule inherits the engine or plugin default until a policy sets its level. The [accessibility policy](/reference/config/#accessibility-policy) enables the opt-in JSX accessibility rules. A **guardrail** rule guards against a mistake coding agents make often. A rule that is **unstable** in the engine that enforces it can be enabled by a policy or the strict standard. A rule with no Biome rule is enforced by Oxlint, or by ESLint with the plugin installed.',
   '',
   "A few choices keep two rules from contradicting each other. `void promise` as a statement starts a promise on purpose: `@typescript-eslint/no-floating-promises` accepts it, and `no-void` allows it, so Biome's `noVoid`, which has no such option, is not used. `@typescript-eslint/prefer-nullish-coalescing` ignores strings, since `label || 'Untitled'` replaces an empty string on purpose. `@typescript-eslint/consistent-type-imports` keeps `import type` for an import of types only, because `import { type X }` still loads the module under `verbatimModuleSyntax`.",
   ''

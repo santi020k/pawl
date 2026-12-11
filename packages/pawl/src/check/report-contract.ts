@@ -113,6 +113,7 @@ const checkReport = (value: unknown): value is CheckReport => {
     strings(value.commands) &&
     typeof value.hasBaseline === 'boolean' &&
     typeof value.canShrinkBaseline === 'boolean' &&
+    (value.testsUncounted === undefined || typeof value.testsUncounted === 'boolean') &&
     typeof value.nothingToCheck === 'boolean' &&
     (value.maxWarnings === undefined || count(value.maxWarnings))
   )

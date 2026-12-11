@@ -8,7 +8,7 @@
  * Run after the build with: pnpm run api
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join, relative } from 'node:path'
+import { dirname, join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const PACKAGE = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -149,7 +149,11 @@ const entryExports = (entry: string): { name: string; file: string; typeOnly: bo
 
 const identifiers = (text: string): Set<string> => new Set(text.match(/[A-Za-z_$][\w$]*/g) ?? [])
 
-const located = (file: string): string => relative(DIST, file).replace(/\.d\.ts$/, '.ts')
+const located = (file: string): string =>
+  relative(DIST, file)
+    .split(sep)
+    .join('/')
+    .replace(/\.d\.ts$/, '.ts')
 
 const exported = entryExports(ENTRY)
 const publicNames = new Set(exported.map(entry => entry.name))
@@ -222,12 +226,16 @@ const document = [
   '',
   sections.join('\n\n'),
   '',
-  '## Types the exports refer to',
-  '',
-  'Not exported by name, but part of the signatures above, so a change to them is a change to the API too.',
-  '',
-  internal.length > 0 ? internal.join('\n\n') : 'None.',
-  '',
+  ...(internal.length > 0
+    ? [
+        '## Types the exports refer to',
+        '',
+        'These declarations appear in public signatures. Changes to them also affect consumers.',
+        '',
+        internal.join('\n\n'),
+        ''
+      ]
+    : []),
   '## `@santi020k/pawl/internal`',
   '',
   `${internalExports.length} exports that semantic versioning does not cover: any release may change them. Only their names are listed, so moving a name to or from \`@santi020k/pawl\` shows here.`,

@@ -4,7 +4,7 @@ title: Upgrading
 description: Move a repo to a new pawl release, match the tool versions it expects, sync the config and handle new findings.
 ---
 
-Read the release's notes in the [changelog](/changelog/) first. Until 1.0, a minor release may change the API or the standard; [Versioning and support](/reference/versioning/) says what each kind of release can change from 1.0.
+Read the release's notes in the [changelog](/changelog/) first. [Versioning and support](/reference/versioning/) describes the compatibility guarantees for 1.x. When upgrading from 0.x, review the migration notes for each intervening release.
 
 ## Moving to 0.9
 

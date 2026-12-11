@@ -2,6 +2,15 @@
 
 Status: prepared drafts, not published. Owner: Santiago Molina. Target: the Pawl v1.0.0 launch; no publication date is set.
 
+## Qualification before tagging 1.0
+
+0.9.0 shipped the change to policy layer precedence on December 11, 2026. It establishes the new contract. The [release roadmap](../roadmap-0.7.0.md#after-070) calls for the release immediately before 1.0 to need no breaking change and to run for about two weeks in every consuming repository without a P1 bug.
+
+- [ ] Identify the qualifying 0.x release and confirm the consumer list. For each repository, record the installed version, the adoption commit or PR, the first passing full CI run and the end of its observation period.
+- [ ] Review P1 reports across that period. Record the result in the release PR.
+- [ ] Compare the v1 public API and CLI with the qualifying release. Run the catalog compatibility check, the packed upgrade test and the full repository gate on the final release branch.
+- [ ] Refresh the benchmarks and review the launch drafts against the final CLI. Record store submission, approval and public install evidence separately.
+
 ## Deliverables
 
 | Deliverable                                | Prepared source                                                 | Release evidence to record                                  |
@@ -13,7 +22,7 @@ Status: prepared drafts, not published. Owner: Santiago Molina. Target: the Pawl
 
 ## Publication order
 
-1. Complete the Pawl v1 release process and verify the npm package, documentation and release notes. Check every draft against the final v1 behavior; these drafts were prepared during v0.5 development.
+1. Verify the Quality 2.2 candidate against the packed Pawl 1 candidate. Exercise a passing check, a workspace finding, a native-only change and a setup failure. Publish and verify Quality 2.2 before switching consumer pins or advertising structured support. Complete the Pawl v1 release process and verify the npm package, documentation and release notes. Check every draft against the final v1 behavior; these drafts were prepared during v0.5 development.
 2. Complete the Claude and Codex store submissions and verify public installation as described in the plugin launch plan. Track pending approval separately from publication. Add store links to the articles only after verification; do not claim availability while review is pending.
 3. Prepare and release the ESLint Config Basic recommendation update in its own repository, through its normal release workflow. Choose its version there; do not assume that it also becomes v1. Verify that the recommendation is visible in the published package documentation and release notes.
 4. Add the website draft to santi020k.com's existing article format. Use the site's current metadata, language and asset conventions, choose the actual slug and date, and validate the article in the website before deploying through its normal workflow.

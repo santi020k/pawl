@@ -5,16 +5,12 @@ description: "The @santi020k/pawl API: definePolicy and eslint() for config file
 head: [{ tag: title, content: "API reference: @santi020k/pawl exports | pawl" }]
 ---
 
-The package has two entries. It is ESM and has no dependencies.
+The package is ESM and has no runtime dependencies. The root and internal entries serve different callers.
 
 - `@santi020k/pawl` is what config files, policy packages and tools that run pawl use. Semantic versioning covers it: from 1.0, only a major release changes or removes one of its exports. See [Versioning and support](/reference/versioning/).
 - `@santi020k/pawl/internal` is what the CLI is built from. Any release may change it, a patch included.
 
 The generated [`api.md`](https://github.com/santi020k/pawl/blob/main/packages/pawl/api.md) lists every export of the stable entry with its declaration, and the names of the internal one. No name is exported from both.
-
-:::caution[Before 1.0]
-Until 1.0, a minor release may change the stable entry too; the [changelog](/changelog/) says what changed.
-:::
 
 ## In config files
 
@@ -43,6 +39,8 @@ export default eslint({ root: import.meta.dirname })
 | JSON report | `formatJson`, `readCheckReport`, `CHECK_REPORT_VERSION`                                         |
 | Format      | `formatFile`, `formatFiles`                                                                     |
 | Version     | `VERSION`                                                                                       |
+
+Use `PolicyLayer` for the entries passed to `mergeLayers` and `CheckProgress` for the events delivered to `check({ root, progress })`. Both types are available from the root entry.
 
 A policy package can test itself with these: resolve it with `resolvePolicy`, read the level of each rule with `effectiveRules`, check that it names only catalog rules with `getRule`, and check its locks with `mergeLayers`, which reports each `LockViolation`.
 
@@ -92,13 +90,13 @@ A project's `biome.json` extends the standard through the package's Biome entry 
 { "extends": ["@santi020k/pawl/biome"] }
 ```
 
-The policy's JSON schema is `@santi020k/pawl/schema.json`.
+The policy and baseline schemas are available at `@santi020k/pawl/schema.json` and `@santi020k/pawl/baseline.schema.json`. The composable [accessibility policy](/reference/config/#accessibility-policy) is the default export of `@santi020k/pawl/policies/accessibility`.
 
 Technology presets live under `@santi020k/pawl/biome/<technology>`: `react`, `next`, `react-native`, `qwik`, `solid`, `vue`, `svelte`, `astro`, `tailwind`, `tanstack-query`, `drizzle`, `playwright` and `turbo`. See [Monorepos](/guide/monorepos/) for how `init` uses them.
 
 ## Integration options
 
-`eslint(options)` and `eslintPlanFor(root, policy?, integration?)` accept public
+`eslint(options)` and `eslintPlanFor(root, policy?, integration?)` share the `EslintIntegrationOptions` type for
 plugin roots, explicit plugin bindings, shared base configuration, untyped processor
 files and pack scopes. See [Shared ESLint configs](/guide/existing-eslint/#shared-eslint-plugins) for the
 composition order and locked-floor guarantees.

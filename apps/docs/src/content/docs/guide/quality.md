@@ -22,7 +22,7 @@ The boundary is the job, not the programming language. Pawl can run supported na
 
 ## Run Pawl as part of the gate
 
-This task configuration works with released Quality 2.1. Install Pawl and its chosen tools in the repository first, then add a task:
+For Quality 2.2 and Pawl 1, run the check from the repository root. Install Pawl and its chosen tools in the repository first, then add a task:
 
 ```yaml title="quality.yml"
 version: 1
@@ -30,19 +30,21 @@ tasks:
   pawl:
     name: Pawl lint and formatting
     command: pnpm
-    args: [exec, pawl, check]
-    parser: generic
+    args: [exec, pawl, check, --ci, --format, json]
+    parser: pawl-json
     required: true
 ```
 
-`quality check` runs Pawl alongside the other configured checks. A nonzero Pawl exit fails the task. The generic parser does not provide Pawl-specific structured diagnostics.
+`quality check` runs Pawl alongside the other configured checks. Quality shows file findings and setup failures and honors Pawl's exit code, warning budget and baseline. Keep `--ci --format json` so a completed check emits one report with consistent exit semantics. A usage error, such as combining `--since` and `--changed`, exits with code 2 before the check starts. In that case stdout is empty. Treat the task as failed and show the diagnostic from stderr.
 
 There is deliberately no file-extension filter here: Pawl may own native-language checks, Markdown and Docker checks as well as JavaScript. A JavaScript-only filter could skip that work during a changed-file run.
 
 A tool that runs Pawl and reads what it prints can set `PAWL_FORMAT` instead of passing `--format`. With `PAWL_FORMAT=editor`, Pawl prints one `file:line:col: error: message [rule]` line per finding, the same lines VS Code problem matchers read; `--format` still wins when both are given. Pawl and Quality recognise a coding agent by the same environment variables, and `PAWL_AGENT=0` or `1` settles it for Pawl when the guess is wrong.
 
 :::note
-The integration is in beta. Structured Pawl diagnostics use the `pawl-json` task parser introduced in Quality 2.2; the example above stays compatible with Quality 2.1. Use the integration documentation for your installed Quality version. A dedicated Pawl adapter remains planned.
+On Quality 2.1, use `parser: generic` with `args: [exec, pawl, check, --ci]` for a pass/fail gate. Quality's detection only hands off the engines. Add an explicit task that covers every workspace where you need Pawl.
+
+For a pull-request gate, add `--since origin/main` to the Pawl arguments and fetch the full Git history in CI. On GitHub Actions, set `fetch-depth: 0` on the checkout step so Pawl can find the common ancestor of the branch and the base. Quality runs repository tasks with their configured arguments, including in changed-file mode. Pawl needs the base ref to check for baseline growth.
 :::
 
 Add tasks for commands your repository actually defines. For example, if `package.json` has `typecheck`, `test` and `build` scripts, add these alongside the `pawl` task:
@@ -100,4 +102,4 @@ tools:
 
 Apply the same ownership decision to `swiftlint`, `swiftformat` and `ktlint` when Pawl checks them. `check: false` only disables Quality's check path; configure formatting and fixes separately if you use `quality format` or `quality fix`.
 
-See [Pawl's native-language setup](/guide/languages/#with-quality) and [Quality's Pawl integration](https://quality.santi020k.com/adapters/#pawl-integration-beta) for the tool-specific details.
+See [Pawl's native-language setup](/guide/languages/#with-quality) and [Quality's Pawl integration](https://quality.santi020k.com/adapters/#pawl-integration) for the tool-specific details.

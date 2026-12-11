@@ -6,7 +6,7 @@ description: "Consume Pawl check reports safely: validate the version, findings 
 
 Use `pawl check --format json` for CI integrations and editor adapters. It writes one JSON document to standard output. Starting with Pawl 0.5, `reportVersion: 1` identifies this contract. The existing result fields remain at the top level; adapters that read `findings` and `setup` do not need a new wrapper.
 
-`--format agent` is compact JSON per line for coding agents. It is a different format. There is no `PAWL_FORMAT=editor` interface.
+`--format agent` is compact JSON per line for coding agents. It is a different format. Use `--format json` explicitly when consuming this contract. The CLI also accepts `PAWL_FORMAT=editor` for editor integrations.
 
 ## Read the report and the exit code together
 
@@ -57,4 +57,4 @@ The consumer must pass the same CI mode as the invocation: `--ci` or an enabled 
 | `nothingToCheck`    | Whether the selected scope contained no files. It does not override setup errors.                                                                                                                                                                                                                             |
 | `maxWarnings`       | Optional nonnegative integer limit. Omitted means warnings alone do not fail the check.                                                                                                                                                                                                                       |
 
-Keep fixtures for success, warnings, errors, warning-limit failure, setup failure and malformed output in downstream consumers. Test each supported Pawl report version explicitly. This repository's contract tests also capture the real CLI with Biome findings, a failed engine and a pre-report usage error. Quality's `pawl-json` integration should be verified against its own released version before claiming that an upgrade is deployed there.
+Keep fixtures for success, warnings, errors, warning-limit failure, setup failure and malformed output in downstream consumers. Test each supported Pawl report version explicitly. This repository's contract tests also capture the real CLI with Biome findings, a failed engine and a pre-report usage error. Quality 2.2 consumes this report from a required repository task running `pawl check --ci --format json`. See [With Quality](/guide/quality/).

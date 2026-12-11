@@ -104,6 +104,13 @@ export interface EslintPlan {
 }
 
 export interface EslintIntegrationOptions {
+  /**
+   * More folders to look for a plugin in when the project root does not have it. `migrate` names the
+   * shared configs the old setup got its plugins from, so the comparison sees the same plugins.
+   */
+  pluginRoots?: readonly string[]
+  /** Explicit plugin implementations, keyed by the ESLint namespace to register. */
+  plugins?: Readonly<Record<string, unknown>>
   /** Existing shared/framework configuration. Pawl replays locked rule floors after these blocks. */
   baseConfig?: readonly unknown[]
   /** Positive processor-output globs below a non-script host filename, such as `**\/*.vue/**`. */
@@ -128,13 +135,6 @@ export interface EslintPlanOptions extends EslintIntegrationOptions {
   dependencies?: readonly string[]
   /** Where the code runs, for the globals ESLint knows. Node and the browser when not given. */
   runtimes?: readonly Runtime[]
-  /**
-   * More folders to look for a plugin in when the project root does not have it. `migrate` names the
-   * shared configs the old setup got its plugins from, so the comparison sees the same plugins.
-   */
-  pluginRoots?: readonly string[]
-  /** Explicit plugin implementations, keyed by the ESLint namespace to register. */
-  plugins?: Readonly<Record<string, unknown>>
   /** Patterns to skip that detection found, such as the target folder of a Rust project. */
   ignores?: readonly string[]
   /**
@@ -1479,10 +1479,6 @@ export interface EslintOptions extends EslintIntegrationOptions {
    * nearest pawl config, then the nearest ESLint config, then the nearest package.json.
    */
   root?: string
-  /** Additional shared-config folders from which public plugin exports can resolve. */
-  pluginRoots?: readonly string[]
-  /** Actual plugin objects registered under explicit ESLint namespaces. */
-  plugins?: Readonly<Record<string, unknown>>
 }
 
 /**
@@ -1536,7 +1532,7 @@ export const planNeedsTypes = ({ root, policy, detection, tools }: Project): boo
 export const eslintPlanFor = async (
   root: string,
   policy?: Policy,
-  integration: Omit<EslintOptions, 'root'> = {}
+  integration: EslintIntegrationOptions = {}
 ): Promise<EslintPlan> => {
   const { policy: resolved, detection, tools } = await loadProject(root, policy)
 

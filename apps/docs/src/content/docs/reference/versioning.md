@@ -7,10 +7,6 @@ head: [{ tag: title, content: "Versioning and support: what pawl keeps stable | 
 
 Pawl follows [semantic versioning](https://semver.org/). This page says what that covers: what a patch, a minor and a major release can change, how new rules arrive, and what pawl runs on. It is the promise pawl makes from 1.0.
 
-:::caution[Before 1.0]
-Until 1.0, a minor release, such as 0.6.0 to 0.7.0, may change anything on this page, and a patch release only fixes bugs. The [changelog](/changelog/) says what each release changed. During 0.x, a patch can keep using unchanged engine configs when the previous patch or minor recorded their contents and inputs. A stale file from a release without a matching record still needs `pawl sync`.
-:::
-
 ## In short
 
 | Release | What it can change                                                                                                      |

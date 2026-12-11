@@ -73,6 +73,9 @@ describe('the JSON check report contract', () => {
   it('accepts real baseline allowances and an empty selected scope', () => {
     expect(readCheckReport(formatJson(result({ hasBaseline: true, baselined: 3 })), 0).status).toBe('ok')
     expect(readCheckReport(formatJson(result({ nothingToCheck: true })), 0).status).toBe('ok')
+    for (const testsUncounted of [true, false]) {
+      expect(readCheckReport(report({ hasBaseline: true, testsUncounted }), 0).status).toBe('ok')
+    }
   })
 
   it('requires the consumer to use the invocation CI mode for setup drift', () => {
@@ -106,6 +109,7 @@ describe('the JSON check report contract', () => {
     { baselined: 1.5 },
     { hasBaseline: 'false' },
     { canShrinkBaseline: 1 },
+    { testsUncounted: 'false' },
     { nothingToCheck: null },
     { maxWarnings: -1 }
   ])('refuses invalid field shapes %j', fields => {

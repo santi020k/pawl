@@ -8,6 +8,8 @@ test('a release compares with the latest earlier stable release in its compatibl
   assert.equal(previousStandard('1.2.3', tags), 'v1.2.2')
   assert.equal(previousStandard('1.3.0-beta.2', tags), 'v1.2.3')
   assert.equal(previousStandard('2.0.0', tags), undefined)
+  assert.equal(previousStandard('1.0.0', ['v1.0.0', 'v0.10.0-beta.1', 'v0.9.1', 'v0.9.0']), 'v0.9.1')
+  assert.equal(previousStandard('1.0.0', ['v1.0.0-beta.1']), undefined)
   assert.equal(previousStandard('0.8.0', tags), undefined)
   assert.equal(previousStandard('0.7.1', tags), 'v0.7.0')
 })

@@ -8,7 +8,7 @@ Fast guardrails for AI-written code. One standard, for the linter and formatter 
 
 A pawl is the part of a ratchet that stops it slipping backward. This tool does the same for a codebase: existing findings are recorded once, and from then on quality can only move forward.
 
-> **Status:** published on npm as [`@santi020k/pawl`](https://www.npmjs.com/package/@santi020k/pawl). Until 1.0, a minor release may change the API or the standard; the [changelog](https://pawl.santi020k.com/changelog/) says what each release changed.
+Pawl’s [versioning policy](https://pawl.santi020k.com/reference/versioning/) covers the CLI, public API, reports and linting standard from 1.0.
 
 ## What it does
 

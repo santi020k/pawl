@@ -24,6 +24,7 @@ import { doctor } from '../src/report/doctor.ts'
 import { planOxlintConfig } from '../src/setup/engine-configs.ts'
 import { applyPlan } from '../src/setup/plan.ts'
 import { isRecord } from '../src/utils/json.ts'
+import { installedVersion } from '../src/utils/semver.ts'
 import { pluginRoot } from './fixtures/eslint/plugins.ts'
 import { link, linkTypescript, project, write } from './helpers.ts'
 
@@ -145,9 +146,11 @@ describe('the rule that overflows the stack in typescript-eslint 8.73 and later'
 
     const report = await doctor(root)
 
-    expect(report.limitations.some(line => line.startsWith(`${CRASHING} is on, and in typescript-eslint 8.74.0`))).toBe(
-      true
-    )
+    expect(
+      report.limitations.some(line =>
+        line.startsWith(`${CRASHING} is on, and in typescript-eslint ${installedVersion(root, 'typescript-eslint')}`)
+      )
+    ).toBe(true)
     // A warning, not a problem: the doctor does not fail for it.
     expect(report.problems.some(line => line.includes(CRASHING))).toBe(false)
 

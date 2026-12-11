@@ -63,11 +63,7 @@ const emptyPolicy = (): Policy => ({
   sources: ['pawl defaults']
 })
 
-/**
- * Merge policy layers, earliest first. Later layers win, with two exceptions that keep a
- * company standard enforceable: `strict` can be turned on but not off, and a locked rule
- * can be tightened but not loosened.
- */
+/** Merge policy layers in order, preserving the minimum level of each locked rule. */
 export const mergeLayers = (layers: readonly Layer[]): Policy => {
   const policy = emptyPolicy()
 
@@ -82,13 +78,19 @@ export const mergeLayers = (layers: readonly Layer[]): Policy => {
       if (!policy.packs.includes(pack)) policy.packs.push(pack)
     }
 
-    if (input.strict) policy.strict = true
+    if (policy.strict && input.strict === false) {
+      // Preserve locks whose level came from the strict catalog rather than an explicit rule.
+      for (const name of policy.locked) {
+        const strictLevel = defaultLevel(name, true)
+        if (ORDER[strictLevel] > ORDER[defaultLevel(name, false)]) policy.rules[name] ??= strictLevel
+      }
+    }
+
+    if (input.strict !== undefined) policy.strict = input.strict
 
     if (input.style) policy.style = { ...policy.style, ...input.style }
 
-    if (input.maxWarnings !== undefined) {
-      policy.maxWarnings = Math.min(policy.maxWarnings ?? Number.POSITIVE_INFINITY, input.maxWarnings)
-    }
+    if (input.maxWarnings !== undefined) policy.maxWarnings = input.maxWarnings
 
     for (const [given, level] of Object.entries(input.rules ?? {})) {
       const name = canonicalName(given)

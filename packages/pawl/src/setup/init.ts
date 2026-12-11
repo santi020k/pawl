@@ -16,8 +16,9 @@ import { writeText } from '../utils/fs.ts'
 import { plural } from '../utils/text.ts'
 import { PACKAGE_NAME } from '../version.ts'
 import { planEngineConfigs } from './engine-configs.ts'
-import { installCommand, listed, missingPlugins } from './install.ts'
+import { installCommand, listed, migratedPackVersions, missingPlugins, packPackages } from './install.ts'
 import { planAgents, planEditor, planHook, planScripts, planTurboTasks, planWorkflow } from './integrations.ts'
+import { sharedConfigRoots } from './migrate/read.ts'
 import {
   assertPacks,
   describeActions,
@@ -187,7 +188,7 @@ const missingPackages = (
     // ESLint lints the scripts too, also next to Biome, and reads TypeScript only with typescript-eslint.
     ...(choice.eslint && detection.typescript ? ['typescript-eslint'] : []),
     ...(formatter === 'prettier' ? ['prettier'] : []),
-    ...packs.flatMap(name => getPack(name)?.plugin ?? []),
+    ...packPackages(packs),
     ...more
   ]
 
@@ -297,9 +298,11 @@ export const planInit = async (options: InitOptions, migratedPolicy?: Policy): P
   const needed = missingPackages(root, choice, detection, requested, present, options.packages)
   // The plugins ESLint needs besides: with ESLint as the linter, the standard's own rules take some, as unicorn's.
   const plugins = (
-    choice.eslint && existsSync(join(root, 'package.json')) ? await missingPlugins(root, policy) : []
+    choice.eslint && existsSync(join(root, 'package.json')) ? await missingPlugins(root, policy, options.migrated) : []
   ).filter(name => !needed.includes(name) && !present.has(name))
   const packages = [...needed, ...plugins]
+  const versions = options.migrated ? migratedPackVersions(packages, [root, ...sharedConfigRoots(root)]) : {}
+  const installSpec = (name: string): string => (versions[name] ? `${name}@${versions[name]}` : name)
   const suggestion = packSuggestions(detection, policy, requested, present)
   // A policy pinned to Biome only runs no ESLint, whatever config init writes for it.
   const idle = policy.engine === 'biome' ? idlePacksIssue(policy, { eslint: false }) : undefined
@@ -312,7 +315,7 @@ export const planInit = async (options: InitOptions, migratedPolicy?: Policy): P
 
   if (languages) notes.push(languages)
 
-  actions.push(planScripts(root, notes, install ? [] : packages), planTurboTasks(root, notes))
+  actions.push(planScripts(root, notes, install ? [] : packages, versions), planTurboTasks(root, notes))
 
   if (editor) actions.push(...planEditor(root, formatter, notes))
 
@@ -334,7 +337,10 @@ export const planInit = async (options: InitOptions, migratedPolicy?: Policy): P
     formatter,
     actions: actions.filter((action): action is SetupAction => action !== undefined),
     notes,
-    install: install && packages.length > 0 ? installCommand(detection, needed, plugins) : undefined,
+    install:
+      install && packages.length > 0
+        ? installCommand(detection, needed.map(installSpec), plugins.map(installSpec))
+        : undefined,
     packages,
     policy
   }

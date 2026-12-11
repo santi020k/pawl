@@ -8,6 +8,7 @@ import { allTechnologies, detect, packageTechnologies, technologies } from '../s
 import { compareEffective, pickGroupSamples, SAMPLE_TRIES } from '../src/setup/migrate/effective.ts'
 import { MIGRATION_REPORT } from '../src/setup/migrate/migration.ts'
 import { planMigrate } from '../src/setup/migrate/plan.ts'
+import { reportFile } from '../src/setup/migrate/report.ts'
 import { applyPlan } from '../src/setup/plan.ts'
 import type { PolicyInput } from '../src/types.ts'
 import { isRecord } from '../src/utils/json.ts'
@@ -172,8 +173,39 @@ describe('migrating a config too scoped to replay', { timeout: 120_000 }, () => 
       })
     })
 
-    expect(result.unmatched).toEqual([])
+    expect(result.differences).toEqual([])
     expect(result.overrides).toHaveLength(2)
+  })
+
+  it('retains both resolved settings for every unresolved sample', async () => {
+    const samples = Array.from({ length: 6 }, (_, i) => ({
+      dir: `apps/app${i}`,
+      file: `apps/app${i}/index.ts`,
+      kind: 0
+    }))
+    const result = await compareEffective({
+      samples,
+      core: undefined,
+      old: { calculateConfigForFile: async () => ({ rules: { 'no-alert': 'error' } }) },
+      engineFor: async () => ({ calculateConfigForFile: async () => ({ rules: { 'no-alert': 'warn' } }) })
+    })
+    expect(result.differences).toEqual(
+      samples.map(({ file }) => ({
+        file,
+        rule: 'no-alert',
+        wanted: { level: 'error', options: [] },
+        actual: { level: 'warn', options: [] }
+      }))
+    )
+
+    const migration = await planMigrate({ root: fixture() })
+    if (!migration.effective) throw new Error('Expected a scoped comparison')
+    const report = reportFile(
+      { ...migration, effective: { ...migration.effective, differences: result.differences } },
+      undefined
+    )
+    for (const { file } of samples)
+      expect(report).toContain(`\`${file}\` · \`no-alert\` · target \`["error"]\` · resolved \`["warn"]\``)
   })
 
   it('preserves empty-function options independently of empty-block options', async () => {
@@ -201,7 +233,12 @@ describe('migrating a config too scoped to replay', { timeout: 120_000 }, () => 
     const configBefore = await before.calculateConfigForFile(file)
     const configAfter = await after.calculateConfigForFile(file)
 
-    for (const rule of rules) expect(configAfter.rules[rule], rule).toEqual(configBefore.rules[rule])
+    for (const rule of rules) {
+      const original = configBefore?.rules?.[rule]
+
+      expect(original, rule).toBeDefined()
+      expect(configAfter?.rules?.[rule], rule).toEqual(original)
+    }
   })
 
   it('preserves a rule that applies only to TypeScript declarations', async () => {
@@ -860,7 +897,7 @@ describe('migrating a config too scoped to replay', { timeout: 120_000 }, () => 
       "1 rule the old config ran at a stricter level now takes pawl's lower one: `no-nested-ternary` (error to warn)."
     )
     expect(report).toContain('| `no-nested-ternary` | error, off for some files | warn |')
-    expect(report).toContain('except where pawl does not run a rule at all, as listed under "Left out"')
+    expect(report).toContain('Review the sampled rule differences, unavailable rules and rejected options')
   })
 
   it('refuses adoptStandard together with a policy to extend', async () => {

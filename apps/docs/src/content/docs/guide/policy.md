@@ -33,8 +33,8 @@ Then run `pawl sync`, which rewrites the engine config files from the policy. `p
 | `extends`        | Policies to build on: a package, a relative path, or an inline policy. Later ones win.         |
 | `engine`         | The linter: `auto` (default), `biome`, `oxlint` or `eslint`.                                   |
 | `formatter`      | `auto` (default), `biome` or `prettier`.                                                       |
-| `strict`         | Use the stricter level of every rule that has one. A later layer cannot turn it off.           |
-| `maxWarnings`    | Fail the check when there are more new warnings than this. A later layer can only lower it.    |
+| `strict`         | Use the stricter level of every rule that has one. The last explicit value wins.               |
+| `maxWarnings`    | Fail the check when there are more new warnings than this. The last explicit limit wins.       |
 | `style`          | `indent`, `lineWidth`, `quotes`, `semicolons`, `trailingCommas`, `arrowParens`.                |
 | `rules`          | Levels by rule name: `off`, `warn` or `error`.                                                 |
 | `options`        | Options by rule name, in ESLint's shape. ESLint and Oxlint take them.                          |

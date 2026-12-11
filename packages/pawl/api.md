@@ -207,6 +207,7 @@ export interface EslintPlan {
     needs: string
     required?: boolean
   }>
+  pluginPackages?: string[]
   activePacks: string[]
   availablePacks: string[]
 }
@@ -689,6 +690,7 @@ export interface RuleDef {
   summary: string
   tag: RuleTag
   level: Level
+  optIn?: boolean
   strict?: Level
   biome?: string
   aliases?: string[]

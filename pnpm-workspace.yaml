@@ -5,29 +5,29 @@ packages:
 
 catalog:
   "@astrojs/check": ^0.9.12
-  "@astrojs/starlight": ^0.43.1
-  "@biomejs/biome": 2.6.8
-  "@changesets/changelog-github": ^1.0.1
-  "@changesets/cli": ^3.0.3
-  "@fontsource-variable/geist": ^5.3.0
-  "@fontsource-variable/geist-mono": ^5.3.0
+  "@astrojs/starlight": ^0.43.2
+  "@biomejs/biome": 2.6.10
+  "@changesets/changelog-github": ^2.0.1
+  "@changesets/cli": ^3.1.0
+  "@fontsource-variable/geist": ^5.3.1
+  "@fontsource-variable/geist-mono": ^5.3.1
   "@santi020k/astro-doctor": ^1.7.0
   "@santi020k/commitprompt": ^1.1.0
-  "@santi020k/lumen-astro": ^5.2.0
-  "@santi020k/og": ^1.2.1
-  "@types/node": ^26.6.6
-  astro: ^7.4.0
-  cspell: ^10.5.1
-  eslint: ^10.15.0
-  knip: ^6.45.1
-  oxlint: 1.94.0
-  oxlint-tsgolint: 7.0.2007
-  prettier: ^3.10.0
-  starlight-links-validator: ^0.27.0
-  turbo: ^2.11.0
+  "@santi020k/lumen-astro": ^6.0.0
+  "@santi020k/og": ^1.2.2
+  "@types/node": ^26.6.12
+  astro: ^7.5.0
+  cspell: ^10.7.0
+  eslint: ^10.16.0
+  knip: ^6.55.0
+  oxlint: 1.97.0
+  oxlint-tsgolint: 7.0.2009
+  prettier: ^3.10.2
+  starlight-links-validator: ^0.27.2
+  turbo: ^2.11.14
   typescript: ^7.0.2
-  vitest: ^5.1.0
-  wrangler: ^4.164.0
+  vitest: ^5.1.2
+  wrangler: ^4.173.0
 
 # astro check does not support TypeScript 7 yet, so the docs type-check with TypeScript 6.
 catalogs:
@@ -43,10 +43,10 @@ autoInstallPeers: false
 packageExtensions:
   eslint-plugin-svelte:
     dependencies:
-      svelte: 5.59.1
+      svelte: 5.60.2
   svelte-eslint-parser:
     dependencies:
-      svelte: 5.59.1
+      svelte: 5.60.2
 
 # Wrangler's dependencies ship install scripts that `wrangler pages deploy` does not need.
 allowBuilds:
@@ -61,20 +61,6 @@ overrides:
   # @santi020k/astro-doctor 1.7.0: GHSA-3g3m-2fjr-6pw4
   "glob@>=9.0.0 <14.0.2": "^14.0.2"
   # eslint 10.12.0, pinned by @santi020k/astro-doctor 1.7.0 (eslint 10.15 already uses minimatch 11): GHSA-g3hv-75wg-m249
-  "minimatch@>=7.0.0 <11.0.1": "^11.0.1"
-
-  # Miniflare pins 7.30.1; 7.30.2 fixes redirect cache isolation and integrity parsing.
-  "undici@>=7.0.0 <7.30.2": "7.30.2"
-
-minimumReleaseAgeExclude:
-  - "@typescript-eslint/eslint-plugin@8.74.0"
-  - "@typescript-eslint/parser@8.74.0"
-  - "@typescript-eslint/project-service@8.74.0"
-  - "@typescript-eslint/scope-manager@8.74.0"
-  - "@typescript-eslint/tsconfig-utils@8.74.0"
-  - "@typescript-eslint/type-utils@8.74.0"
-  - "@typescript-eslint/types@8.74.0"
-  - "@typescript-eslint/typescript-estree@8.74.0"
-  - "@typescript-eslint/utils@8.74.0"
-  - "@typescript-eslint/visitor-keys@8.74.0"
-  - typescript-eslint@8.74.0
+  "minimatch@>=7.0.0 <11.0.10": "^11.0.10"
+  # SVGO 4 and css-select 6 still request css-what 7.
+  "css-what@>=7.0.0 <8.1.0": "^8.1.0"

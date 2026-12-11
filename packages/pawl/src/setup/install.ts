@@ -1,6 +1,6 @@
 import { closeSync, existsSync, openSync, readSync } from 'node:fs'
 import { join } from 'node:path'
-import { PACKS } from '../catalog/packs.ts'
+import { getPack, PACKS } from '../catalog/packs.ts'
 import { BIOME_VERSION } from '../engines/biome/config.ts'
 import { eslintPlanFor } from '../engines/eslint/plan.ts'
 import { TYPE_AWARE_PACKAGE } from '../engines/oxlint/config.ts'
@@ -8,7 +8,7 @@ import { OXLINT_VERSION, TSGOLINT_VERSION } from '../engines/oxlint/rules.ts'
 import type { Detection, PackageManager } from '../project/detect.ts'
 import type { Policy } from '../types.ts'
 import { readJson } from '../utils/json.ts'
-import { installedVersion } from '../utils/semver.ts'
+import { installedVersion, satisfies } from '../utils/semver.ts'
 import { PACKAGE_NAME, VERSION } from '../version.ts'
 
 const INSTALL: Record<PackageManager, string> = {
@@ -31,6 +31,7 @@ const TOOL_RANGES: Record<string, string> = {
   '@eslint/js': '^10.0.0',
   // Older versions crash in no-unused-expressions under the ESLint pawl needs.
   'typescript-eslint': '^8.15.0',
+  'vue-eslint-parser': '10',
   prettier: '^3.0.0'
 }
 
@@ -193,7 +194,9 @@ export const installCommand = (
   const manager = detection.packageManager ?? 'npm'
   const start = rootStart(detection, manager, DEV_FLAG[manager])
   // Biome is pinned: pawl reads a report format Biome may change between releases.
-  const specs = packages.map(name => (name === '@biomejs/biome' ? `${name}@${BIOME_VERSION}` : name))
+  const specs = packages.map(name =>
+    name === '@biomejs/biome' || name === 'vue-eslint-parser' ? `${name}@${TOOL_RANGES[name]}` : name
+  )
 
   if (manager !== 'npm' || after.length === 0 || specs.length === 0)
     return commandFrom(manager, start, [...specs, ...after])
@@ -224,7 +227,32 @@ export const declarations = (detection: Detection, name: string): Destination[] 
  * `legacy-peer-deps`, install no peers at all, and the plugin cannot load without this one.
  */
 export const PLUGIN_PEERS: Readonly<Record<string, readonly string[]>> = {
-  'eslint-plugin-vue': ['vue-eslint-parser@10']
+  'eslint-plugin-vue': [`vue-eslint-parser@${TOOL_RANGES['vue-eslint-parser']}`]
+}
+
+/** Packages a selected pack needs even when the package manager skips peer installation. */
+export const packPackages = (entries: readonly string[]): string[] =>
+  entries.flatMap(entry => {
+    const pack = getPack(entry)
+    if (!pack) return []
+    const peers = PLUGIN_PEERS[pack.plugin] ?? []
+    return [pack.plugin, ...peers.map(spec => spec.slice(0, spec.lastIndexOf('@')))]
+  })
+
+/** Keep a compatible plugin version whose rules migration actually compared. */
+export const migratedPackVersions = (names: readonly string[], roots: readonly string[]): Record<string, string> => {
+  const versions: Record<string, string> = {}
+  for (const name of names) {
+    const pack = PACKS.find(candidate => candidate.plugin === name)
+    if (!pack) continue
+    for (const root of roots) {
+      const version = installedVersion(root, name)
+      if (!version) continue
+      if (/^\d+\.\d+\.\d+$/.test(version) && satisfies(version, pack.range)) versions[name] = version
+      break
+    }
+  }
+  return versions
 }
 
 /** What the ESLint plan says a plugin that is not installed needs: its package name, and nothing more. */
@@ -237,10 +265,13 @@ const PACKAGE = /^(?:@[\w.-]+\/)?[\w.-]+$/
  * eslint-plugin-promise and more. A plugin that is installed but fails to load is for the doctor
  * to report, not one to install again.
  */
-export const missingPlugins = async (root: string, policy: Policy): Promise<string[]> => {
-  const { notEnforced } = await eslintPlanFor(root, policy)
+export const missingPlugins = async (root: string, policy: Policy, migrating = false): Promise<string[]> => {
+  const { notEnforced, pluginPackages = [] } = await eslintPlanFor(root, policy)
 
-  return [...new Set(notEnforced.map(item => item.needs).filter(needs => PACKAGE.test(needs)))]
+  // Hoisted plugins can disappear when the project removes the old shared config.
+  const packages = [...notEnforced.map(item => item.needs), ...(migrating ? pluginPackages : [])]
+
+  return [...new Set(packages.filter(name => PACKAGE.test(name)))]
 }
 
 /** The packages a project already lists, in any dependency group. */

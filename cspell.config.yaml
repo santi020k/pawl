@@ -3,6 +3,7 @@ version: "0.2"
 language: en,en-GB
 words:
   - SIGABRT
+  - SIGTRAP
   - gbeng
   - gbsct
   - gbwls
@@ -28,6 +29,7 @@ words:
   - Containerfile
   - cursorrules
   - darraghor
+  - dasharray
   - detekt
   - distroless
   - Dockerfiles
@@ -35,6 +37,7 @@ words:
   - ERESOLVE
   - errorformat
   - esbuild
+  - evenodd
   - extglob
   - extglobs
   - fflate
@@ -97,6 +100,7 @@ words:
   - SRCROOT
   - stylesheet
   - swiftformat
+  - sourcekitd
   - swiftlint
   - swiftpm
   - swiftversion
@@ -116,6 +120,7 @@ words:
   - WCAG
   - wildmatch
   - windsurfrules
+  - wordmark
   - workerd
   - worktrees
   - xcassets

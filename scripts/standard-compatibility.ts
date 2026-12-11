@@ -1,5 +1,5 @@
 // Compare catalog defaults with the release that users of this version line can update from.
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -29,6 +29,20 @@ export const raisedLevels = (before: readonly Rule[], after: readonly Rule[]): s
     }
   }
 
+  return problems
+}
+
+const ruleNames = (rules: readonly Rule[]) =>
+  new Map(rules.flatMap(rule => [rule.name, ...(rule.aliases ?? [])].map(name => [name, rule.name] as const)))
+
+export const changedNames = (before: readonly Rule[], after: readonly Rule[]): string[] => {
+  const current = ruleNames(after)
+  const problems: string[] = []
+  for (const [name, oldOwner] of ruleNames(before)) {
+    const owner = current.get(name)
+    if (!owner) problems.push(`${name}: removed`)
+    else if (owner !== current.get(oldOwner)) problems.push(`${name}: moved from ${oldOwner} to ${owner}`)
+  }
   return problems
 }
 
@@ -65,22 +79,21 @@ export const checkStandard = async (root: string, version: string): Promise<void
   // Extract the tagged sources in isolation so that even the catalog's own imports resolve at that release.
   const dir = mkdtempSync(join(tmpdir(), 'pawl-standard-'))
   try {
-    const archive = execFileSync(
-      'git',
-      ['archive', tags.get(tag) as string, 'packages/pawl/src', 'packages/pawl/package.json'],
-      {
-        cwd: root,
-        maxBuffer: 16 * 1024 * 1024
-      }
-    )
+    const object = tags.get(tag) as string
+    if (spawnSync('git', ['cat-file', '-e', object], { cwd: root }).status !== 0)
+      execFileSync('git', ['fetch', '--no-tags', 'origin', `refs/tags/${tag}`], { cwd: root })
+    const archive = execFileSync('git', ['archive', object, 'packages/pawl/src', 'packages/pawl/package.json'], {
+      cwd: root,
+      maxBuffer: 16 * 1024 * 1024
+    })
     execFileSync('tar', ['-xf', '-', '-C', dir], { input: archive })
     const catalog = (await import(pathToFileURL(join(dir, 'packages/pawl/src/catalog/rules.ts')).href)) as {
       RULES: Rule[]
     }
-    const changes = raisedLevels(catalog.RULES, RULES)
+    const changes = [...raisedLevels(catalog.RULES, RULES), ...changedNames(catalog.RULES, RULES)]
     if (changes.length)
       throw new Error(
-        `The standard is stricter than ${tag}. Keep these levels until a breaking release:\n${changes.join('\n')}`
+        `The standard is incompatible with ${tag}. Preserve existing rule names and compatible levels:\n${changes.join('\n')}`
       )
   } finally {
     rmSync(dir, { recursive: true, force: true })

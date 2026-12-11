@@ -113,9 +113,9 @@ export interface PolicyInput {
   formatter?: FormatterChoice
   /** Optional packs to switch on by name. Packs for what the project depends on switch on by themselves. */
   packs?: readonly string[]
-  /** Turn on the stricter level of every rule that has one. A later layer cannot turn it off. */
+  /** Turn on the stricter level of every rule that has one. The last explicit value wins. */
   strict?: boolean
-  /** Fail the check when there are more new warnings than this. A later layer can lower it, not raise it. */
+  /** Fail the check when there are more new warnings than this. The last explicit limit wins. */
   maxWarnings?: number
   style?: Partial<StyleOptions>
   /**

@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { getRule, getRuleByBiome, scopedRule } from '../catalog/rules.ts'
 import { listFiles } from '../project/files.ts'
 import type { Finding, SetupIssue } from '../types.ts'
 import { isFile } from '../utils/fs.ts'
@@ -121,6 +122,19 @@ const isTestCounts = (value: unknown): value is TestCounts =>
 const isTestsMap = (value: unknown): value is Record<string, TestCounts> =>
   isRecord(value) && Object.values(value).every(isTestCounts)
 
+/** Older baselines record the engine name of checks that have since joined the accessibility catalog. */
+const catalogCounts = (counts: Record<string, number>): Record<string, number> => {
+  const totals = new Map<string, number>()
+  for (const [name, count] of Object.entries(counts)) {
+    const biome = scopedRule(name, 'biome')
+    const oxlint = scopedRule(name, 'oxlint')
+    const mapped = biome ? getRuleByBiome(biome) : getRule(oxlint ?? '')
+    const rule = mapped?.optIn ? mapped.name : name
+    totals.set(rule, (totals.get(rule) ?? 0) + count)
+  }
+  return Object.fromEntries(totals)
+}
+
 /** A baseline from its JSON, or undefined when it is not one this version of pawl knows. */
 export const parseBaseline = (baseline: unknown): Baseline | undefined => {
   if (
@@ -134,7 +148,9 @@ export const parseBaseline = (baseline: unknown): Baseline | undefined => {
 
   return {
     version: 1,
-    findings: baseline.findings ?? {},
+    findings: Object.fromEntries(
+      Object.entries(baseline.findings ?? {}).map(([file, counts]) => [file, catalogCounts(counts)])
+    ),
     suppressions: baseline.suppressions ?? {},
     ...(baseline.tests === undefined ? {} : { tests: baseline.tests })
   }

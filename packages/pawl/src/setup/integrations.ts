@@ -31,7 +31,12 @@ import {
 } from './templates.ts'
 
 /** Add the check and fix scripts, and, when pawl is not running the install, the packages to install. */
-export const planScripts = (root: string, notes: string[], packages: readonly string[]): SetupAction | undefined => {
+export const planScripts = (
+  root: string,
+  notes: string[],
+  packages: readonly string[],
+  versions: Readonly<Record<string, string>> = {}
+): SetupAction | undefined => {
   const path = join(root, 'package.json')
   const manifest = readJson<JsonRecord>(path)
 
@@ -60,7 +65,7 @@ export const planScripts = (root: string, notes: string[], packages: readonly st
 
   const devDependencies = isRecord(manifest.devDependencies) ? { ...manifest.devDependencies } : {}
 
-  for (const name of packages) devDependencies[name] = rangeFor(name, root)
+  for (const name of packages) devDependencies[name] = versions[name] ?? rangeFor(name, root)
 
   // Under Nx, the root becomes a project whose check and fix scripts are targets, never cached:
   // pawl checks the whole repo in one run, and a cached result would hide new findings.

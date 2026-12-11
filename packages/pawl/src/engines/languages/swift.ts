@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Finding } from '../../types.ts'
@@ -55,12 +56,34 @@ export const parseSwiftLint = (root: string, cwd: string, stdout: string): Findi
 /** What SwiftLint says, with exit code 1, when its own `excluded` list leaves none of the files it was given. */
 const NOTHING_TO_LINT = 'No lintable files found'
 
+/** The standalone Command Line Tools keep SourceKit directly under the selected developer directory. */
+const swiftLintEnv = (): Record<string, string> | undefined => {
+  if (
+    process.platform !== 'darwin' ||
+    process.env.XCODE_DEFAULT_TOOLCHAIN_OVERRIDE ||
+    process.env.TOOLCHAIN_DIR ||
+    process.env.TOOLCHAINS
+  ) {
+    return undefined
+  }
+
+  const selected = spawnSync('/usr/bin/xcode-select', ['--print-path'], { encoding: 'utf8' })
+  const dir = selected.stdout?.trim()
+
+  if (selected.status === 0 && dir && existsSync(join(dir, 'usr/lib/sourcekitdInProc.framework/sourcekitdInProc'))) {
+    return { XCODE_DEFAULT_TOOLCHAIN_OVERRIDE: dir }
+  }
+
+  return undefined
+}
+
 /** Lint a Swift project with SwiftLint, in its own config. `--force-exclude` keeps its `excluded` list in force. */
 export const runSwiftLint = async ({ root, dir, files = [], write = false }: LanguageRun): Promise<LanguageResult> => {
   const program = findOnPath('swiftlint')
 
   if (!program) throw new ToolMissingError('Swift is in the policy, but SwiftLint is not installed.')
 
+  const env = swiftLintEnv()
   const cwd = join(root, dir)
   const findings: Finding[] = []
   const commands: string[] = []
@@ -71,7 +94,8 @@ export const runSwiftLint = async ({ root, dir, files = [], write = false }: Lan
         program,
         ['lint', '--fix', '--quiet', '--force-exclude', ...batch],
         cwd,
-        commandIn(dir, 'swiftlint lint --fix')
+        commandIn(dir, 'swiftlint lint --fix'),
+        env
       )
 
       if (!commands.includes(fixed.command)) commands.push(fixed.command)
@@ -85,7 +109,7 @@ export const runSwiftLint = async ({ root, dir, files = [], write = false }: Lan
     }
 
     const args = ['lint', '--reporter', 'json', '--quiet', '--force-exclude', ...batch]
-    const result = await runTool(program, args, cwd, commandIn(dir, 'swiftlint lint'))
+    const result = await runTool(program, args, cwd, commandIn(dir, 'swiftlint lint'), env)
 
     if (!commands.includes(result.command)) commands.push(result.command)
 

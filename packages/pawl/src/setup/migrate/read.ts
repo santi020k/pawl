@@ -4,7 +4,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, isAbsolute, join, matchesGlob, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { Pack } from '../../catalog/packs.ts'
-import { importVia, packPreset, pluginPreset } from '../../engines/eslint/load.ts'
+import { importVia, packPreset, pluginPreset, rulePrefix } from '../../engines/eslint/load.ts'
 import { ESLINT_LEGACY_CONFIG_FILES, firstExisting } from '../../project/config-files.ts'
 import { listFiles } from '../../project/files.ts'
 import {
@@ -62,6 +62,11 @@ const SAMPLE_KINDS: ReadonlyArray<{ test: RegExp; fallback?: string }> = [
   { test: /\.vue$/ },
   { test: /\.svelte$/ },
   { test: /\.astro$/ },
+  { test: /\.jsonc$/ },
+  { test: /\.json5$/ },
+  { test: /\.mdx$/ },
+  { test: /^(?!(?:.*[/.])?schema\.(?:graphql|gql)$).*\.(?:graphql|gql)$/ },
+  { test: /(?:^|[/.])schema\.(graphql|gql)$/ },
   { test: /\.json$/ },
   { test: /\.ya?ml$/ },
   { test: /\.md$/ },
@@ -81,14 +86,6 @@ const FORMAT_PREFIXES = /^(@stylistic(\/[a-z]+)?|style|prettier)$/
 
 /** Plugins for template languages. The formatter does not replace their layout rules. */
 const TEMPLATE_PREFIXES = new Set(['vue', 'svelte', 'astro', 'html', '@html-eslint'])
-
-export const IMPORT_SORTING = new Set([
-  'sort-imports',
-  'import/order',
-  'import-x/order',
-  'simple-import-sort/imports',
-  'simple-import-sort/exports'
-])
 
 /** ESLint's own formatting rules, for versions of ESLint that no longer ship them. */
 const CORE_FORMATTING = new Set([
@@ -126,9 +123,9 @@ const CORE_FORMATTING = new Set([
 ])
 
 export const splitName = (name: string): { prefix: string; short: string } => {
-  const slash = name.lastIndexOf('/')
+  const prefix = rulePrefix(name)
 
-  return slash === -1 ? { prefix: '', short: name } : { prefix: name.slice(0, slash), short: name.slice(slash + 1) }
+  return { prefix: prefix ?? '', short: prefix ? name.slice(prefix.length + 1) : name }
 }
 
 export type CoreRules = Map<string, { meta?: { type?: string } }> | undefined
@@ -170,6 +167,8 @@ export interface Side {
   rules: RuleMap
   formatting: RuleMap
   samples: string[]
+  /** The old config parsed an MDX host, even when it enabled only core rules there. */
+  mdx?: boolean
 }
 
 /** Resolve the rules of one ESLint setup for each sample, keeping the strictest level seen for each rule. */
@@ -183,6 +182,7 @@ export const resolveSide = async (eslint: EslintApi, groups: readonly string[][]
       if (!config?.rules) continue
 
       side.samples.push(file)
+      if (file.endsWith('.mdx') && config.plugins?.mdx) side.mdx = true
 
       for (const [name, value] of Object.entries(config.rules)) {
         const target = isFormatting(name, config, core) ? side.formatting : side.rules
@@ -561,7 +561,7 @@ const EXTGLOB_ONE = /(?<!\\)@\(([^()]*)\)/
 const EXTGLOB_OTHER = /(?<!\\)[!*+?]\([^()]*\)/
 
 /** An extglob `@(a|b)` as the patterns it stands for, or undefined for one no list can say. */
-const listExtglobs = (pattern: string): string[] | undefined => {
+export const listExtglobs = (pattern: string): string[] | undefined => {
   if (EXTGLOB_OTHER.test(pattern)) return undefined
 
   const group = EXTGLOB_ONE.exec(pattern)

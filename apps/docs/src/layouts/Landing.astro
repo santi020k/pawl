@@ -30,7 +30,7 @@ const page = definePageMetadata({
   type: 'website',
   image: {
     url: '/og.jpg',
-    alt: 'pawl: fast guardrails for AI-written code. A steel ratchet wheel held by its pawl.',
+    alt: 'pawl: fast guardrails for AI-written code. The lime six-tooth Index wheel on a forest-green background.',
     type: 'image/jpeg',
     width: 1200,
     height: 630
@@ -57,7 +57,7 @@ const jsonLd = serializeJsonLd(
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="sitemap" href="/sitemap-index.xml" />
     <link rel="manifest" href="/site.webmanifest" />
-    <meta name="theme-color" content="#0B0D0C" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#14231D" media="(prefers-color-scheme: dark)" />
     <meta name="theme-color" content="#F5F7F2" media="(prefers-color-scheme: light)" />
     <script type="application/ld+json" is:inline set:html={jsonLd} />
     <script is:inline>
@@ -69,44 +69,13 @@ const jsonLd = serializeJsonLd(
         } catch {
           // Storage can be unavailable in private modes; fall back to the system setting.
         }
-        const theme = stored || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
-        document.documentElement.dataset.theme = theme === 'light' ? 'light' : 'dark'
+        const system = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'
+        document.documentElement.dataset.theme = stored === 'light' || stored === 'dark' ? stored : system
       })()
     </script>
   </head>
   <body>
     <slot />
     <UIPrimitives />
-    <script>
-      // The Lumen ThemeToggle runs in controlled mode: this page owns the theme so it can store it under
-      // Starlight's key. Starlight reads "light", "dark" or "auto"; the toggle writes one of the first two.
-      const root = document.documentElement
-
-      const sync = (theme: string): void => {
-        for (const toggle of document.querySelectorAll<HTMLButtonElement>('[data-ui-theme-toggle]')) {
-          toggle.setAttribute('aria-pressed', String(theme === 'dark'))
-          toggle.dataset.uiTheme = theme
-        }
-      }
-
-      document.addEventListener('click', event => {
-        const toggle = event.target instanceof Element ? event.target.closest('[data-ui-theme-toggle]') : null
-
-        if (!toggle) return
-
-        const next = root.dataset.theme === 'dark' ? 'light' : 'dark'
-
-        root.dataset.theme = next
-        sync(next)
-
-        try {
-          localStorage.setItem('starlight-theme', next)
-        } catch {
-          // Storage can be unavailable in private modes; the switch still applies to this page.
-        }
-      })
-
-      sync(root.dataset.theme ?? 'dark')
-    </script>
   </body>
 </html>

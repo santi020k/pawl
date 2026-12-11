@@ -4,13 +4,21 @@ import { plural } from '../../utils/text.ts'
 import type { MigratePlan } from './migration.ts'
 import { rank } from './read.ts'
 
+/** Use a longer delimiter when a path or an ESLint option contains backticks. */
+const codeSpan = (value: string): string => {
+  const runs = value.match(/`+/g)
+  if (!runs) return `\`${value}\``
+  const fence = '`'.repeat(1 + Math.max(...runs.map(run => run.length)))
+  return `${fence} ${value} ${fence}`
+}
+
 export const reportFile = (plan: Omit<MigratePlan, 'actions'>, backup: string | undefined): string => {
   const list = (items: readonly string[]): string =>
-    items.length > 0 ? items.map(item => `- \`${item}\``).join('\n') : 'None.'
+    items.length > 0 ? items.map(item => `- ${codeSpan(item)}`).join('\n') : 'None.'
   const lines = [
     '# Migration to pawl',
     '',
-    `Read from \`${plan.source}\`, comparing ${plural(plan.samples.length, 'file')}: ${plan.samples.map(file => `\`${file}\``).join(', ')}.`,
+    `Read from \`${plan.source}\`, comparing ${plural(plan.samples.length, 'file')}: ${plan.samples.map(codeSpan).join(', ')}.`,
     ...(backup
       ? ['', `The old config is kept as \`${backup}\`. Delete it, and this file, when you are happy with the result.`]
       : []),
@@ -28,7 +36,7 @@ export const reportFile = (plan: Omit<MigratePlan, 'actions'>, backup: string | 
       ? [
           '## Compared by effect',
           '',
-          `The old config scoped ${plan.effective.entries} entries to files, too many to replay one by one. Pawl linted ${plural(plan.effective.samples, 'sample file')}, one of each kind in each of ${plural(plan.effective.folders, 'folder')}, with the old config and with pawl, and kept only what differs.`,
+          `The old config scoped ${plan.effective.entries} entries to files. Pawl compared the resolved ESLint configuration for ${plural(plan.effective.samples, 'sample file')}, one of each kind in each of ${plural(plan.effective.folders, 'folder')}, before and after applying the proposed policy.`,
           '',
           '| What | Count |',
           '| --- | --- |',
@@ -42,15 +50,34 @@ export const reportFile = (plan: Omit<MigratePlan, 'actions'>, backup: string | 
           `| Rules pawl runs stricter than before for some sample | ${plan.effective.stricter.length} |`,
           `| Rules pawl does not run on some kind of file the old config ran them on | ${plan.effective.elsewhere.length} |`,
           '',
-          'No sampled file is checked less strictly than before by a rule pawl runs on it. A file of a kind no folder had a sample of follows the override for its folder, or the root.',
+          'Unsampled files follow the generated policy for their folder and file type.',
           ''
         ]
+      : []),
+    ...(plan.effective?.differences.length
+      ? [
+          '## Sampled rule differences to review',
+          '',
+          'Each entry gives the target and the resolved ESLint setting after applying the proposed policy.',
+          '',
+          ...plan.effective.differences.map(
+            ({ file, rule, wanted, actual }) =>
+              `- ${codeSpan(file)} · ${codeSpan(rule)} · target ${codeSpan(JSON.stringify([wanted.level, ...wanted.options]))} · resolved ${codeSpan(JSON.stringify([actual.level, ...actual.options]))}`
+          ),
+          ''
+        ]
+      : []),
+    ...(plan.effective?.elsewhere.length
+      ? ['## Rules unavailable on some samples', '', list(plan.effective.elsewhere), '']
+      : []),
+    ...(plan.effective?.rejectedOptions.length
+      ? ['## Rules whose options ESLint rejected', '', list(plan.effective.rejectedOptions), '']
       : []),
     ...(plan.effective?.adopted.length
       ? [
           '## Adopted from the standard',
           '',
-          `With \`--adopt-standard\`, ${plural(plan.effective.adopted.length, 'rule')} take pawl's level instead of the old one: pawl runs them too, at another level, or the old config had them off. Anything the old config enforced that pawl would not is still in the policy, except where pawl does not run a rule at all, as listed under "Left out".`,
+          `With \`--adopt-standard\`, ${plural(plan.effective.adopted.length, 'rule')} take pawl's level instead of the old one: pawl runs them too, at another level, or the old config had them off. Review the sampled rule differences, unavailable rules and rejected options listed in this report.`,
           '',
           ...(() => {
             const reporting = plan.effective.adopted.filter(item => item.off).map(item => item.rule)

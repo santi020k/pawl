@@ -93,7 +93,7 @@ jobs:
   # SwiftLint, SwiftFormat, swift-format, ktlint, Clippy and rustfmt are skipped there. They run here.
   language-tools:
     name: Language tools (macOS)
-    runs-on: macos-latest
+    runs-on: xcode-27
     timeout-minutes: 20
 
     steps:

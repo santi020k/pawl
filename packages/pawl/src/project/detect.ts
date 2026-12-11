@@ -617,6 +617,7 @@ export const detect = (root: string, options: DetectOptions = {}): Detection => 
 
 /** The file formats and tools that call for a pack, and the pack each calls for. */
 const FILE_PACKS: readonly [(detection: Detection) => boolean, string][] = [
+  [detection => detection.formats.includes('mdx'), 'mdx'],
   [detection => detection.formats.includes('markdown'), 'markdown'],
   [detection => detection.formats.includes('yaml'), 'yaml'],
   [detection => detection.formats.includes('jsonc'), 'jsonc'],

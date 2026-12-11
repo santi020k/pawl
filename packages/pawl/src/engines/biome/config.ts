@@ -10,7 +10,7 @@ import { isRecord, type Json, type JsonObject, sameJson, sortKeys } from '../../
 import { mayOverlap, nestedPackageExclusions, packagePatterns } from './scopes.ts'
 
 /** The Biome version this release of pawl is tested with. Kept in step with package.json by a test. */
-export const BIOME_VERSION = '2.6.8'
+export const BIOME_VERSION = '2.6.10'
 
 /** What a project's biome.json extends to get the standard. */
 export const BIOME_PRESET = '@santi020k/pawl/biome'

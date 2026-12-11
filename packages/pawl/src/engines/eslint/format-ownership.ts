@@ -7,14 +7,16 @@ import type { SetupIssue } from '../../types.ts'
 import { isRecord, readJsonc } from '../../utils/json.ts'
 import { importFromProject } from './load.ts'
 
-const SORT_RULES = new Set([
+export const IMPORT_SORTING = new Set([
   'sort-imports',
   'import/order',
   'import-x/order',
   'simple-import-sort/imports',
   'simple-import-sort/exports',
   'perfectionist/sort-imports',
-  'perfectionist/sort-exports'
+  'perfectionist/sort-exports',
+  'perfectionist/sort-named-imports',
+  'perfectionist/sort-named-exports'
 ])
 interface EslintReader {
   calculateConfigForFile(file: string): Promise<unknown>
@@ -78,7 +80,7 @@ export const formatterOwnership = async (project: Project, files: readonly strin
       const config = await reader.calculateConfigForFile(join(project.root, file))
       if (!isRecord(config) || !isRecord(config.rules)) continue
       for (const [rule, value] of Object.entries(config.rules)) {
-        if (SORT_RULES.has(rule) && enabled(value) && !conflicts.has(rule)) conflicts.set(rule, { file, owner })
+        if (IMPORT_SORTING.has(rule) && enabled(value) && !conflicts.has(rule)) conflicts.set(rule, { file, owner })
       }
     }
     return [...conflicts].map(([rule, { file, owner }]) => ({

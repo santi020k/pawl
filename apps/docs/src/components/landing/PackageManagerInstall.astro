@@ -1,0 +1,61 @@
+---
+import { InstallCommand, Tabs, TabsList, TabsPanel, TabsTrigger } from '@santi020k/lumen-astro'
+
+const managers = [
+  { name: 'npm', runner: 'npx' },
+  { name: 'pnpm', runner: 'pnpm dlx' },
+  { name: 'yarn', runner: 'yarn dlx' },
+  { name: 'bun', runner: 'bunx' }
+]
+---
+
+<div class="install">
+  <Tabs initialValue="npm" storageKey="pawl-package-manager">
+    <TabsList aria-label="Package manager">
+      {managers.map(({ name }) => (
+        <TabsTrigger value={name} aria-selected={name === 'npm'}>{name}</TabsTrigger>
+      ))}
+    </TabsList>
+    {managers.map(({ name, runner }) => (
+      <TabsPanel value={name} hidden={name !== 'npm'}>
+        <InstallCommand command={`${runner} @santi020k/pawl init`} label={`${name} setup command`} />
+      </TabsPanel>
+    ))}
+  </Tabs>
+</div>
+
+<style>
+  .install {
+    --ui-font-mono: var(--pawl-font-mono);
+    box-sizing: border-box;
+    width: min(100%, 30rem);
+    border: 1px solid hsl(var(--line));
+    border-radius: var(--ui-radius-lg);
+    background: hsl(var(--surface));
+    text-align: start;
+  }
+
+  .install :global(.ui-tabs) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .install :global([role="tablist"]) {
+    width: 100%;
+    border: 0;
+    border-bottom: 1px solid hsl(var(--line));
+    border-radius: var(--ui-radius-lg) var(--ui-radius-lg) 0 0;
+  }
+
+  .install :global([role="tab"][aria-selected="true"]) {
+    color: hsl(var(--brand));
+  }
+
+  .install :global(.ui-install-command) {
+    inline-size: auto;
+    padding: 0.5rem;
+    padding-inline-start: 1rem;
+    border: 0;
+    background: transparent;
+  }
+</style>

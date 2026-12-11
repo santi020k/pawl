@@ -12,7 +12,9 @@ pnpm hooks:install   # commit-msg, pre-commit and pre-push hooks, run by Quality
 pnpm ok              # the full gate CI runs
 ```
 
-The hooks come from [`quality.yml`](quality.yml) and need the [Quality CLI](https://github.com/santi020k/quality).
+The hooks come from [`quality.yml`](quality.yml). Run `quality --version` and check that it matches [`.quality-version`](.quality-version) before installing them. After installation, `quality hooks status` lists the active hooks. [Quality CLI installation guide](https://github.com/santi020k/quality#install-for-development).
+
+On macOS, Pawl uses SourceKit from the selected Command Line Tools when running SwiftLint. To test with Xcode, run `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer pnpm ok`.
 
 ## Santiago-owned tools
 

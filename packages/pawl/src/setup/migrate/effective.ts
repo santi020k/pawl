@@ -8,19 +8,12 @@
 
 import { matchesGlob } from 'node:path'
 import { getRule } from '../../catalog/rules.ts'
+import { IMPORT_SORTING } from '../../engines/eslint/format-ownership.ts'
 import { listFiles } from '../../project/files.ts'
 import { expandBraces, makeIgnore, toEngineGlob, WALK_SKIP } from '../../project/ignores.ts'
 import type { Level, OverrideInput, PolicyInput } from '../../types.ts'
 import { sameJson } from '../../utils/json.ts'
-import {
-  type CoreRules,
-  type EslintApi,
-  type EslintConfig,
-  IMPORT_SORTING,
-  isFormatting,
-  rank,
-  toLevel
-} from './read.ts'
+import { type CoreRules, type EslintApi, type EslintConfig, isFormatting, rank, toLevel } from './read.ts'
 
 /** A rule as one config sets it for one file. */
 interface Value {
@@ -46,6 +39,14 @@ const KINDS: readonly Kind[] = [
   { test: /\.vue$/, globs: ['*.vue'] },
   { test: /\.svelte$/, globs: ['*.svelte'] },
   { test: /\.astro$/, globs: ['*.astro'] },
+  { test: /\.jsonc$/, globs: ['*.jsonc'] },
+  { test: /\.json5$/, globs: ['*.json5'] },
+  { test: /\.mdx$/, globs: ['*.mdx'] },
+  { test: /\.(graphql|gql)$/, globs: ['*.graphql', '*.gql'] },
+  {
+    test: /(?:^|[/.])schema\.(graphql|gql)$/,
+    globs: ['schema.graphql', 'schema.gql', '*.schema.graphql', '*.schema.gql']
+  },
   { test: /\.json$/, globs: ['*.json'] },
   { test: /\.ya?ml$/, globs: ['*.yaml', '*.yml'] },
   { test: /\.md$/, globs: ['*.md'] },
@@ -489,7 +490,7 @@ export interface EffectiveResult {
   /** Rules the old config ran on some sampled file that pawl does not run there, whatever the policy says. */
   cannotRun: string[]
   /** A sampled rule and file with a lower level or different options after the final comparison. */
-  unmatched: string[]
+  differences: Array<{ file: string; rule: string; wanted: Value; actual: Value }>
   /** Rules whose old options pawl's plugin for them refuses, so they keep pawl's options. */
   rejectedOptions: string[]
   /** Rules whose override changed nothing, because pawl turns them off or renames them after the policy. */
@@ -768,14 +769,14 @@ export const compareEffective = async ({
   // Check the result for every sample, and fix exactly what came out looser than before.
   const stricterRules = new Set<string>()
   const cannotRun = new Set<string>()
-  const unmatched = new Set<string>()
+  const differences: EffectiveResult['differences'] = []
   let fixes = 0
   const tried = new Set<string>()
 
   const ineffective = new Set<string>()
   /** The fixes of the last round, to take back the ones that changed nothing. */
   let lastFixes: Array<{ key: string; name: string; indexes: number[] }> = []
-  type Wrong = { index: number; name: string; value: Value; stricter: boolean }
+  type Wrong = { index: number; name: string; value: Value; actual: Value }
   const evaluate = async (): Promise<Wrong[]> => {
     const after = await pawlValues()
     const wrong: Wrong[] = []
@@ -797,7 +798,7 @@ export const compareEffective = async ({
 
         if (same(now, value) || (rejected.has(name) && now.level === value.level)) continue
 
-        wrong.push({ index, name, value, stricter: rank(now.level) > rank(value.level) })
+        wrong.push({ index, name, value, actual: now })
       }
     }
 
@@ -805,11 +806,12 @@ export const compareEffective = async ({
   }
   const classify = (wrong: readonly Wrong[]): void => {
     stricterRules.clear()
-    unmatched.clear()
+    differences.length = 0
 
-    for (const { index, name, stricter: tighter } of wrong) {
-      if (tighter) stricterRules.add(name)
-      else unmatched.add(`${name} in ${samples[index]?.file ?? ''}`)
+    for (const { index, name, value, actual } of wrong) {
+      if (rank(actual.level) > rank(value.level)) stricterRules.add(name)
+      if (rank(actual.level) <= rank(value.level) || !sameOptions(value.options, actual.options))
+        differences.push({ file: samples[index]?.file ?? '', rule: name, wanted: value, actual })
     }
   }
   let classified = false
@@ -924,7 +926,7 @@ export const compareEffective = async ({
 
   // A rule a fix was taken back for, but that came out right in the end, needs no mention.
   for (const name of [...ineffective]) {
-    if (![...unmatched].some(item => item.startsWith(`${name} in `))) ineffective.delete(name)
+    if (!differences.some(item => item.rule === name)) ineffective.delete(name)
   }
 
   return {
@@ -938,7 +940,7 @@ export const compareEffective = async ({
     stricter: [...stricterRules].sort(),
     fixes,
     cannotRun: [...cannotRun].sort(),
-    unmatched: [...unmatched].sort(),
+    differences,
     rejectedOptions: [...rejected].sort(),
     ineffective: [...ineffective].sort(),
     adopted: [...adopted.values()].sort((a, b) => a.rule.localeCompare(b.rule)),

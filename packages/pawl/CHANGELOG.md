@@ -1,5 +1,31 @@
 # @santi020k/pawl
 
+## 0.9.0
+
+### Minor Changes
+
+- Add a composable accessibility policy for React web projects with checks for accessible names, descriptive links, focus visibility to assistive technology, semantic elements and document language. Biome also checks mobile zoom in HTML, inline SVG titles and CSS font fallbacks.
+
+  The public rule definition gains an optional `optIn` field. Existing configs remain compatible.
+
+- Add an optional MDX lint pack. Sample MDX, JSONC, JSON5 and GraphQL files during ESLint migration. Migrate Storybook story globs and leave Perfectionist import and export sorting to Biome. Support Jest projects that provide their runner version through installed Jest types. Recognize Jest and Cypress globals in their test files during migration and allow Cypress command assertions.
+
+- **Breaking policy behavior:** The last policy layer that specifies `strict` or `maxWarnings` wins. Projects that previously relied on an earlier layer enforcing strict mode or a lower warning budget should put those settings in the final layer. Locked rules keep their minimum levels when strict mode changes.
+
+- Preview the full migration report with `pawl migrate --dry-run --format markdown`. Scoped comparisons list the target and resolved ESLint settings for every remaining lower level or different option. The release check also detects removed or reassigned rule names and aliases on compatible release lines. The public API is unchanged.
+
+  The CLI help also clarifies the `-y` alias and how `--no-baseline` treats an existing baseline.
+
+### Patch Changes
+
+- Update the required Biome version to 2.6.10. Run `pawl upgrade` to align the installed engine with the preset. New Oxlint setups use Oxlint 1.97.0 and oxlint-tsgolint 7.0.2009.
+
+- Keep type-aware ESLint overrides on TypeScript files when migrating component projects. Preserve Nuxt rules loaded through a shared config. Install the Vue parser alongside its plugin and retain compatible plugin versions discovered in shared configs. NestJS migrations support the 6.18 plugin used by eslint-config-basic and enable the Swagger file-upload rule on versions that provide it.
+
+- Keep the plugins needed by migrated ESLint rules installed after removing the old shared config. Resolve nested rule names such as `n/no-unsupported-features/node-builtins` through the same namespace as ESLint. The optional plugin package list on the ESLint plan is backwards compatible.
+
+- Run SwiftLint checks and fixes with the selected macOS Command Line Tools when using their Swift compiler.
+
 ## 0.8.0
 
 ### Minor Changes

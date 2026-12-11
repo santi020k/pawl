@@ -120,6 +120,7 @@ const FILES: Record<string, string> = {
   'settings.toml': 'name = "example"\nvalue  =  1\n',
   'index.html':
     '<!doctype html>\n<html lang="en">\n  <body>\n    <button style="color: red">go</button>\n  </body>\n</html>\n',
+  'src/example.mdx': '# Example\n\n<Widget />\n',
   'README.md': '# Example\n\nSome text.\n',
   // eslint-plugin-pnpm reads the workspace file, and @graphql-eslint the GraphQL config: each stops without one.
   'pnpm-workspace.yaml': 'packages: []\n',

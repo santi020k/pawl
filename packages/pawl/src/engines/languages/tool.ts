@@ -92,8 +92,13 @@ export const asArgument = (file: string): string => (/^[-!]/.test(file) ? `./${f
 const TOOL_TIMEOUT = 10 * 60 * 1000
 
 /** Run a linter or formatter, and stop it when it hangs. */
-export const runTool = (program: string, args: readonly string[], cwd: string, command: string): Promise<RunResult> =>
-  runProgram(program, args, cwd, command, undefined, TOOL_TIMEOUT)
+export const runTool = (
+  program: string,
+  args: readonly string[],
+  cwd: string,
+  command: string,
+  env?: Record<string, string>
+): Promise<RunResult> => runProgram(program, args, cwd, command, env, TOOL_TIMEOUT)
 
 /** True for a list of objects, the shape of the reports SwiftLint and ktlint print. */
 export const isRecordList = (value: unknown): value is Record<string, unknown>[] =>

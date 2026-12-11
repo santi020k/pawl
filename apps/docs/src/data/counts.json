@@ -1,6 +1,6 @@
 {
-  "rules": 202,
-  "packs": 50,
+  "rules": 207,
+  "packs": 51,
   "dockerChecks": 17,
   "guards": 20
 }

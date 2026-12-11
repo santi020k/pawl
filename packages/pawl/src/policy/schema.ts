@@ -102,7 +102,7 @@ const PROPERTIES: Record<keyof PolicyInput, JsonSchema> = {
   maxWarnings: {
     type: 'integer',
     minimum: 0,
-    description: 'Fail the check when there are more new warnings than this. A later layer can only lower it.'
+    description: 'Fail the check when there are more new warnings than this. The last explicit limit wins.'
   },
   style: {
     type: 'object',

@@ -202,7 +202,9 @@ export const explainRule = (policy: Policy, query: string, root?: string): strin
     `${def.name}`,
     `  ${def.summary}`,
     '',
-    `  Level here:  ${level} (${reason}${level === base ? '' : `; the standard has ${base}`})`
+    def.optIn && policy.rules[def.name] === undefined
+      ? '  Level here:  engine or plugin default (enable in rules or extend the accessibility policy)'
+      : `  Level here:  ${level} (${reason}${level === base || def.optIn ? '' : `; the standard has ${base}`})`
   ]
 
   if (policy.locked.includes(def.name)) lines.push('  Locked:      yes, this repo cannot loosen it')

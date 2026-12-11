@@ -3,6 +3,7 @@
 import { dirname } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { canonicalName, getRule } from '../../catalog/rules.ts'
+import { IMPORT_SORTING } from '../../engines/eslint/format-ownership.ts'
 import type { Level, OverrideInput } from '../../types.ts'
 import { isRecord, sameJson } from '../../utils/json.ts'
 import { plural } from '../../utils/text.ts'
@@ -11,8 +12,8 @@ import {
   type CoreRules,
   type EslintConfig,
   fromBase,
-  IMPORT_SORTING,
   isFormatting,
+  listExtglobs,
   rank,
   type Side,
   toLevel
@@ -56,13 +57,14 @@ const rooted = (pattern: string): string => `/${pattern.replace(/^\.\//, '')}`
 const patterns = (value: unknown): string[] => {
   if (!Array.isArray(value) || value.length === 0) return refuse('files must be a nonempty array of glob strings')
 
-  return value.map((pattern: unknown) => {
+  return value.flatMap((pattern: unknown) => {
     if (typeof pattern !== 'string' || pattern.length === 0)
       return refuse('AND or function file matchers are not supported')
 
-    if (!isPortable(pattern)) return refuse(`the file pattern "${pattern}" is not a portable glob`)
+    const alternatives = listExtglobs(pattern)
+    if (!alternatives?.every(isPortable)) return refuse(`the file pattern "${pattern}" is not a portable glob`)
 
-    return rooted(pattern)
+    return alternatives.map(rooted)
   })
 }
 

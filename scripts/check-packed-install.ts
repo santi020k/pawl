@@ -11,7 +11,7 @@ const work = mkdtempSync(join(tmpdir(), 'pawl-packed-'))
 const run = (command: string, args: string[], cwd: string): string =>
   execFileSync(command, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim()
 
-/** Run the candidate on files written by a published CLI, keeping the installed engines and config. */
+/** Run the candidate on files written by a published CLI, updating the exact Biome peer alongside Pawl. */
 const checkUpgrade = (tarball: string, previous: string, engine: string, formatter: string): void => {
   const project = join(work, engine)
   mkdirSync(project)
@@ -49,7 +49,12 @@ const checkUpgrade = (tarball: string, previous: string, engine: string, formatt
   run('node', check, project)
   const file = join(project, engine === 'biome' ? 'biome.json' : '.oxlintrc.json')
   const original = readFileSync(file, 'utf8')
-  install(tarball)
+  if (engine === 'biome') {
+    const manifest = JSON.parse(readFileSync(join(root, 'packages/pawl/package.json'), 'utf8')) as {
+      peerDependencies: Record<string, string>
+    }
+    install('--save-exact', tarball, `@biomejs/biome@${manifest.peerDependencies['@biomejs/biome']}`)
+  } else install(tarball)
   const lock = JSON.parse(readFileSync(join(project, 'package-lock.json'), 'utf8')) as {
     packages: Record<string, { resolved?: string }>
   }
@@ -65,6 +70,75 @@ const checkUpgrade = (tarball: string, previous: string, engine: string, formatt
   const edited = spawnSync(process.execPath, check, { cwd: project, encoding: 'utf8' })
   if (edited.status !== 2 || !edited.stdout.includes(`${engine}-config-stale`))
     throw new Error(`Expected CI to diagnose the edited ${file}: ${edited.stdout} ${edited.stderr}`)
+}
+
+/** Exercise the published Basic config and the packed candidate together, then remove Basic. */
+const checkBasicMigration = (tarball: string): void => {
+  const project = join(work, 'basic')
+  mkdirSync(project)
+  const file = join(project, 'index.ts')
+  const clean = 'export const answer = 42\n'
+  writeFileSync(
+    join(project, 'package.json'),
+    JSON.stringify({ name: 'basic-consumer', private: true, type: 'module' })
+  )
+  writeFileSync(
+    join(project, 'eslint.config.js'),
+    "import { defineConfig } from '@santi020k/eslint-config-basic'\nexport default defineConfig()\n"
+  )
+  // Install the lean Basic consumer without pulling in the optional framework integrations.
+  writeFileSync(join(project, '.npmrc'), 'legacy-peer-deps=true\n')
+  writeFileSync(join(project, 'sample.js'), clean)
+  const basic = '@santi020k/eslint-config-basic'
+  run(
+    'npm',
+    ['install', '--no-audit', '--no-fund', '--save-dev', tarball, `${basic}@3.7.0`, 'eslint@10', 'typescript@5'],
+    project
+  )
+  const cli = join(project, 'node_modules/@santi020k/pawl/dist/cli.js')
+  // A JavaScript-only migration uses the ordered-scope path with a nested eslint-plugin-n rule.
+  const preview = run('node', [cli, 'migrate', '--dry-run'], project)
+  if (preview.includes('plugin requirement cannot run') || preview.includes('plugin requirements cannot run'))
+    throw new Error(preview)
+
+  // The Nuxt playground explicitly composes Vue and Nuxt through Basic.
+  const nuxt = '@santi020k/eslint-config-nuxt'
+  const vue = '@santi020k/eslint-config-vue'
+  run('npm', ['install', '--save-dev', `${nuxt}@3.1.5`, `${vue}@3.1.5`, 'vue@3'], project)
+  writeFileSync(
+    join(project, 'eslint.config.js'),
+    `import { defineConfig } from '${basic}'
+import nuxt from '${nuxt}'
+import vue from '${vue}'
+export default defineConfig({ frameworks: { nuxt, vue }, runtime: 'universal' })
+`
+  )
+  mkdirSync(join(project, 'src'))
+  const component = join(project, 'src/App.vue')
+  const template =
+    '<script setup lang="ts">\nconst title = "Hello"\n</script>\n<template><h1>{{ title }}</h1></template>\n'
+  writeFileSync(component, template)
+  writeFileSync(
+    join(project, 'tsconfig.json'),
+    JSON.stringify({ compilerOptions: { strict: true }, include: ['*.ts', 'src/**/*.vue'] })
+  )
+  writeFileSync(file, clean)
+  run('node', [join(project, 'node_modules/eslint/bin/eslint.js'), 'index.ts'], project)
+  run('node', [cli, 'migrate', '--yes', '--no-editor'], project)
+  run('npm', ['uninstall', '--no-audit', '--no-fund', basic, nuxt, vue], project)
+  run('npm', ['ci', '--no-audit', '--no-fund'], project)
+  const check = [cli, 'check', '--ci', '--format', 'agent']
+  run('node', check, project)
+  writeFileSync(file, `${clean}alert(answer)\n`)
+  writeFileSync(component, template.replace('"Hello"', 'process.client ? "Client" : "Server"'))
+  const failed = spawnSync(process.execPath, check, { cwd: project, encoding: 'utf8' })
+  if (failed.status !== 1 || !/no-?alert/i.test(failed.stdout) || !failed.stdout.includes('index.ts'))
+    throw new Error(`Expected a new no-alert finding: ${failed.stdout} ${failed.stderr}`)
+  if (!failed.stdout.includes('nuxt/prefer-import-meta') || !failed.stdout.includes('src/App.vue'))
+    throw new Error(`Expected a Nuxt component diagnostic: ${failed.stdout} ${failed.stderr}`)
+  writeFileSync(file, clean)
+  writeFileSync(component, template)
+  run('node', check, project)
 }
 
 try {
@@ -93,6 +167,8 @@ try {
     ],
     project
   )
+  checkBasicMigration(join(work, tarball))
+  process.stdout.write('Checked migration and clean reinstall after removing eslint-config-basic.\n')
   const releases: string[] = JSON.parse(run('npm', ['view', '@santi020k/pawl', 'versions', '--json'], root))
   const [stableVersion = version] = version.split('-')
   const previous = releases

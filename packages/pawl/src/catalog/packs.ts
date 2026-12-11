@@ -39,6 +39,8 @@ export interface Pack {
    * ESLint takes those rules only when the pack is on, or when the policy names one.
    */
   withPack?: boolean
+  /** Extra defaults provided by newer versions of the plugin. */
+  optionalRules?: Record<string, Level>
   /** Levels the standard sets on top of the preset. */
   rules: Record<string, Level>
 }
@@ -151,7 +153,12 @@ export const PACKS: readonly Pack[] = [
     prefix: 'perfectionist',
     when: [],
     preset: ['configs', 'recommended-natural', 'rules'],
-    rules: { 'perfectionist/sort-imports': 'off', 'perfectionist/sort-named-imports': 'off' }
+    rules: {
+      'perfectionist/sort-imports': 'off',
+      'perfectionist/sort-named-imports': 'off',
+      'perfectionist/sort-exports': 'off',
+      'perfectionist/sort-named-exports': 'off'
+    }
   },
   {
     name: 'jsdoc',
@@ -305,9 +312,11 @@ export const PACKS: readonly Pack[] = [
     name: 'nest',
     title: 'NestJS',
     plugin: '@darraghor/eslint-plugin-nestjs-typed',
-    range: '>=7.4.0',
+    range: '>=6.18.0',
     prefix: '@darraghor/nestjs-typed',
     when: ['@nestjs/core'],
+    files: ['**/*.{ts,mts,cts,tsx}'],
+    typeAware: true,
     rules: {
       '@darraghor/nestjs-typed/api-method-should-specify-api-response': 'warn',
       '@darraghor/nestjs-typed/api-property-returning-array-should-set-array': 'warn',
@@ -389,6 +398,18 @@ export const PACKS: readonly Pack[] = [
     files: ['**/*.{json,jsonc,json5}'],
     // No jsonc/sort-keys: the order of package.json, tsconfig.json and editor files means something
     // to the people who read them, and a fix would rewrite it. A policy turns it on where it does not.
+    rules: {}
+  },
+  {
+    name: 'mdx',
+    title: 'MDX',
+    plugin: 'eslint-plugin-mdx',
+    range: '>=3.9.1',
+    prefix: 'mdx',
+    when: [],
+    preset: ['flat'],
+    spread: true,
+    files: ['**/*.mdx'],
     rules: {}
   },
   {
@@ -560,7 +581,7 @@ export const PACKS: readonly Pack[] = [
     name: 'swagger',
     title: 'Swagger for NestJS',
     plugin: '@darraghor/eslint-plugin-nestjs-typed',
-    range: '>=7.4.0',
+    range: '>=6.18.0',
     prefix: '@darraghor/nestjs-typed',
     when: ['@nestjs/swagger'],
     files: ['**/*.{ts,mts,cts}'],
@@ -573,9 +594,9 @@ export const PACKS: readonly Pack[] = [
       '@darraghor/nestjs-typed/api-property-matches-property-optionality': 'error',
       '@darraghor/nestjs-typed/api-property-returning-array-should-set-array': 'error',
       '@darraghor/nestjs-typed/api-property-should-have-api-extra-models': 'warn',
-      '@darraghor/nestjs-typed/controllers-should-supply-api-tags': 'warn',
-      '@darraghor/nestjs-typed/swagger-file-upload-should-be-documented': 'warn'
-    }
+      '@darraghor/nestjs-typed/controllers-should-supply-api-tags': 'warn'
+    },
+    optionalRules: { '@darraghor/nestjs-typed/swagger-file-upload-should-be-documented': 'warn' }
   },
   {
     name: 'preact',

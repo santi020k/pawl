@@ -6,6 +6,22 @@ description: Move a repo to a new pawl release, match the tool versions it expec
 
 Read the release's notes in the [changelog](/changelog/) first. Until 1.0, a minor release may change the API or the standard; [Versioning and support](/reference/versioning/) says what each kind of release can change from 1.0.
 
+## Moving to 0.9
+
+**Check layered policies before upgrading.** In 0.8, enabling `strict` in any layer kept strict mode on, and the smallest `maxWarnings` in the chain set the warning budget. In 0.9, Pawl reads `extends` from left to right, then applies the project config. The last layer that supplies each setting wins. A layer that omits a setting inherits its value.
+
+For example, if a team policy sets `strict: true` and `maxWarnings: 0`, a project that sets `strict: false` and `maxWarnings: 5` now uses ordinary rule levels and allows five new warnings. To keep the team's settings, remove the two project overrides. If another extended policy also supplies them, set the intended values explicitly in the project:
+
+```json
+{
+  "extends": ["./team-policy.json", "./framework-policy.json"],
+  "strict": true,
+  "maxWarnings": 0
+}
+```
+
+Locked rules keep their protected levels when strict mode changes. In CI, `--max-warnings` can tighten the merged policy's budget. After reviewing the layers, run `pawl sync` and `pawl check --ci` with the same flags your CI uses. See [How layers merge](/reference/config/#how-layers-merge).
+
 ## Upgrade a repo
 
 1. Install the new version. A repo that extends `@santi020k/pawl-policy` upgrades it in the same command, because the two packages share one version.
@@ -25,7 +41,7 @@ Read the release's notes in the [changelog](/changelog/) first. Until 1.0, a min
    ```
 
 2. Run `pawl upgrade`. It installs each tool that the new release no longer takes, then runs `pawl sync`, so this step and the next are one command. `pawl upgrade --dry-run` shows what it would install.
-   - Biome, Oxlint and `oxlint-tsgolint` go to the exact version pawl is built for.
+   - Biome must match its exact peer version. Oxlint and `oxlint-tsgolint` can stay at any version within their peer ranges. When one of these three tools needs an upgrade, pawl installs the exact version it was built with.
    - Any other tool goes to the newest version of the major version it is on, such as `eslint@9` for ESLint 9.30, when that major version has one pawl takes. Only a tool whose major version has none moves to a new one, the nearest that pawl takes, and the plan says so: a new major version can change or remove rules, so read its release notes. Below 1.0.0, each minor version counts as a major version, as it does for `^`.
    - In a workspace, a tool goes into each package that declares it, in the dependency group it is in there, so no package keeps the old version. A tool that no package declares goes into the root.
    - Under npm, moving `eslint-plugin-vue` from 9 to 10 installs `vue-eslint-parser` 10 first, in a command of its own. Version 9 of the plugin brought the parser itself, version 10 takes it as a peer, and npm cannot swap both in one install. The other package managers get the parser in the same command as the plugin, since Yarn 1 installs no peers.
@@ -33,13 +49,13 @@ Read the release's notes in the [changelog](/changelog/) first. Until 1.0, a min
    To do it by hand instead, run `pawl doctor`. A release can move the Biome version pawl pins, or the range it takes for ESLint, Oxlint, Prettier or a pack's plugin. The doctor names each tool that does not match and the version to install:
 
    ```txt wrap
-   Problem: @biomejs/biome 2.5.0 is not a version pawl works with (2.6.8). Install @biomejs/biome@2.6.8.
+   Problem: @biomejs/biome 2.5.0 is not a version pawl works with (2.6.10). Install @biomejs/biome@2.6.10.
    ```
 
    Install Biome at that exact version:
 
    ```sh
-   npm install -D --save-exact @biomejs/biome@2.6.8
+   npm install -D --save-exact @biomejs/biome@2.6.10
    ```
 
 3. Run `pawl sync`. It rewrites the files pawl writes from the policy where the new release writes them differently: the root `biome.json`, the rules in `.pawl/rules/`, `.oxlintrc.json` and the Prettier config. ESLint reads the policy live, so it has nothing to sync. A stale config normally makes `pawl check --ci` exit with code 2. A compatible Pawl update can keep using generated Biome, Oxlint and Prettier configs, including existing Biome guard files, while their contents and inputs match the previous release’s record. Commit `.pawl/biome-overrides.json`, `.pawl/oxlint-globals.json` and `.pawl/prettier-generation.json` alongside the files they describe when Pawl creates them. Running `pawl sync` updates the generated files and their records.
@@ -50,7 +66,7 @@ Read the release's notes in the [changelog](/changelog/) first. Until 1.0, a min
 
 ## Keep Biome exact
 
-Pawl works with one exact Biome version, because it reads a report format Biome may change between releases. Keep that version exact in `package.json`, `2.6.8` rather than `^2.6.8`, so that installing without the lockfile cannot pick a Biome the installed pawl does not take. `npm install --save-exact`, `pnpm add --save-exact`, `yarn add --exact` and `bun add --exact` all write it that way.
+Pawl works with one exact Biome version, because it reads a report format Biome may change between releases. Keep that version exact in `package.json`, `2.6.10` rather than `^2.6.10`, so that installing without the lockfile cannot pick a Biome the installed pawl does not take. `npm install --save-exact`, `pnpm add --save-exact`, `yarn add --exact` and `bun add --exact` all write it that way.
 
 ## Which version a repo runs
 

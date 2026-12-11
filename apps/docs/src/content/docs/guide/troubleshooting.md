@@ -268,7 +268,7 @@ With Oxlint as the only linter, the guards' code patterns do not run; only their
 ### A tool version pawl does not work with
 
 ```txt
-Problem: @biomejs/biome 2.5.0 is not a version pawl works with (2.6.8). Install @biomejs/biome@2.6.8.
+Problem: @biomejs/biome 2.5.0 is not a version pawl works with (2.6.10). Install @biomejs/biome@2.6.10.
 ```
 
 Pawl reads Biome's JSON report, which Biome may change between releases, so it works with one exact Biome. For ESLint, Oxlint, Prettier and the pack plugins it declares a range. Run `pawl upgrade` to install the versions pawl takes and sync the config, or install the version the message names yourself.

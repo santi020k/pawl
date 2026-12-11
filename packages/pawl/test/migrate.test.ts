@@ -326,6 +326,20 @@ describe('migrating from an ESLint config, with the real ESLint', { timeout: 60_
     expect(existsSync(join(root, 'pawl.config.ts'))).toBe(false)
   })
 
+  it('prints the full Markdown report only in a dry run', () => {
+    const root = fixture()
+    const args = [join(PACKAGE_ROOT, 'src/cli.ts'), 'migrate', '--format', 'markdown']
+    const options = { cwd: root, encoding: 'utf8' } as const
+    const preview = spawnSync(process.execPath, [...args, '--dry-run'], options)
+    expect(preview.status, preview.stderr).toBe(0)
+    expect(preview.stdout).toMatch(/^# Migration to pawl/)
+    expect(preview.stdout).toContain('## Levels kept from the old config')
+    expect(spawnSync(process.execPath, [...args, '--yes'], options).status).toBe(2)
+    expect(existsSync(join(root, 'eslint.config.js'))).toBe(true)
+    for (const path of ['eslint.config.before-pawl.js', 'pawl.config.ts', '.pawl/migration.md'])
+      expect(existsSync(join(root, path))).toBe(false)
+  })
+
   it('says why when there is nothing to migrate', async () => {
     await expect(planMigrate({ root: project({ 'package.json': { name: 'empty' } }) })).rejects.toThrow(
       'No ESLint config here'

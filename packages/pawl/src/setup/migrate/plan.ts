@@ -656,6 +656,8 @@ export const planMigrate = async ({
       fixes: result.fixes,
       stricter: result.stricter,
       elsewhere: result.cannotRun,
+      differences: result.differences,
+      rejectedOptions: result.rejectedOptions,
       adopted: result.adopted
     }
 
@@ -687,9 +689,10 @@ export const planMigrate = async ({
         `${plural(result.rejectedOptions.length, 'rule')} (${result.rejectedOptions.slice(0, 4).join(', ')}${result.rejectedOptions.length > 4 ? ' and more' : ''}) had options the plugin pawl loads for them does not accept, as when it is another version. They keep pawl's options at the old level. Set "options" for them by hand if the old ones mattered.`
       )
 
-    if (result.unmatched.length > 0)
+    const unmatched = result.differences.map(({ rule, file }) => `${rule} in ${file}`).sort()
+    if (unmatched.length > 0)
       leftOut.push(
-        `${plural(result.unmatched.length, 'rule and file pair')} still had a lower level or different options (${result.unmatched.slice(0, 4).join(', ')}${result.unmatched.length > 4 ? ' and more' : ''}).${result.ineffective.length > 0 ? ` An override for ${result.ineffective.slice(0, 4).join(', ')}${result.ineffective.length > 4 ? ' and more' : ''} had no effect and was left out.` : ''} Check those files by hand.`
+        `${plural(unmatched.length, 'rule and file pair')} still had a lower level or different options (${unmatched.slice(0, 4).join(', ')}${unmatched.length > 4 ? ' and more' : ''}).${result.ineffective.length > 0 ? ` An override for ${result.ineffective.slice(0, 4).join(', ')}${result.ineffective.length > 4 ? ' and more' : ''} had no effect and was left out.` : ''} Check those files by hand.`
       )
 
     if (result.adopted.length > 0)

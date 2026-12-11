@@ -2,7 +2,7 @@
 
 import type { Level, PolicyInput } from '../../types.ts'
 import type { SetupAction } from '../plan.ts'
-import type { Adopted } from './effective.ts'
+import type { Adopted, EffectiveResult } from './effective.ts'
 
 /** Where the full account of a migration is written. */
 export const MIGRATION_REPORT = '.pawl/migration.md'
@@ -96,4 +96,7 @@ export interface EffectiveSummary {
   elsewhere: string[]
   /** With `adoptStandard`: rules that take pawl's level instead of the old one, with both levels. */
   adopted: Adopted[]
+  /** Unresolved sampled levels and options, including differences omitted from the terminal summary. */
+  differences: EffectiveResult['differences']
+  rejectedOptions: string[]
 }

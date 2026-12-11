@@ -11,6 +11,8 @@ npx @santi020k/pawl migrate
 
 `migrate` reads your `eslint.config.js` the way ESLint resolves it, compares the result with the pawl standard, and writes down only the difference.
 
+Print the complete proposed report without writing files with `pawl migrate --dry-run --format markdown`. You can redirect it to a file for review.
+
 ## File-specific rules
 
 For flat configs, migration also reads the ordered config entries, including entries imported from shared configs. It carries supported file patterns, rule levels and ESLint options into the policy's `overrides`. Test exceptions stay in tests, workspace rules stay in their workspace, and later matching entries still win. These patterns apply to future files too; migration does not replace them with a list of today's files.
@@ -31,7 +33,7 @@ A config with more than 24 entries scoped to some files, such as one built with 
 2. For each of those files, it asks ESLint what the old config runs and what pawl runs, with pawl's packs and the technologies it detects in each package.
 3. Where they match, nothing is written. A framework a project turned on, such as Astro or Tailwind, is usually covered this way: pawl gives a technology's rules to the packages that use it.
 4. Where they differ, the level most files want goes under `rules`. A kind of file most folders treat alike gets one override, such as `**/*.{test,spec}.*`. A folder that differs gets `apps/web/**`, and a single kind of file in it gets `apps/web/**/*.ts`.
-5. It checks the policy against every sample again. Where a broad override came out looser than the old config, it adds an exact one. If a sample still gets a looser rule, the migration report lists it under "Left out".
+5. It checks the policy against every sample again. Where a broad override came out looser than the old config, it adds an exact one. Under "Sampled rule differences to review", the report lists each remaining lower level or different option by file and rule, with both settings. Separate sections identify unavailable rules and options ESLint rejected.
 
 The report's "Compared by effect" section counts what matched, what was kept, the overrides and the exact fixes. Rules the old config ran on files pawl doesn't run them on are left out with a note. Examples are type-aware rules inside `.astro` files, or a framework's rules in packages that don't use it.
 

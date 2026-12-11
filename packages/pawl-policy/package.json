@@ -1,6 +1,6 @@
 {
   "name": "@santi020k/pawl-policy",
-  "version": "0.9.0",
+  "version": "1.0.0",
   "description": "Santiago Molina's strict pawl policy: the default standard, made stricter, with the rules that matter locked.",
   "keywords": [
     "pawl",

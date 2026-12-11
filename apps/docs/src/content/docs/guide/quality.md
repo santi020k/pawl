@@ -35,7 +35,7 @@ tasks:
     required: true
 ```
 
-`quality check` runs Pawl alongside the other configured checks. Quality shows file findings and setup failures and honors Pawl's exit code, warning budget and baseline. Keep the explicit `--ci` and JSON flags so the task emits one report with consistent exit semantics.
+`quality check` runs Pawl alongside the other configured checks. Quality shows file findings and setup failures and honors Pawl's exit code, warning budget and baseline. Keep `--ci --format json` so a completed check emits one report with consistent exit semantics. A usage error, such as combining `--since` and `--changed`, exits with code 2 before the check starts. In that case stdout is empty. Treat the task as failed and show the diagnostic from stderr.
 
 There is deliberately no file-extension filter here: Pawl may own native-language checks, Markdown and Docker checks as well as JavaScript. A JavaScript-only filter could skip that work during a changed-file run.
 
@@ -44,7 +44,7 @@ A tool that runs Pawl and reads what it prints can set `PAWL_FORMAT` instead of 
 :::note
 On Quality 2.1, use `parser: generic` with `args: [exec, pawl, check, --ci]` for a pass/fail gate. Quality's detection only hands off the engines. Add an explicit task that covers every workspace where you need Pawl.
 
-For a pull-request gate, add `--since origin/main` to the Pawl arguments and fetch the base in CI. Quality runs repository tasks with their configured arguments, including in changed-file mode. Pawl needs the base ref to check for baseline growth.
+For a pull-request gate, add `--since origin/main` to the Pawl arguments and fetch the full Git history in CI. On GitHub Actions, set `fetch-depth: 0` on the checkout step so Pawl can find the common ancestor of the branch and the base. Quality runs repository tasks with their configured arguments, including in changed-file mode. Pawl needs the base ref to check for baseline growth.
 :::
 
 Add tasks for commands your repository actually defines. For example, if `package.json` has `typecheck`, `test` and `build` scripts, add these alongside the `pawl` task:

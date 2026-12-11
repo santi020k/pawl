@@ -118,6 +118,7 @@ const SECTIONS: readonly HelpSection[] = [
     title: 'Options for migrate (it also takes the options for init)',
     commands: ['migrate'],
     rows: [
+      row('--format markdown', 'Print the full migration report with --dry-run'),
       row('--keep-config', 'Write the policy and leave the ESLint config file alone'),
       row('--extends <policy>', 'Build on a policy package or file, and carry over only what differs from it'),
       row('--existing-files-only', 'Compare rules on files in the project and skip stand-ins for future files'),

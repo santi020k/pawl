@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { previousStandard, raisedLevels } from './standard-compatibility.ts'
+import { changedNames, previousStandard, raisedLevels } from './standard-compatibility.ts'
 
 test('a release compares with the latest earlier stable release in its compatible line', () => {
   const tags = ['v2.0.0', 'v1.10.0', 'v1.3.0-beta.1', 'v1.2.3', 'v1.2.2', 'v0.7.0']
@@ -40,4 +40,18 @@ test('renaming a rule with a retained alias preserves its level check', () => {
   assert.deepEqual(raisedLevels(previous, [{ name: 'new', aliases: ['old'], level: 'error', strict: 'warn' }]), [
     'old: warn to error'
   ])
+})
+
+test('compatible catalogs retain every previously accepted policy name across renames', () => {
+  const before = [{ name: 'first', aliases: ['earlier', 'alias'], level: 'off' }] as const
+  const renamed = { name: 'next', aliases: ['first', 'earlier', 'alias', 'extra'], level: 'off' } as const
+  assert.deepEqual(changedNames(before, [renamed]), [])
+  assert.deepEqual(
+    changedNames(before, [
+      { ...renamed, aliases: ['first'] },
+      { name: 'alias', level: 'off' }
+    ]),
+    ['earlier: removed', 'alias: moved from first to alias']
+  )
+  assert.ok(changedNames(before, []).includes('first: removed'))
 })

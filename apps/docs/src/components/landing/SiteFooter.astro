@@ -118,10 +118,6 @@ const groups = [
     text-decoration: none;
   }
 
-  nav a:hover {
-    color: hsl(var(--brand));
-  }
-
   .site-footer :global(.site-footer__legal) {
     display: flex;
     flex-wrap: wrap;
@@ -140,6 +136,10 @@ const groups = [
 
   .site-footer__legal a {
     color: inherit;
+  }
+
+  nav a:hover {
+    color: hsl(var(--brand));
   }
 
   @media (max-width: 48rem) {

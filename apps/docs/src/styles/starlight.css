@@ -167,7 +167,7 @@ site-search dialog {
   box-shadow: none;
 }
 
-.sl-menu-button:has(~ :popover-open),
+:root .sl-menu-button:has(~ :popover-open),
 :root[data-theme="light"] .sl-menu-button:has(~ :popover-open) {
   border-color: hsl(var(--brand) / 0.5);
   background-color: hsl(var(--brand-soft));

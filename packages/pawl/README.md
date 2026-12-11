@@ -260,7 +260,7 @@ pawl doctor                    # shows which packs are active
 | Testing                                | `vitest`, `jest`, `jest-dom`, `testing-library`, `playwright`, `cypress`, `storybook`                                             |
 | Libraries                              | `zod`, `tanstack-query`, `tanstack-router`, `i18next`, `ai`, `tailwind`, `graphql`, `graphql-schema`, `swagger`                   |
 | Rule packs                             | `unicorn`, `regexp`, `node`, `promise`, `perfectionist`, `jsdoc`, `security`, `sonarjs`, `jsx-a11y`, `compat`, `depend`, `cspell` |
-| Formats                                | `yaml`, `jsonc`, `markdown`, `toml`, `html`, `package-json`, `pnpm`                                                               |
+| Formats                                | `yaml`, `jsonc`, `markdown`, `mdx`, `toml`, `html`, `package-json`, `pnpm`                                                        |
 
 - A pack for something your project depends on switches on as soon as its plugin is installed. `init` tells you which ones fit.
 - The rule packs and formats are opt-in: `pawl add` records them under `packs` in the policy.

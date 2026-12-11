@@ -72,8 +72,8 @@ The standard is the set of rules the default policy turns on, at their levels, t
 
 Pawl runs the engines and plugins the project installs, so the project's lockfile decides when their results change.
 
-- Biome and Oxlint are pinned exactly, because pawl reads reports their makers may change between releases. A minor release of pawl may move a pin. Your installed version keeps working until you choose to upgrade; [`pawl upgrade`](/guide/upgrade/) installs the new one and syncs the files pawl writes. The release notes say what the new version reports.
-- ESLint, `typescript-eslint`, Prettier and each pack's plugin take a range. A minor release does not raise the oldest version pawl works with, unless that version never worked with the standard: a floor that was wrong is a bug, and its fix says so.
+- Biome has an exact peer version because pawl reads its experimental JSON report. A minor release may update that pin. [`pawl upgrade`](/guide/upgrade/) installs the required version and syncs generated files.
+- Oxlint and `oxlint-tsgolint` have minimum supported versions. Pawl selects exact versions when it installs them. An existing installation that satisfies the peer range can stay in place. ESLint, `typescript-eslint`, Prettier and each pack's plugin also take a range. A minor release does not raise the oldest version pawl works with, unless that version never worked with the standard: a floor that was wrong is a bug, and its fix says so.
 - A pack runs its plugin's own presets, which change on the plugin's schedule. Read the plugin's notes when you upgrade it.
 
 ## What pawl runs on

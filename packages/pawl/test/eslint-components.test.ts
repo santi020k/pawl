@@ -146,17 +146,23 @@ describe('the standard in component scripts', () => {
     'leaves out the rules that need type information in a %s component, which has no program',
     async kind => {
       const root = componentProject(kind)
-      const plan = await planFor(root, kind, { rules: { '@typescript-eslint/no-floating-promises': 'error' } })
+      const plan = await planFor(root, kind, {
+        rules: { '@typescript-eslint/no-floating-promises': 'error' },
+        overrides: [{ files: ['src/**'], rules: { '@typescript-eslint/dot-notation': 'error' } }]
+      })
       const runner = new ESLint({ cwd: root, overrideConfigFile: true, overrideConfig: plan.config as Linter.Config[] })
       const config = (await runner.calculateConfigForFile(join(root, COMPONENTS[kind].file))) as Linter.Config
 
       expect(config.languageOptions?.parserOptions).not.toMatchObject({ projectService: true })
       expect(config.rules?.['@typescript-eslint/no-floating-promises']).toBeUndefined()
 
+      expect(config.rules?.['@typescript-eslint/dot-notation']).toBeUndefined()
+
       // The TypeScript file next to it keeps them.
       const script = (await runner.calculateConfigForFile(join(root, 'src/index.ts'))) as Linter.Config
 
       expect(script.rules?.['@typescript-eslint/no-floating-promises']).toEqual([2])
+      expect(toList(script.rules?.['@typescript-eslint/dot-notation'])[0]).toBe(2)
     },
     60_000
   )

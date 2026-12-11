@@ -7,11 +7,19 @@ import { resolveSpecifier } from '../../policy/load.ts'
 import { isRecord } from '../../utils/json.ts'
 import { toList } from '../../utils/list.ts'
 
+/** ESLint splits scoped plugin IDs at the last slash and unscoped IDs at the first. */
+export const rulePrefix = (name: string): string | undefined => {
+  const slash = name.startsWith('@') ? name.lastIndexOf('/') : name.indexOf('/')
+
+  return slash === -1 ? undefined : name.slice(0, slash)
+}
+
 export const TS_PREFIX = '@typescript-eslint'
 
 /** Plugins whose package name does not follow the eslint-plugin-<prefix> convention. */
 const PLUGIN_PACKAGES: Record<string, string> = {
   [TS_PREFIX]: 'typescript-eslint',
+  nuxt: '@nuxt/eslint-plugin',
   vitest: '@vitest/eslint-plugin'
 }
 
@@ -44,7 +52,12 @@ export const importFromProject = async (root: string, specifier: string): Promis
   try {
     const loaded = (await import(pathToFileURL(file).href)) as Record<string, unknown>
 
-    return { module: (loaded.default as Record<string, unknown> | undefined) ?? loaded }
+    const module = (loaded.default as Record<string, unknown> | undefined) ?? loaded
+    // Version 6 of the NestJS plugin exports its ESLint implementation under "plugin".
+    if (specifier === '@darraghor/eslint-plugin-nestjs-typed' && !module.rules && isRecord(module.plugin))
+      return { module: module.plugin }
+
+    return { module }
   } catch (error) {
     return { error: (error instanceof Error ? error.message : String(error)).split('\n')[0] ?? 'failed to load' }
   }
@@ -142,6 +155,13 @@ export const presetOf = (pack: Pack, plugin: Record<string, unknown>): unknown =
   if (!pack.preset) return undefined
 
   const first = follow(plugin, pack.preset)
+
+  // The MDX preset also claims plain Markdown. Keep those hosts with the Markdown
+  // pack and let the project's processor expose fenced examples to the script rules.
+  if (pack.name === 'mdx' && isRecord(first) && typeof plugin.createRemarkProcessor === 'function') {
+    const processor = plugin.createRemarkProcessor as (options: { lintCodeBlocks: boolean }) => unknown
+    return { ...first, files: pack.files, processor: processor({ lintCodeBlocks: true }) }
+  }
 
   if (!pack.morePresets) return first
 

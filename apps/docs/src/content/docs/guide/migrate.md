@@ -98,7 +98,7 @@ Then it runs `init`, which installs the tools and records the baseline.
 
 When your config comes from a shared config package, the plugins are often that package's dependencies and not your project's. `migrate` looks for them there too, so a plugin rule at the level its pack sets is not written down.
 
-Once the shared config is gone your project needs those plugins itself. `migrate` lists them under "Rules that cannot run yet" in the report, and the `init` that follows installs the plugin of every pack it switched on.
+The setup step adds the plugins required by the migrated rules and packs to your project’s dependencies, including plugins that npm made available through the old shared config. For packs, migration reuses the plugin version it compared when that version is supported. For Vue, setup also declares the parser so component checks keep working when the old package is removed. After migration, remove the old package, reinstall from the lockfile and run `pawl check --ci`.
 
 ## Ignores
 

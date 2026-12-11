@@ -74,25 +74,25 @@ The first run creates the `pawl-docs` Pages project (Direct Upload, production b
 
 ## The brand
 
-The direction is called Signal: dark first, a near-black canvas, pale mint text and one electric lime signal. It does not follow the santi020k brand.
+Index pairs a forest-green canvas with pale mint text and lime accents.
 
 | Token        | Dark      | Light     |
 | ------------ | --------- | --------- |
-| Canvas       | `#0B0D0C` | `#F5F7F2` |
-| Surface      | `#111412` | `#FFFFFF` |
-| Line         | `#2C342E` | `#C9D2C6` |
+| Canvas       | `#14231D` | `#F5F7F2` |
+| Surface      | `#1B3028` | `#FFFFFF` |
+| Line         | `#3E564B` | `#C9D2C6` |
 | Ink          | `#E9F0EA` | `#0E1210` |
-| Brand (text) | `#B6F23A` | `#3D6B00` |
+| Brand (text) | `#BCF34F` | `#3D6B00` |
 
-Buttons use lime `#B6F23A` with near-black text in both themes. Every text color meets WCAG AA on its background. Type is Geist and Geist Mono.
+Buttons use lime `#BCF34F` with near-black text in both themes. Every text color meets WCAG AA on its background. Type is Geist and Geist Mono.
 
-The mark is a checkmark with a ratchet notch in its rising arm. It is a single stroked path on a 32-unit grid, with every segment at 45 degrees; `src/components/PawlMark.astro` has the geometry. `pawl-mark.svg` is lime for dark backgrounds, `pawl-mark-light.svg` is the deep lime for light ones, and `public/favicon.svg` is the app-icon tile. `favicon.ico` (16 and 32 px) and `icon-192.png` / `icon-512.png` are rendered from it, so re-render them after changing the tile.
+The Pawl mark is a six-tooth lime ratchet wheel on a forest-green tile. The browser and landing page footer use `public/favicon.svg`. Both navigation headers use the unboxed wheel in `src/assets/pawl-mark.svg` beside the wordmark. When the mark changes, re-render the ICO, web manifest icons, Apple touch icon and plugin icon.
 
-The hero art (`src/assets/ratchet.webp`) was generated with GPT Image 2.5 through Figma AI. The source images and the logo explorations are in the [pawl brand Figma file](https://www.figma.com/design/d1z9VUiPkk2CEDYpkLd7VA). `public/og.jpg` is the social card, laid out in HTML and rendered at 1200×630.
+The hero illustration in `src/assets/index-wheel.svg` places the Index wheel on a graduated dial. The landing social card in `public/og.jpg` pairs that illustration with the headline at 1200×630.
 
 ## Notes
 
 - The terminals show real CLI output. After changing pawl's output format, re-run the commands on a small repo and update `src/data/demo.ts`.
 - `biome.json` here turns on Biome's full HTML support, so the linter sees what `.astro` templates use. Without it, every import used only in a template is reported as unused.
 - The landing page stores the theme under Starlight's `starlight-theme` key, so a choice made on either side carries over.
-- Lumen 5.2.0 renders `ButtonLink variant="inline"` with a class no stylesheet defines; `tokens.css` styles it until Lumen does.
+- Lumen 6 components use the Pawl palette and Geist fonts from `tokens.css`, which also styles inline links.

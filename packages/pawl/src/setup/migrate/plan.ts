@@ -2,6 +2,7 @@ import { existsSync, readFileSync, renameSync } from 'node:fs'
 import { extname, join, relative } from 'node:path'
 import { getPack, PACKS } from '../../catalog/packs.ts'
 import { canonicalName, defaultLevel, getRule, type RuleDef } from '../../catalog/rules.ts'
+import { IMPORT_SORTING } from '../../engines/eslint/format-ownership.ts'
 import { importFromProject } from '../../engines/eslint/load.ts'
 import { eslintPlan } from '../../engines/eslint/plan.ts'
 import { effectiveRules, type RuleContext } from '../../policy/levels.ts'
@@ -27,7 +28,6 @@ import {
   type CoreRules,
   type EslintApi,
   type EslintClass,
-  IMPORT_SORTING,
   legacyConfig,
   on,
   packFit,
@@ -44,6 +44,7 @@ import {
 import { reportFile } from './report.ts'
 import { readMigrationScopes } from './scopes.ts'
 import { readEditorconfig, readPrettier, styleFrom } from './style.ts'
+import { testEnvironments } from './test-environments.ts'
 
 const TS_TWIN = '@typescript-eslint/'
 
@@ -223,6 +224,7 @@ const choosePacks = async ({
 }: Migration): Promise<{ packs: string[]; namedPacks: string[] }> => {
   // Packs: one for every plugin the old config has rules on from.
   const prefixes = new Set(on(old.rules).map(name => splitName(name).prefix))
+  if (old.mdx) prefixes.add('mdx')
   const packs: string[] = []
   const namedPacks: string[] = []
 
@@ -796,6 +798,14 @@ export const planMigrate = async ({
 
     biomeOptionNames = biomeOptions
   }
+
+  const oldAssertion = old.rules.get('vitest/expect-expect')?.level
+  const environments = testEnvironments(
+    detection,
+    packs,
+    parent === undefined && (!oldAssertion || oldAssertion === 'off')
+  )
+  if (environments.length > 0) policy.overrides = [...environments, ...(policy.overrides ?? [])]
 
   const formatting = effectiveResult?.formatting ?? on(old.formatting).sort()
   // Many file overrides can need the same plugin for the same rule.

@@ -114,19 +114,6 @@ header.header {
   -webkit-backdrop-filter: blur(12px) saturate(1.4);
 }
 
-.site-title {
-  gap: 0.6rem;
-  font-weight: 620;
-  font-size: 1.25rem;
-  letter-spacing: -0.02em;
-  color: var(--sl-color-white);
-}
-
-.site-title img {
-  height: 1.375rem;
-  width: auto;
-}
-
 /* The search field reads as a quiet input until it is pointed at. */
 site-search button[data-open-modal] {
   color: var(--sl-color-gray-2);
@@ -710,9 +697,10 @@ starlight-tabs .tablist-wrapper ~ [role="tabpanel"] {
   font-size: var(--sl-text-2xs);
 }
 
-/* On a phone the Biome rule and the notes each get a full line. */
-@media (max-width: 36rem) {
+/* A narrow article gives the Biome rule and notes a full line each. */
+@container pawl-content (max-width: 37.5rem) {
   .pawl-rules td:nth-child(1) code {
+    overflow-wrap: anywhere;
     white-space: normal;
   }
 

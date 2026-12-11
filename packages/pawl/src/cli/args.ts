@@ -77,7 +77,7 @@ const SECTIONS: readonly HelpSection[] = [
       row('--engine <name>', 'The linter: biome, oxlint or eslint'),
       row('--formatter <name>', 'The formatter: biome or prettier'),
       row('--packs <a,b>', 'Optional packs to switch on'),
-      row('--yes', 'Accept the plan without asking (also for migrate)'),
+      row('--yes', 'Accept the plan without asking (-y for short)'),
       row('--dry-run', 'Show the plan and change nothing (also for add, migrate, sync and upgrade)'),
       row('--workflow', 'Add a GitHub Actions workflow'),
       row(
@@ -88,7 +88,7 @@ const SECTIONS: readonly HelpSection[] = [
         'and a pawl skill'
       ),
       row('--hooks', 'Add a pre-commit hook that checks changed files'),
-      row('--no-baseline', 'Do not record existing findings; check keeps reporting them'),
+      row('--no-baseline', 'Skip recording a baseline; existing baselines still apply'),
       row('--no-editor', 'Skip editor settings and tasks'),
       row('--no-install', 'Do not run the package manager (also for add and upgrade)')
     ]

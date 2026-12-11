@@ -250,6 +250,7 @@ suite('detect', () => {
         'pnpm-workspace.yaml': 'packages: []\n',
         '.github/workflows/ci.yml': 'on: push\n',
         '.vscode/settings.jsonc': '{}\n',
+        'src/example.mdx': '<Widget />',
         'config/app.toml': 'a = 1\n',
         'src/schema/user.graphql': 'type User { id: ID }\n',
         'cspell.config.yaml': 'words: []\n',
@@ -257,9 +258,9 @@ suite('detect', () => {
       })
     )
 
-    expect(detection.formats).toEqual(['graphql', 'markdown', 'toml', 'yaml'])
+    expect(detection.formats).toEqual(['graphql', 'markdown', 'mdx', 'toml', 'yaml'])
     expect(detection.tools.cspell).toBe('cspell.config.yaml')
-    expect(filePacks(detection)).toEqual(['markdown', 'yaml', 'toml', 'graphql', 'cspell'])
+    expect(filePacks(detection)).toEqual(['mdx', 'markdown', 'yaml', 'toml', 'graphql', 'cspell'])
     expect(filePacks(detect(project({ 'package.json': { devDependencies: { jsdoc: '4' } } })))).toEqual(['jsdoc'])
   })
 

@@ -73,10 +73,13 @@ const SHARED_FILES = {
   'src/index.js': 'export const a = 1\n',
   'node_modules/eslint-config-acme/package.json': {
     ...manifest('eslint-config-acme'),
-    dependencies: { 'eslint-plugin-unicorn': '1.0.0' }
+    dependencies: { 'eslint-plugin-unicorn': '77.0.1' }
   },
   'node_modules/eslint-config-acme/index.js': SHARED_CONFIG,
-  'node_modules/eslint-config-acme/node_modules/eslint-plugin-unicorn/package.json': manifest('eslint-plugin-unicorn'),
+  'node_modules/eslint-config-acme/node_modules/eslint-plugin-unicorn/package.json': {
+    ...manifest('eslint-plugin-unicorn'),
+    version: '77.0.1'
+  },
   'node_modules/eslint-config-acme/node_modules/eslint-plugin-unicorn/index.js': UNICORN
 }
 
@@ -377,9 +380,10 @@ describe('migrating a project that lints through a shared config', { timeout: 60
       required: true
     })
 
-    const init = await planInit({ root, packs: plan.packs })
+    const init = await planInit({ root, packs: [...plan.packs, 'vue'], migrated: true })
 
-    expect(init.install).toContain('eslint-plugin-unicorn')
+    expect(init.install).toContain('eslint-plugin-unicorn@77.0.1')
+    expect(init.install).toContain('vue-eslint-parser@10')
   })
 })
 

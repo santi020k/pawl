@@ -4,8 +4,11 @@ import { ESLint } from 'eslint'
 import { describe, expect, it } from 'vitest'
 import { eslintPlan } from '../src/engines/eslint/plan.ts'
 import { resolvePolicy } from '../src/policy/load.ts'
+import { detect } from '../src/project/detect.ts'
+import { expandBraces, makeIgnore } from '../src/project/ignores.ts'
 import { MIGRATION_REPORT } from '../src/setup/migrate/migration.ts'
 import { planMigrate } from '../src/setup/migrate/plan.ts'
+import { testEnvironments } from '../src/setup/migrate/test-environments.ts'
 import { applyPlan } from '../src/setup/plan.ts'
 import { isRecord } from '../src/utils/json.ts'
 import { link, project } from './helpers.ts'
@@ -73,6 +76,34 @@ describe('migration preserves ESLint file scopes', { timeout: 60_000 }, () => {
     applyPlan(migration)
     expect(readFileSync(join(root, MIGRATION_REPORT), 'utf8')).toContain('**/*.test.js')
     expect(readFileSync(join(root, 'eslint.config.before-pawl.js'), 'utf8')).toContain("'no-debugger': 'off'")
+  })
+
+  it('keeps runner globals in their workspace and excludes node:test suites', () => {
+    const root = project({
+      'package.json': { workspaces: ['packages/*'], devDependencies: { jest: '30' } },
+      'src/native.test.ts': "import { test } from 'node:test'\ntest('native', () => {})\n",
+      'packages/browser/package.json': { devDependencies: { cypress: '15' } },
+      'packages/mixed/package.json': { devDependencies: { jest: '30', vitest: '5' } }
+    })
+    const scopes = testEnvironments(detect(root), ['jest', 'cypress'], true)
+    const globals = (file: string) =>
+      scopes
+        .filter(scope => makeIgnore(scope.files.flatMap(expandBraces))(file))
+        .flatMap(scope => (Array.isArray(scope.globals) ? scope.globals : Object.keys(scope.globals ?? {})))
+    expect(globals('src/math.test.ts')).toContain('jest')
+    expect(globals('packages/browser/src/example.cy.ts')).toContain('cy')
+    for (const file of ['src/math.ts', 'src/native.test.ts', 'packages/mixed/a.test.ts', 'packages/browser/a.test.ts'])
+      expect(globals(file)).toEqual([])
+  })
+
+  it('keeps Storybook extension alternatives scoped to story files', async () => {
+    expect.hasAssertions()
+    const { before, after } = await migrate(
+      fixture(`export default [{ files: ['**/*.stories.@(js|mjs|cjs)'], rules: { 'no-alert': 'error' } }]`, {
+        'src/button.stories.js': 'export const story = {}\n'
+      })
+    )
+    await expectSame(before, after, ['src/index.js', 'src/button.stories.js', 'new/menu.stories.mjs'], ['no-alert'])
   })
 
   it('keeps workspace rules separate even when every package uses the same extension', async () => {

@@ -38,8 +38,8 @@ catalogs:
       specifier: ^1.1.0
       version: 1.1.0
     '@santi020k/lumen-astro':
-      specifier: ^5.2.0
-      version: 5.2.0
+      specifier: ^6.0.0
+      version: 6.0.0
     '@santi020k/og':
       specifier: ^1.2.1
       version: 1.2.1
@@ -133,7 +133,7 @@ importers:
         version: 5.3.0
       '@santi020k/lumen-astro':
         specifier: 'catalog:'
-        version: 5.2.0(astro@7.4.12(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
+        version: 6.0.0(astro@7.4.12(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       astro:
         specifier: 'catalog:'
         version: 7.4.12(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
@@ -1450,8 +1450,8 @@ packages:
   '@keyv/serialize@1.1.1':
     resolution: {integrity: sha512-dXn3FZhPv0US+7dtJsIi2R+c7qWYiReoEh5zUntWCf4oSpMNib8FDhSoed6m3QyZdx5hK7iLFkYk3rNxwt8vTA==}
 
-  '@lucide/icons@1.74.0':
-    resolution: {integrity: sha512-E+HiQfrslZQ46gmnpbfzb/QNbGcZmZ2wT8+0RmuRolywucyazfiym29fk4Ocaq7ZglmNMKBwI90gVv0SlKe7Tw==}
+  '@lucide/icons@1.89.0':
+    resolution: {integrity: sha512-jhABWem5m+Z/3H8OsWDIMk91iXJOY/tI807hfXdDCjQQuSnAHgxtAt1A7OCDNOI3sZKkfXj0q72f3XeQnMVtaA==}
 
   '@manypkg/find-root@3.1.0':
     resolution: {integrity: sha512-BcSqCyKhBVZ5YkSzOiheMCV41kqAFptW6xGqYSTjkVTl9XQpr+pqHhwgGCOHQtjDCv7Is6EFyA14Sm5GVbVABA==}
@@ -2140,14 +2140,14 @@ packages:
     peerDependencies:
       eslint: ^10.0.0
 
-  '@santi020k/lumen-astro@5.2.0':
-    resolution: {integrity: sha512-iiZDw7Nh5bVC0/q1N09I96PB5zsqc1ZuZpWtwimyHt5FRPoVOaqJsHXtQeXeO1ZiEmo4Eq3o2uPiuopZAOUMLQ==}
+  '@santi020k/lumen-astro@6.0.0':
+    resolution: {integrity: sha512-Hpcrwv2YnSWVSk/L2kTHRSxdge5t3B26TRdQPAR3XbaCNr/zAkRd6GRSKpnfaaEcZLdTmvBiJR2r5E1zUCrBeQ==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       astro: '>=5'
 
-  '@santi020k/lumen-core@5.0.0':
-    resolution: {integrity: sha512-jE/1WvLPYr3IuxoMax9XTPrU00xOaI1RLOT2gC7CEwtq+SpKS9DeQneLKHzkurtwvRFBvejzHrmdqYsWdce3IA==}
+  '@santi020k/lumen-core@6.0.0':
+    resolution: {integrity: sha512-l7wo2lCLR6HzPYIqjRFwP/MJ7S96JqpXiqpvYl1PBvMQ/PYI3/RComVTRCiPyM0/ZxYTqzs9YKVu0R/SWvfWsA==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@rive-app/canvas': ^2.44.0
@@ -4079,8 +4079,8 @@ packages:
     resolution: {integrity: sha512-+bT2uH4E5LGE7h/n3evcS/sQlJXCpIp6ym8OWJ5eV6+67Dsql/LaaT7qJBAt2rzfoa/5QBGBhxDix1dMt2kQKQ==}
     engines: {node: '>= 0.8.0'}
 
-  libphonenumber-js@1.13.16:
-    resolution: {integrity: sha512-tIOCM9yx2Go6d5/ZANe0K+G4AZek1Ymx81HxQpf19Sri4zMP95eQbKdnUGHAvFQ4nx0PeLhFqvAfisTADXj3tQ==}
+  libphonenumber-js@1.13.18:
+    resolution: {integrity: sha512-2Llz3WJHYERXg0S23G9oSK2FX2eVDwjJlNiCaujI7CPedP44tFfChBv6f63hzuHQJnkIXoMOxQZ0M+XmEKjc3Q==}
 
   lightningcss-android-arm64@1.33.0:
     resolution: {integrity: sha512-gEpRTalKdosp4Bb8qWtc2iOgE5SeIHlpS1up9bFq2wAyYhl1UdTObYiHe98zEM9SQvSoqQZ1IQD0JNpg3Ml5pg==}
@@ -6547,7 +6547,7 @@ snapshots:
 
   '@keyv/serialize@1.1.1': {}
 
-  '@lucide/icons@1.74.0': {}
+  '@lucide/icons@1.89.0': {}
 
   '@manypkg/find-root@3.1.0':
     dependencies:
@@ -6999,18 +6999,18 @@ snapshots:
       - supports-color
       - typescript-eslint
 
-  '@santi020k/lumen-astro@5.2.0(astro@7.4.12(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))':
+  '@santi020k/lumen-astro@6.0.0(astro@7.4.12(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))':
     dependencies:
-      '@santi020k/lumen-core': 5.0.0
+      '@santi020k/lumen-core': 6.0.0
       astro: 7.4.12(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
       uqr: 0.1.3
     transitivePeerDependencies:
       - '@rive-app/canvas'
 
-  '@santi020k/lumen-core@5.0.0':
+  '@santi020k/lumen-core@6.0.0':
     dependencies:
-      '@lucide/icons': 1.74.0
-      libphonenumber-js: 1.13.16
+      '@lucide/icons': 1.89.0
+      libphonenumber-js: 1.13.18
 
   '@santi020k/og@1.2.1(@types/node@26.6.6)':
     dependencies:
@@ -9209,7 +9209,7 @@ snapshots:
       prelude-ls: 1.2.1
       type-check: 0.4.0
 
-  libphonenumber-js@1.13.16: {}
+  libphonenumber-js@1.13.18: {}
 
   lightningcss-android-arm64@1.33.0:
     optional: true

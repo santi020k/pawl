@@ -1,8 +1,8 @@
 # pawl
 
-[![npm](https://img.shields.io/npm/v/@santi020k/pawl?label=npm&color=b6f23a&labelColor=0b0d0c)](https://www.npmjs.com/package/@santi020k/pawl)
+[![npm](https://img.shields.io/npm/v/@santi020k/pawl?label=npm&color=bcf34f&labelColor=14231d)](https://www.npmjs.com/package/@santi020k/pawl)
 [![CI](https://github.com/santi020k/pawl/actions/workflows/ci.yml/badge.svg)](https://github.com/santi020k/pawl/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-b6f23a?labelColor=0b0d0c)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-bcf34f?labelColor=14231d)](LICENSE)
 
 Fast guardrails for AI-written code. One standard, for the linter and formatter you choose.
 
@@ -17,7 +17,7 @@ A pawl is the part of a ratchet that stops it slipping backward. This tool does 
 - **One standard for every engine.** Rules are named once, using ESLint's names, and compiled for the engine in use.
 - **Guards.** For the libraries a project uses (the AI SDKs, LangChain, MCP, Hono and others), pawl refuses imports of package internals, legacy SDKs, API keys written in the code and `dangerouslyAllowBrowser`. No plugin and no ESLint: the import rules run in Biome, Oxlint or ESLint, and the code patterns run in Biome as rules pawl writes itself, or in ESLint.
 - **Docker checks.** 17 checks of pawl's own for Dockerfiles and Compose files: unpinned images, secrets, running as root, privileged services and more.
-- **Optional packs.** 50 packs cover what only an ESLint plugin can check. Pawl holds the rules; the project installs the plugin.
+- **Optional packs.** 51 packs cover what only an ESLint plugin can check. Pawl holds the rules; the project installs the plugin.
 - **A ratchet.** Existing findings go into a baseline. New findings fail the check, and so do new comments that switch a check off and test files that lose assertions or gain skipped tests, retries, raised timeouts or fixed sleeps. A check with `--since` also fails a branch whose baseline allows more, unless a person accepts it.
 - **Hidden characters.** Characters that do not show on screen fail the check, in code and in the rules files, skills and settings of coding agents, where they can hide instructions an agent follows and a reviewer never sees.
 - **Output for people, agents and editors.** A person at a terminal sees each finding with its code and its fix. A coding agent gets one compact JSON line per finding, with the fix, without asking for it. Editors get `--format editor` lines, and VS Code tasks that put them in the Problems panel. CI gets GitHub annotations on the pull request, the default in GitHub Actions, and SARIF for code scanning with `--format sarif`.
@@ -256,7 +256,7 @@ An optional pack runs through ESLint next to Biome, or with ESLint as the only l
 
 ### Optional packs
 
-50 packs, each checked against its real plugin:
+51 packs, each checked against its real plugin:
 
 | Kind                                   | Packs                                                                                                                             |
 | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
@@ -265,7 +265,7 @@ An optional pack runs through ESLint next to Biome, or with ESLint as the only l
 | Testing                                | `vitest`, `jest`, `jest-dom`, `testing-library`, `playwright`, `cypress`, `storybook`                                             |
 | Libraries                              | `zod`, `tanstack-query`, `tanstack-router`, `i18next`, `ai`, `tailwind`, `graphql`, `graphql-schema`, `swagger`                   |
 | Rule packs                             | `unicorn`, `regexp`, `node`, `promise`, `perfectionist`, `jsdoc`, `security`, `sonarjs`, `jsx-a11y`, `compat`, `depend`, `cspell` |
-| Formats                                | `yaml`, `jsonc`, `markdown`, `toml`, `html`, `package-json`, `pnpm`                                                               |
+| Formats                                | `yaml`, `jsonc`, `markdown`, `mdx`, `toml`, `html`, `package-json`, `pnpm`                                                        |
 
 A pack for something the project depends on is offered by `pawl init`. The others are opt-in: `pawl add unicorn`.
 

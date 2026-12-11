@@ -207,6 +207,7 @@ export interface EslintPlan {
     needs: string
     required?: boolean
   }>
+  pluginPackages?: string[]
   activePacks: string[]
   availablePacks: string[]
 }

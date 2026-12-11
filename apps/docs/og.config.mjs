@@ -77,11 +77,11 @@ export default definePresetConfig({
   preset: {
     brand: { domain: 'pawl.santi020k.com', logo: 'public/favicon.svg', name: 'pawl' },
     theme: {
-      accent: '#B6F23A',
-      background: '#0B0D0C',
+      accent: '#BCF34F',
+      background: '#14231D',
       foreground: '#E9F0EA',
       muted: '#B4C0B6',
-      panel: '#111412'
+      panel: '#1B3028'
     },
     variant: 'docs'
   }

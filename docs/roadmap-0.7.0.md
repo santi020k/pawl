@@ -28,7 +28,7 @@ Sizes are relative: S is a contained change in one layer, M touches several laye
 - [x] Freeze the baseline (S): a JSON schema for `.pawl/baseline.json`, generated and covered by `check:generated` like the config schema, and a test that reads a baseline written by each earlier release.
 - [x] Check catalog levels in default and strict mode against the previous compatible release before merging a release branch and before publishing. A new enabled rule or an increased level fails the check.
 - [x] Test every pack against its oldest and newest plugin version before publishing and in the weekly canary.
-- [ ] Look over the CLI and the config once more for renames or changed defaults wanted before the freeze: `pawl --help`, each command's flags and the config reference (S).
+- [x] Reviewed the CLI flags and config defaults for 0.9.0. Keep the current names and defaults. The [upgrade guide](../apps/docs/src/content/docs/guide/upgrade.md#moving-to-09) covers the change to policy layer precedence.
 
 ## Outside the code
 

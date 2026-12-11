@@ -39,6 +39,7 @@ import {
   presetRules,
   type Rules,
   type RuleValue,
+  rulePrefix,
   TS_PREFIX
 } from './load.ts'
 
@@ -94,6 +95,8 @@ export interface EslintPlan {
   coveredByBiome: string[]
   /** Rules and packs that are wanted but cannot run, and the plugin each one needs. */
   notEnforced: Array<{ rule: string; needs: string; required?: boolean }>
+  /** Package names of plugins Pawl loaded for rules and packs. */
+  pluginPackages?: string[]
   /** Packs that are switched on. */
   activePacks: string[]
   /** Packs that fit what the project depends on, but whose plugin is not installed. */
@@ -262,12 +265,6 @@ const scopeTechnologies = (config: FlatConfig[], options: EslintPlanOptions): Fl
   return scoped
 }
 
-const splitRule = (name: string): string | undefined => {
-  const slash = name.lastIndexOf('/')
-
-  return slash === -1 ? undefined : name.slice(0, slash)
-}
-
 /** The policy's entry for a pack: its name, or its name and one of the plugin's own presets (`unicorn/recommended`). */
 const entryFor = (packs: readonly string[], pack: Pack): string | undefined =>
   packs.find(entry => entry === pack.name || entry.startsWith(`${pack.name}/`))
@@ -307,6 +304,7 @@ interface Build {
   ts: Loaded
   /** Every plugin loaded for a catalog rule, by its rule prefix. */
   plugins: Map<string, Loaded>
+  pluginPackages: Set<string>
   coreRules: Rules
   pluginRules: Rules
   tsRules: Rules
@@ -367,8 +365,13 @@ const loadPacks = async (build: Build): Promise<void> => {
 
     const preset = own ?? (pack.spread ? {} : presetRules(presetOf(pack, loaded.module)))
     const rules: Rules = { ...preset, ...pack.rules }
+    for (const [name, level] of Object.entries(pack.optionalRules ?? {})) {
+      if (isRecord(loaded.module.rules) && name.slice(pack.prefix.length + 1) in loaded.module.rules)
+        rules[name] = level
+    }
 
     activePacks.push(pack.name)
+    if (supplied === undefined) build.pluginPackages.add(pack.plugin)
 
     if (pack.name === 'javascript') Object.assign(coreRules, rules)
     else if (pack.name === 'typescript') Object.assign(tsRules, rules)
@@ -417,7 +420,7 @@ const placeRules = async (build: Build): Promise<void> => {
     const eslintName = scopedRule(name, 'eslint') ?? name
     const ruleOptions = policy.options[name] ?? def?.options?.eslint
     const value: RuleValue = level !== 'off' && ruleOptions ? [level, ...ruleOptions] : level
-    const prefix = splitRule(eslintName)
+    const prefix = rulePrefix(eslintName)
     // Two packs can share a plugin. The rule goes to the ones that already have it, else to the first.
     const withPrefix = packBlocks.flatMap(({ pack }) =>
       pack.prefix === prefix ? [packRules.get(pack.name) ?? {}] : []
@@ -480,6 +483,8 @@ const placeRules = async (build: Build): Promise<void> => {
 
       continue
     }
+
+    if (loaded.packageName) build.pluginPackages.add(loaded.packageName)
 
     if (lacks(loaded, eslintName, prefix)) {
       notEnforced.push({ rule: name, needs: `a version of ${loaded.packageName ?? pluginPackage(prefix)} that has it` })
@@ -701,7 +706,7 @@ const componentConfigs = (
   if (Object.keys(rules).length === 0) return []
 
   const used = Object.fromEntries(
-    Object.entries(plugins).filter(([prefix]) => Object.keys(rules).some(name => splitRule(name) === prefix))
+    Object.entries(plugins).filter(([prefix]) => Object.keys(rules).some(name => rulePrefix(name) === prefix))
   )
   return [
     {
@@ -827,6 +832,10 @@ const packConfigs = ({ covered, ts, packRules, packBlocks, notEnforced, options 
         plugins: { [pack.prefix]: plugin },
         rules
       }
+      if (pack.name === 'jest' && !installedVersion(options.root, 'jest')) {
+        const typesVersion = installedVersion(options.root, '@types/jest')
+        if (typesVersion) block.settings = { jest: { version: typesVersion } }
+      }
       if (dirs) {
         for (const dir of dirs)
           config.push({
@@ -882,6 +891,7 @@ const overrideConfigs = async (build: Build): Promise<FlatConfig[]> => {
     const rules: Rules = {}
     const twins: Rules = {}
     const componentTwins: Rules = {}
+    const typedPlugins: Record<string, unknown> = {}
     const used: Record<string, unknown> = {}
     const entries = overrideRules(override, { typescript, technologies }, policy)
 
@@ -892,7 +902,7 @@ const overrideConfigs = async (build: Build): Promise<FlatConfig[]> => {
       const eslintName = scopedRule(name, 'eslint') ?? name
       const ruleOptions = override.options[name] ?? policy.options[name] ?? def?.options?.eslint
       const value: RuleValue = level !== 'off' && ruleOptions ? [level, ...ruleOptions] : level
-      const prefix = splitRule(eslintName)
+      const prefix = rulePrefix(eslintName)
 
       if (prefix) {
         if (!loadedPlugins.has(prefix)) {
@@ -908,7 +918,10 @@ const overrideConfigs = async (build: Build): Promise<FlatConfig[]> => {
           }
 
           loadedPlugins.set(prefix, loaded.module)
-          if (loaded.packageName) packageNames.set(prefix, loaded.packageName)
+          if (loaded.packageName) {
+            packageNames.set(prefix, loaded.packageName)
+            build.pluginPackages.add(loaded.packageName)
+          }
         }
 
         const plugin = loadedPlugins.get(prefix)
@@ -925,6 +938,14 @@ const overrideConfigs = async (build: Build): Promise<FlatConfig[]> => {
         used[prefix] = loadedPlugins.get(prefix)
       }
 
+      // A migrated override can cover component scripts and ordinary TS files together.
+      // Only the latter get a TypeScript program from Pawl.
+      if (tseslint && level !== 'off' && needsTypeInformation(eslintName, used)) {
+        twins[eslintName] = value
+        if (prefix) typedPlugins[prefix] = used[prefix]
+        build.needsTypes = true
+        continue
+      }
       rules[eslintName] = value
 
       // In TypeScript files the typescript-eslint twin of a core rule stands in for it, as in the base.
@@ -968,7 +989,7 @@ const overrideConfigs = async (build: Build): Promise<FlatConfig[]> => {
           name: `pawl/override/${index}${suffix}/typescript`,
           files: files.map(glob => [glob, ...TS_FILES]),
           ...ignores,
-          plugins: { [TS_PREFIX]: tseslint.plugin },
+          plugins: { ...typedPlugins, [TS_PREFIX]: tseslint.plugin },
           rules: twins
         })
       }
@@ -1020,7 +1041,7 @@ const validateSuppliedRules = (config: FlatConfig[], options: EslintPlanOptions,
     if (!isRecord(block.rules)) continue
 
     for (const [name, value] of Object.entries(block.rules)) {
-      const prefix = splitRule(name)
+      const prefix = rulePrefix(name)
       const supplied = prefix ? options.plugins?.[prefix] : undefined
       const own = prefix && isRecord(block.plugins) ? block.plugins[prefix] : undefined
       const registered = own ?? (prefix ? registeredAnywhere[prefix] : undefined)
@@ -1153,10 +1174,17 @@ const processorFiles = (
   return patterns.map(({ files }) => toEngineGlob(files))
 }
 
-const needsTypeInformation = (name: string, plugins: Readonly<Record<string, unknown>>): boolean => {
-  if (getRule(name)?.typeAware) return true
+// These NestJS rules call getParserServices without declaring requiresTypeChecking in their metadata.
+const TYPED_NEST_RULES = new Set([
+  '@darraghor/nestjs-typed/all-properties-have-explicit-defined',
+  '@darraghor/nestjs-typed/api-enum-property-best-practices',
+  '@darraghor/nestjs-typed/validated-non-primitive-property-needs-type-decorator'
+])
 
-  const prefix = splitRule(name)
+const needsTypeInformation = (name: string, plugins: Readonly<Record<string, unknown>>): boolean => {
+  if (getRule(name)?.typeAware || TYPED_NEST_RULES.has(name)) return true
+
+  const prefix = rulePrefix(name)
   const plugin = prefix ? plugins[prefix] : undefined
   const rule =
     prefix && isRecord(plugin) && isRecord(plugin.rules) ? plugin.rules[name.slice(prefix.length + 1)] : undefined
@@ -1256,7 +1284,7 @@ const integrateConfig = (
     )
       continue
     const eslintName = scopedRule(name, 'eslint') ?? name
-    const prefix = splitRule(eslintName)
+    const prefix = rulePrefix(eslintName)
     const plugin = prefix ? plugins[prefix] : undefined
     if (
       prefix &&
@@ -1283,7 +1311,7 @@ const integrateConfig = (
   const used = (values: Rules): Record<string, unknown> =>
     Object.fromEntries(
       Object.keys(values).flatMap(name => {
-        const prefix = splitRule(name)
+        const prefix = rulePrefix(name)
         return prefix && plugins[prefix] ? [[prefix, plugins[prefix]]] : []
       })
     )
@@ -1401,6 +1429,7 @@ export const eslintPlan = async (given: EslintPlanOptions): Promise<EslintPlan> 
       (options.oxlintActive === true && oxlintCovers(getRule(name)?.name ?? name, options.oxlintTypeAware)),
     ts,
     plugins: new Map(typescript ? [[TS_PREFIX, ts]] : []),
+    pluginPackages: new Set(loadedTs.module ? ['typescript-eslint'] : []),
     coreRules: {},
     pluginRules: {},
     tsRules: {},
@@ -1420,14 +1449,22 @@ export const eslintPlan = async (given: EslintPlanOptions): Promise<EslintPlan> 
   applyOptions(build)
 
   // The rules for a technology only some packages use move to those packages, before the overrides.
+  const overrides = await overrideConfigs(build)
   const blocks = scopeTechnologies([...(await baseConfigs(build)), ...packConfigs(build)], options)
-  const config = [...blocks, ...(await overrideConfigs(build))].map(block => ({
+  const config = [...blocks, ...overrides].map(block => ({
     ...block,
     ...(isRecord(block.rules) ? { rules: { ...block.rules } } : {})
   }))
   const { coveredByBiome, notEnforced, activePacks, availablePacks } = build
 
-  const plan = { config, coveredByBiome, notEnforced, activePacks, availablePacks }
+  const plan = {
+    config,
+    coveredByBiome,
+    notEnforced,
+    activePacks,
+    availablePacks,
+    pluginPackages: [...build.pluginPackages]
+  }
 
   plan.config = scopeRunnerRules(integrateConfig(config, options, plan, build.untypedRootConfigs), options)
   validateSuppliedRules(plan.config, options, plan)
@@ -1491,7 +1528,7 @@ export const planNeedsTypes = ({ root, policy, detection, tools }: Project): boo
     // Where Biome lints, ESLint takes such a rule only when the policy names it.
     if (biomeActive && policy.rules[name] === undefined) return false
 
-    return splitRule(scopedRule(name, 'eslint') ?? name) === TS_PREFIX
+    return rulePrefix(scopedRule(name, 'eslint') ?? name) === TS_PREFIX
   })
 }
 

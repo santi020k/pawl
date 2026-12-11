@@ -12,10 +12,6 @@ export default defineConfig({
       // The site's description, kept in step with siteDescription in src/metadata.ts. Every doc page has its own.
       description:
         'Fast guardrails for AI-written code: one lint and format standard for Biome, Oxlint, ESLint and Prettier, with a baseline so only new findings fail.',
-      logo: {
-        dark: './src/assets/pawl-mark.svg',
-        light: './src/assets/pawl-mark-light.svg'
-      },
       favicon: '/favicon.svg',
       customCss: ['./src/styles/tokens.css', './src/styles/starlight.css'],
       // Starlight already emits og:site_name and twitter:card. The per-page og:image comes from the Head override.
@@ -24,7 +20,7 @@ export default defineConfig({
         { tag: 'link', attrs: { rel: 'icon', href: '/favicon.ico', sizes: '32x32' } },
         { tag: 'link', attrs: { rel: 'apple-touch-icon', href: '/apple-touch-icon.png' } },
         { tag: 'link', attrs: { rel: 'manifest', href: '/site.webmanifest' } },
-        { tag: 'meta', attrs: { name: 'theme-color', content: '#0B0D0C', media: '(prefers-color-scheme: dark)' } },
+        { tag: 'meta', attrs: { name: 'theme-color', content: '#14231D', media: '(prefers-color-scheme: dark)' } },
         { tag: 'meta', attrs: { name: 'theme-color', content: '#F5F7F2', media: '(prefers-color-scheme: light)' } },
         // Starlight writes the language alone ("en"); Open Graph wants language and territory, as the landing page has.
         { tag: 'meta', attrs: { property: 'og:locale', content: 'en_US' } }
@@ -33,7 +29,8 @@ export default defineConfig({
         Footer: './src/components/starlight/Footer.astro',
         Head: './src/components/starlight/Head.astro',
         Hero: './src/components/starlight/Hero.astro',
-        MarkdownContent: './src/components/starlight/MarkdownContent.astro'
+        MarkdownContent: './src/components/starlight/MarkdownContent.astro',
+        ThemeSelect: './src/components/starlight/ThemeSelect.astro'
       },
       editLink: {
         baseUrl: 'https://github.com/santi020k/pawl/edit/main/apps/docs/'

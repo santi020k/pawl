@@ -1,0 +1,25 @@
+---
+import { ThemeToggle } from '@santi020k/lumen-astro'
+import UIPrimitives from '@santi020k/lumen-astro/runtime'
+---
+
+<ThemeToggle storageKey="starlight-theme" />
+<UIPrimitives />
+
+<script>
+  let followSystem = true
+  try {
+    const saved = localStorage.getItem('starlight-theme')
+    followSystem = saved !== 'light' && saved !== 'dark'
+  } catch {
+    // A manual choice still applies to this page when storage is unavailable.
+  }
+
+  document.addEventListener('ui:theme-change', () => {
+    followSystem = false
+  })
+
+  matchMedia('(prefers-color-scheme: light)').addEventListener('change', event => {
+    if (followSystem) document.documentElement.dataset.theme = event.matches ? 'light' : 'dark'
+  })
+</script>

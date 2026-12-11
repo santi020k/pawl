@@ -13,7 +13,7 @@ catalog:
   "@fontsource-variable/geist-mono": ^5.3.0
   "@santi020k/astro-doctor": ^1.7.0
   "@santi020k/commitprompt": ^1.1.0
-  "@santi020k/lumen-astro": ^5.2.0
+  "@santi020k/lumen-astro": ^6.0.0
   "@santi020k/og": ^1.2.1
   "@types/node": ^26.6.6
   astro: ^7.4.0

@@ -8,19 +8,12 @@
 
 import { matchesGlob } from 'node:path'
 import { getRule } from '../../catalog/rules.ts'
+import { IMPORT_SORTING } from '../../engines/eslint/format-ownership.ts'
 import { listFiles } from '../../project/files.ts'
 import { expandBraces, makeIgnore, toEngineGlob, WALK_SKIP } from '../../project/ignores.ts'
 import type { Level, OverrideInput, PolicyInput } from '../../types.ts'
 import { sameJson } from '../../utils/json.ts'
-import {
-  type CoreRules,
-  type EslintApi,
-  type EslintConfig,
-  IMPORT_SORTING,
-  isFormatting,
-  rank,
-  toLevel
-} from './read.ts'
+import { type CoreRules, type EslintApi, type EslintConfig, isFormatting, rank, toLevel } from './read.ts'
 
 /** A rule as one config sets it for one file. */
 interface Value {
@@ -46,6 +39,14 @@ const KINDS: readonly Kind[] = [
   { test: /\.vue$/, globs: ['*.vue'] },
   { test: /\.svelte$/, globs: ['*.svelte'] },
   { test: /\.astro$/, globs: ['*.astro'] },
+  { test: /\.jsonc$/, globs: ['*.jsonc'] },
+  { test: /\.json5$/, globs: ['*.json5'] },
+  { test: /\.mdx$/, globs: ['*.mdx'] },
+  { test: /\.(graphql|gql)$/, globs: ['*.graphql', '*.gql'] },
+  {
+    test: /(?:^|[/.])schema\.(graphql|gql)$/,
+    globs: ['schema.graphql', 'schema.gql', '*.schema.graphql', '*.schema.gql']
+  },
   { test: /\.json$/, globs: ['*.json'] },
   { test: /\.ya?ml$/, globs: ['*.yaml', '*.yml'] },
   { test: /\.md$/, globs: ['*.md'] },

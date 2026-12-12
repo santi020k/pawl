@@ -1,53 +1,43 @@
-<!-- Editorial only — not part of the article.
-Status: DRAFT for the v1 launch. Do not publish until the v1 release, npm installation,
-documentation links, and described capabilities have been verified.
-The body intentionally makes no claim that a public plugin store listing is live.
-Add a store installation CTA only after its listing and installation have been verified.
-Keep this note out of Medium. No publication date is assigned.
--->
+# Why I’m moving from ESLint Config Basic to Pawl
 
-# Pawl v1: keeping code quality moving forward
+_I wanted teams to share a code standard even when they use different tools, and a way to adopt that standard on repositories that already ship._
 
-_From a shared ESLint configuration to a standard that works with the tools you choose._
+I built ESLint Config Basic after writing the same flat config for one more TypeScript project. A package was a good home for that work. It gave me a repeatable starting point for React, Astro, and the other stacks I used.
 
-I built Pawl around a practical question: how do you adopt a code standard in an existing repository, then keep new work from undoing the progress?
+The harder question came later. How could I change what we enforce without first cleaning up years of findings? I also wanted to keep the ESLint plugins a project depended on while giving newer stacks the option to run Biome or Oxlint.
 
-That question matters when people write the code, and when coding agents help write it. A useful check needs to explain what went wrong, fit the tools already in the project, and make the difference between accepted debt and a new regression visible.
+[Pawl 1.0](https://github.com/santi020k/pawl/releases/tag/v1.0.0) is my answer. ESLint Config Basic is moving to maintenance mode. Existing installs and docs remain available. Pawl is where I’ll develop new features, and it’s what I recommend for new projects.
 
-Pawl brings those pieces together: a shared policy, linting and formatting through existing engines, and a baseline that lets a team improve incrementally.
+## Start with the standard you want to enforce
 
-## From an ESLint config to a shared policy
+In Pawl, the rules live in a policy that projects can share. Pick Biome, Oxlint, or ESLint for linting, and Biome or Prettier for formatting. Use optional packs when a check needs a particular ESLint plugin. If a repository depends on a custom rule or a framework plugin, keeping ESLint is a straightforward place to start.
 
-My `@santi020k/eslint-config-basic` packages provide a shared configuration for ESLint. Pawl carries rules and levels from that work into a separate policy layer, with optional packs for checks that need ESLint plugins.
+Engine choice affects coverage. I use `pawl doctor` to see where rules need another engine, plugin, or manual adjustment. The underlying tools still report their own rule names, which makes it easier to trace a finding back to the right documentation.
 
-You can choose Biome, Oxlint, or ESLint for linting, and Biome or Prettier for formatting. Biome is the default during automatic setup. The engines remain visible: you can still use their commands, and findings retain their engine rule names.
+## Turn existing findings into a decision you can review
 
-Choosing an engine involves tradeoffs. They do not enforce every rule identically, and some checks need an additional plugin. `pawl doctor` helps identify coverage and setup problems. I want those differences to be visible when someone decides which tools belong in their project.
+Say a file already has two findings for a rule. A baseline records that count. A third finding exceeds the allowance. When the team fixes one, it can commit a lower count so future changes are held to the improvement.
 
-## A baseline you can review
+I like that the allowance lives in a file I can review. It lets an established project adopt a standard and start enforcing it on day one. The work of cleaning up the old findings can happen in smaller changes. Increasing the allowance is a decision to review, just like changing a rule.
 
-A pawl is the part of a ratchet that stops it slipping backward. In the project, `.pawl/baseline.json` records existing findings as counts per file and rule.
+## Give coding agents feedback that fits the change
 
-That makes adoption possible without fixing every old finding first. If a file already has one error for a rule, the baseline can allow that count. A second error exceeds the allowance and fails the check. Warnings follow the configured warning limit.
-
-When you fix the original finding, you can deliberately record the lower count and commit the baseline change. That improvement becomes the new allowance. Updating the baseline is a reviewable decision: it can also accept more findings, so it should never be an automatic response to a failing check.
-
-Pawl also checks for new disable comments. Silencing a rule should not be the easiest way to finish an agent's task.
-
-## Feedback that agents can use
-
-For a project with Pawl installed, the CLI supports:
+A coding agent can touch several files before I read the diff. When I ask it to verify those edits, I want the report scoped to the same set of files. For a project with Pawl installed, this command emits one JSON line per finding, including fix guidance when available.
 
 ```sh
-pawl check --changed --format agent
+pnpm exec pawl check src/example.ts --format agent
 ```
 
-Run it through your project's package manager. It reports findings as compact JSON lines, with fix guidance where available. `--changed` includes uncommitted and untracked files; in a shared checkout, explicit paths are better when unrelated work is present.
+The baseline can also flag new disable comments and weaker tests. Those checks help catch changes that make a failing check disappear without addressing the underlying problem. I still run the full checks in CI and review the behavior of the change.
 
-The optional Codex and Claude Code plugin adds a shared skill for setup, scoped checks, fixes, and diagnosis. It uses the installed CLI and adds no automatic hooks. The [agent guide](https://pawl.santi020k.com/guide/agents/) explains the available integrations and installation boundaries.
+## Preview the move before changing your project
 
-## Start with a migration preview
+If you already use ESLint Config Basic, start in your repository root.
 
-For an existing ESLint project, start with the [migration guide](https://pawl.santi020k.com/guide/migrate/) and `pawl migrate --dry-run`. Review the rule differences, file scopes, and engine coverage before applying changes. Unsupported configurations can require manual attention, and ESLint options are not automatically translated into Biome options.
+```sh
+npx @santi020k/pawl migrate --dry-run
+```
 
-My aim with Pawl is a standard a team can understand, adopt, and tighten over time. Explore the [documentation](https://pawl.santi020k.com), read how the [ratchet works](https://pawl.santi020k.com/guide/ratchet/), or inspect the [source on GitHub](https://github.com/santi020k/pawl).
+Review the report for differences in rule options, coverage, and file scopes. You can keep ESLint as the lint engine while you adopt Pawl. Run your normal project checks before removing the old package.
+
+Read the [migration guide](https://pawl.santi020k.com/guide/migrate/), explore the [Pawl documentation](https://pawl.santi020k.com/), or read my [announcement on santi020k.com](https://santi020k.com/blog/from-eslint-config-basic-to-pawl/).

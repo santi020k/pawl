@@ -1,7 +1,7 @@
 /** Versioned JSON check output and validation at a consumer's process boundary. */
 import type { Finding, SetupIssue } from '../types.ts'
 import { isRecord } from '../utils/json.ts'
-import { type CheckResult, exitCode, isBlocked } from './result.ts'
+import { type CheckResult, EXIT_SETUP, exitCode, isBlocked } from './result.ts'
 
 export const CHECK_REPORT_VERSION = 1
 
@@ -15,26 +15,18 @@ export interface ReadCheckReportOptions {
   ci?: boolean
 }
 
+/**
+ * A report from a later 1.x release can name a setup code or an engine that this release's types do
+ * not list, so give a `switch` on `setup[].code`, `findings[].engine` or `engines` a default branch.
+ */
 export type CheckReportRead =
   | { status: 'ok'; report: CheckReport; exitCode: 0 }
   | { status: 'findings'; report: CheckReport; exitCode: 1 }
   | { status: 'setup'; report: CheckReport; exitCode: 2 }
   | { status: 'invalid'; message: string }
 
-const ENGINES: Record<Finding['engine'], true> = {
-  biome: true,
-  oxlint: true,
-  eslint: true,
-  prettier: true,
-  pawl: true,
-  clippy: true,
-  rustc: true,
-  rustfmt: true,
-  swiftlint: true,
-  swiftformat: true,
-  'swift-format': true,
-  ktlint: true
-}
+/** The shape of every setup code and engine name, such as `biome-missing` or `swift-format`. */
+const NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
 
 const SETUP_CODES: Record<SetupIssue['code'], true> = {
   'biome-config-missing': true,
@@ -80,7 +72,7 @@ const finding = (value: unknown): value is Finding => {
     count(value.column) &&
     value.column > 0 &&
     typeof value.engine === 'string' &&
-    Object.hasOwn(ENGINES, value.engine) &&
+    NAME.test(value.engine) &&
     typeof value.engineRule === 'string' &&
     typeof value.rule === 'string' &&
     (value.severity === 'warn' || value.severity === 'error') &&
@@ -94,7 +86,7 @@ const finding = (value: unknown): value is Finding => {
 const setupIssue = (value: unknown): value is SetupIssue =>
   isRecord(value) &&
   typeof value.code === 'string' &&
-  Object.hasOwn(SETUP_CODES, value.code) &&
+  NAME.test(value.code) &&
   typeof value.message === 'string' &&
   (value.fix === undefined || typeof value.fix === 'string')
 
@@ -109,7 +101,7 @@ const checkReport = (value: unknown): value is CheckReport => {
     Array.isArray(value.setup) &&
     value.setup.every(setupIssue) &&
     strings(value.engines) &&
-    value.engines.every(engine => Object.hasOwn(ENGINES, engine) && engine !== 'prettier' && engine !== 'pawl') &&
+    value.engines.every(engine => NAME.test(engine) && engine !== 'prettier' && engine !== 'pawl') &&
     strings(value.commands) &&
     typeof value.hasBaseline === 'boolean' &&
     typeof value.canShrinkBaseline === 'boolean' &&
@@ -122,7 +114,8 @@ const checkReport = (value: unknown): value is CheckReport => {
 /**
  * Read exactly one JSON document plus its actual process exit code. Never infer success from an
  * empty findings array: engine failures, malformed output and interrupted processes are failures.
- * Additive fields are allowed, but an unknown version or setup code needs a newer consumer.
+ * Additive fields are allowed, but an unknown version needs a newer consumer. A setup code or an
+ * engine from a later 1.x release is accepted: see `CheckReportRead`.
  */
 export const readCheckReport = (
   stdout: string,
@@ -150,9 +143,13 @@ export const readCheckReport = (
   )
     return { status: 'invalid', message: 'The report contains contradictory baseline or completion state.' }
 
-  const expected = exitCode(value, ci)
+  // A later 1.x release can add a setup code this one does not know, so only its exit code can say
+  // whether the code blocked the check. Exit 2 reads as a setup problem; any other exit code must
+  // match the reading where the code did not block, so an unknown code never hides a failure.
+  const unknownBlocked =
+    processExitCode === EXIT_SETUP && value.setup.some(issue => !Object.hasOwn(SETUP_CODES, issue.code))
 
-  if (processExitCode !== expected)
+  if (processExitCode !== exitCode(value, ci) && !unknownBlocked)
     return { status: 'invalid', message: 'The process exit code does not match the check report and CI mode.' }
 
   if (processExitCode === 2) return { status: 'setup', report: value, exitCode: 2 }

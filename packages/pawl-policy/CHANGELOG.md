@@ -1,5 +1,13 @@
 # @santi020k/pawl-policy
 
+## 1.1.0
+
+### Patch Changes
+
+- Name `@santi020k/pawl` as a peer dependency from the policy's own version up, within the major, so the package manager reports a pawl older than the policy. Install the two together. The policy's rules are unchanged.
+- Updated dependencies [`2e5fa2f`, `b983aee`, `2de6623`]:
+  - @santi020k/pawl@1.1.0
+
 ## 1.0.0
 
 ### Major Changes

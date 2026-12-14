@@ -1,5 +1,19 @@
 # @santi020k/pawl
 
+## 1.1.0
+
+### Minor Changes
+
+- Pawl now works with Biome 2.6.11, exactly. Run `pawl upgrade` to install it and sync the generated config; until then, `pawl check` stops with a setup problem and exit code 2, also on a Dependabot or Renovate branch that changes only pawl's version. See [Moving to 1.1](https://pawl.santi020k.com/guide/upgrade/#moving-to-11). Biome 2.6.11 writes a type alias on one line when it fits the line width, so `pawl check` can report formatting in code that Biome 2.6.10 had formatted until `pawl fix` runs. The standard does not change: the nursery rules Biome added are not part of the catalog.
+
+### Patch Changes
+
+- `pawl init` and `pawl migrate` now send a legacy `.eslintrc` through `npx @eslint/migrate-config` before `pawl migrate`, which reads flat config only; they used to suggest running `pawl migrate` on the `.eslintrc` itself, or installing ESLint 9, and migration then refused it. The "Left out" note for scoped parsers and globals names policy keys that exist, `detect` and an override's `globals`, in place of `technologies`.
+
+- `readCheckReport` accepts setup codes and engine names that a later 1.x release adds, instead of calling the report invalid. An unknown setup code is read through the process exit code: exit 2 is a setup problem, and any other exit code must still match the report, so an unknown code never turns a failed check into success. Setup codes and engine names must still look like `biome-missing` or `swift-format`.
+  
+  This does not break users: every report that 1.0.0 accepted reads the same. A `switch` on `setup[].code`, `findings[].engine` or `engines` should have a default branch for names this release does not list.
+
 ## 1.0.0
 
 ### Major Changes

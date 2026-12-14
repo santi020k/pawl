@@ -40,7 +40,7 @@ The files pawl generates, such as `biome.json`, `.oxlintrc.json` and `.pawl/rule
 
 ### The reports
 
-- The [JSON report](/reference/report/) of `--format json`, identified by `reportVersion: 1`. Fields can be added; none is removed or changes meaning. A release can add a setup code or an engine name, and `readCheckReport` accepts them from 1.0.1.
+- The [JSON report](/reference/report/) of `--format json`, identified by `reportVersion: 1`. Fields can be added; none is removed or changes meaning. A release can add a setup code or an engine name, and `readCheckReport` accepts them from 1.1.0.
 - `--format sarif` stays SARIF 2.1.0, and `--format github` stays GitHub Actions workflow commands.
 - `--format editor` keeps its one-line-per-finding shape, so the problem matchers of editors keep working.
 

@@ -42,7 +42,7 @@ The consumer must pass the same CI mode as the invocation: `--ci` or an enabled 
 
 `readCheckReport` returns `ok`, `findings` or `setup` with a typed `CheckReport`, or `invalid` with a diagnostic. `ok` means the process met its configured exit policy; it does not mean that the findings and setup arrays are empty. The parser validates the complete report and rejects contradictory baseline/completion state. It ignores additional fields within version 1 and refuses unknown versions.
 
-A later 1.x release can add setup codes and engine names. From Pawl 1.0.1, the parser accepts them. It cannot tell whether an unknown setup code blocked the check, so it relies on the exit code: exit `2` reads as `setup`, and any other exit code must match the report as if the code were advisory. An unknown code therefore never turns a failed check into success. Give code that switches on `setup[].code`, `findings[].engine` or `engines` a default branch. Pawl 1.0.0 refuses unknown setup codes and engine names, so update the reader together with Pawl.
+A later 1.x release can add setup codes and engine names. From Pawl 1.1.0, the parser accepts them. It cannot tell whether an unknown setup code blocked the check, so it relies on the exit code: exit `2` reads as `setup`, and any other exit code must match the report as if the code were advisory. An unknown code therefore never turns a failed check into success. Give code that switches on `setup[].code`, `findings[].engine` or `engines` a default branch. Pawl 1.0.0 refuses unknown setup codes and engine names, so update the reader together with Pawl.
 
 ## Version 1 fields
 

@@ -258,7 +258,7 @@ describe('a real project, with the real Biome', { timeout: 60_000 }, () => {
       'package.json'
     ])
     expect(plan.notes).toContain(
-      '.eslintrc.json is a legacy ESLint config, which pawl does not run. Run "pawl migrate" in place of "pawl init" to carry its rules into the policy, or remove ESLint and the file when you are ready.'
+      '.eslintrc.json is a legacy ESLint config, which pawl does not run. To carry its rules into the policy, convert it with "npx @eslint/migrate-config .eslintrc.json" and run "pawl migrate" in place of "pawl init", or remove ESLint and the file when you are ready.'
     )
 
     // Run by "pawl migrate", which has just carried the rules over, it does not send you back there.

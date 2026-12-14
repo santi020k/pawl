@@ -113,7 +113,7 @@ const loadEslint = async (root: string, { name: sourceName, legacy: legacyName }
 
   if (legacyName && !Legacy) {
     throw new Error(
-      `${legacyName} is a legacy config, and ESLint ${major} no longer reads those. Run "npx @eslint/migrate-config ${legacyName}" first, or migrate with ESLint 9 installed.`
+      `${legacyName} is a legacy config, and ESLint ${major} no longer reads those. Run "npx @eslint/migrate-config ${legacyName}" first, then "pawl migrate".`
     )
   }
 

@@ -446,7 +446,7 @@ export const readMigrationScopes = async (
 
   for (const [key, entries] of reading)
     leftOut.push(
-      `${entries.length} file-scoped ${entries.length === 1 ? 'entry' : 'entries'} set ${key} (${some([...new Set(entries)])}). Pawl sets parsers, globals and plugin settings from what it detects and its packs, so these were not carried. Set "runtime", "packs" or "technologies" in the policy if a folder needs something else.`
+      `${entries.length} file-scoped ${entries.length === 1 ? 'entry' : 'entries'} set ${key} (${some([...new Set(entries)])}). Pawl sets parsers, globals and plugin settings from what it detects and its packs, so these were not carried. Set "runtime", "packs" or "detect" in the policy, or "globals" in an override for that folder, if a folder needs something else.`
     )
 
   if (scopedFormatting.size > 0)

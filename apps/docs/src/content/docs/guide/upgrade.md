@@ -6,6 +6,17 @@ description: Move a repo to a new pawl release, match the tool versions it expec
 
 Read the release's notes in the [changelog](/changelog/) first. [Versioning and support](/reference/versioning/) describes the compatibility guarantees for 1.x. When upgrading from 0.x, review the migration notes for each intervening release.
 
+## Moving to 1.0
+
+**Widen the version range.** A caret range such as `^0.9.0` does not take 1.0. Install the new major explicitly, together with the policy if the repo extends it:
+
+```sh
+npm install -D @santi020k/pawl@^1
+npm install -D @santi020k/pawl@^1 @santi020k/pawl-policy@^1   # with the policy
+```
+
+**Sync after installing.** Pawl keeps a generated config that a newer release would write differently only when the config's record comes from a compatible release. A record written by 0.x does not cover 1.0, so `pawl check` reports such a config as stale, and with `--ci` the check fails with exit code 2. Run `pawl upgrade`, which syncs, and commit the result. An automated dependency update that only changes the version, such as one from Dependabot or Renovate, needs the same step on its branch.
+
 ## Moving to 0.9
 
 **Check layered policies before upgrading.** In 0.8, enabling `strict` in any layer kept strict mode on, and the smallest `maxWarnings` in the chain set the warning budget. In 0.9, Pawl reads `extends` from left to right, then applies the project config. The last layer that supplies each setting wins. A layer that omits a setting inherits its value.

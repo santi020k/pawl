@@ -49,9 +49,15 @@ export interface CheckOptions {
   root: string
   /** Opt in to the declared deterministic ESLint cache. Fix runs are always uncached. */
   eslintCache?: boolean
-  /** Only look at files changed against HEAD, plus untracked ones. Outside a git repository, every file. */
+  /**
+   * Only look at files changed against HEAD, plus untracked ones. Outside a git repository, every
+   * file. Ignored when `since` is given.
+   */
   changed?: boolean
-  /** Only look at files changed since the branch left this git ref, such as `origin/main`. */
+  /**
+   * Only look at files changed since the branch left this git ref, such as `origin/main`. It takes the
+   * place of `changed` when both are given; the CLI refuses `--since` with `--changed`.
+   */
   since?: string
   /**
    * Only look at these files and folders. Each is relative to the root, or absolute and inside it;

@@ -24,7 +24,7 @@ export default definePolicy({
 })
 ```
 
-Then run `pawl sync`. The policy shares its version with `@santi020k/pawl`, so upgrade the two together. It names that version as a peer dependency, so the package manager says so when the two drift apart. A repo can still change anything that is not locked. An attempt to loosen a locked rule is ignored, and `pawl check` and `pawl doctor` report it.
+Then run `pawl sync`. The policy shares its version with `@santi020k/pawl`, so upgrade the two together. It names `@santi020k/pawl` as a peer dependency from its own version up, within the same major, so the package manager says so when the installed pawl is older than the policy or on another major. A repo can still change anything that is not locked. An attempt to loosen a locked rule is ignored, and `pawl check` and `pawl doctor` report it.
 
 ## Your own policy
 

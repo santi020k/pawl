@@ -45,7 +45,7 @@ npx @santi020k/pawl migrate
 
 Then it runs `init`, so the tools are installed and the baseline is recorded unless `--no-baseline` is supplied. `--dry-run` shows the plan and changes nothing. `--keep-config` leaves the ESLint config file alone.
 
-Flat-config file scopes keep their order and apply to future files, including scopes imported from shared configs. Migration stops before writing when a scope cannot be preserved, such as local ignores, AND-pattern arrays or scoped formatting rules. The report lists the preserved scopes for review. See the [migration guide](https://pawl.santi020k.com/guide/migrate/) for the supported forms and limitations.
+Flat-config file scopes keep their order and apply to future files, including scopes imported from shared configs. What has no place in the policy, such as scoped parsers or formatting rules set for some files only, is left out and listed under "Left out" in `.pawl/migration.md` with what to do about it. Migration stops before writing only for what it cannot carry safely, such as AND-pattern arrays or scoped `linterOptions`. The report lists the preserved scopes for review. See the [migration guide](https://pawl.santi020k.com/guide/migrate/) for the supported forms and limitations.
 
 Convert a legacy `.eslintrc` with `npx @eslint/migrate-config <config-file>` first and review the flat config. Migration no longer flattens legacy configs from samples, which could lose inherited overrides.
 
@@ -188,7 +188,7 @@ Counts are per file and rule, not per line, so moving code around does not break
 
 ## Rules
 
-The standard has 202 rules, named with ESLint's names. They started from `@santi020k/eslint-config-basic`: every rule it set that Biome or Oxlint can enforce without a plugin is here, at the level it had.
+The standard has 207 rules, named with ESLint's names. They started from `@santi020k/eslint-config-basic`: every rule it set that Biome or Oxlint can enforce without a plugin is here, at the level it had.
 
 - Rules for React, Qwik, Vue, Svelte and Turborepo apply only where that technology is used.
 - For each technology a project uses, pawl also turns on the rules Biome itself recommends for it: React, Next.js, React Native, Qwik, Solid, Vue, Svelte, Astro, Tailwind CSS, TanStack Query, Drizzle, Playwright and Turborepo.
@@ -242,7 +242,7 @@ Biome is pinned to one exact version, because pawl reads a report format Biome m
 
 Biome also lints and formats CSS and GraphQL, sorts `package.json` fields in the usual order, and parses Tailwind's at-rules in projects that use Tailwind.
 
-Oxlint enforces 162 of the standard's 202 rules under their ESLint names. It refuses a config that names a rule it does not have, so pawl writes `.oxlintrc.json` in full and keeps it in step with `pawl sync`. Nine more need type information and run through `oxlint-tsgolint`, which `pawl init` adds to TypeScript projects. Pawl writes them where the project depends on it.
+Oxlint enforces 167 of the standard's 207 rules under their ESLint names. It refuses a config that names a rule it does not have, so pawl writes `.oxlintrc.json` in full and keeps it in step with `pawl sync`. Nine more need type information and run through `oxlint-tsgolint`, which `pawl init` adds to TypeScript projects. Pawl writes them where the project depends on it.
 
 ## Packs
 

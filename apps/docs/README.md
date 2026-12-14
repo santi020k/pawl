@@ -96,3 +96,7 @@ The hero illustration in `src/assets/index-wheel.svg` places the Index wheel on 
 - `biome.json` here turns on Biome's full HTML support, so the linter sees what `.astro` templates use. Without it, every import used only in a template is reported as unused.
 - The landing page stores the theme under Starlight's `starlight-theme` key, so a choice made on either side carries over.
 - Lumen 6 components use the Pawl palette and Geist fonts from `tokens.css`, which also styles inline links.
+
+## Biome scopes
+
+Pawl's own docs migration preserves the former file as `apps/docs/biome.before-root-scopes.json`. Biome 2.6.8 accepts `html.experimentalFullSupportEnabled` inside overrides but does not apply it there. The docs' original HTML support is therefore explicitly enabled at the top level of this repository's root config. All 12 existing HTML-family source files are Astro files in `apps/docs`; this preserves their parser behavior. This is a repository-specific choice, not a Pawl default or an automatic consumer migration. Other repositories must review their own parser boundaries. Roll back by restoring the preserved config and the prior Pawl version together; do not combine the old nested config with the new scope contract.

@@ -37,7 +37,7 @@ Commits follow Conventional Commits. `pnpm commit` opens [Commitprompt](https://
 
 ## Changesets
 
-Run `pnpm changeset` for any user-visible change to `@santi020k/pawl`. Choose patch, minor or major by semantic versioning and describe the effect for users. Changes that do not affect the package can use the `skip-changelog` label instead. The `Changeset` workflow checks this, and is the only one that runs again when a label changes.
+Run `pnpm changeset` for any user-visible change to `@santi020k/pawl` or `@santi020k/pawl-policy`. Choose patch, minor or major by semantic versioning and describe the effect for users. Changes that do not affect the package can use the `skip-changelog` label instead. The `Changeset` workflow checks this, and is the only one that runs again when a label changes.
 
 ## Pull requests
 

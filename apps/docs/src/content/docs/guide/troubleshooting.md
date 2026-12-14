@@ -211,7 +211,7 @@ Commit what it writes. In a monorepo, a package that starts using a new technolo
 
 ### ESLint cannot find a rule of the standard
 
-ESLint stops with `Could not find "no-unassigned-vars" in plugin "@"`, or the same for `preserve-caught-error`. The installed ESLint is older than the rules of the standard, which ESLint added in 9.27 and 9.35. Pawl 0.6 takes ESLint 9.35.0 or later, and `typescript-eslint` 8.15.0 or later. `pawl doctor` names each tool below its floor; `pawl upgrade` installs newer ones.
+ESLint stops with `Could not find "no-unassigned-vars" in plugin "@"`, or the same for `preserve-caught-error`. The installed ESLint is older than the rules of the standard, which ESLint added in 9.27 and 9.35. Since 0.6, pawl takes ESLint 9.35.0 or later, and `typescript-eslint` 8.15.0 or later. `pawl doctor` names each tool below its floor; `pawl upgrade` installs newer ones.
 
 ### The baseline allows more than it does on the base branch
 

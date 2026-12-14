@@ -102,7 +102,7 @@ Status on 2026-11-18, checked against eslint-config-basic 3.6, Biome 2.6.8 and E
 | ------------ | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
 | ESLint       | The engine                                                                       | A linter you can choose, and the host for every optional pack                                   |
 | Biome        | Compatibility only: turns off overlapping ESLint rules                           | The default linter and formatter when you leave the choice to pawl                              |
-| Oxlint       | Compatibility only: turns off overlapping ESLint rules                           | A linter you can choose. It enforces 162 of the 202 rules; ESLint can host the packs next to it |
+| Oxlint       | Compatibility only: turns off overlapping ESLint rules                           | A linter you can choose. It enforces 167 of the 207 rules; ESLint can host the packs next to it |
 | Prettier     | Compatibility only                                                               | A formatter you can choose                                                                      |
 | TypeScript 7 | TypeScript files cannot be linted: typescript-eslint 8.73 does not load under it | Works through Biome, which does not use the compiler                                            |
 
@@ -132,7 +132,7 @@ The old config set 260 rules itself. Rules it inherited from plugin presets are 
 - "By Oxlint or pawl itself" means Oxlint enforces it and Biome has no equivalent (16 rules), or a guard or a Markdown check of pawl's own does (17). Oxlint still marks one of the 16, `import/export`, as unstable, so it too is on only under strict.
 - Of the 73 not in pawl yet, 18 were left out on purpose.
 
-The rule-by-rule list is in [docs/rules-from-eslint-config-basic.md](docs/rules-from-eslint-config-basic.md). Pawl also has rules the old config did not set: the catalog holds 202.
+The rule-by-rule list is in [docs/rules-from-eslint-config-basic.md](docs/rules-from-eslint-config-basic.md). Pawl also has rules the old config did not set: the catalog holds 207.
 
 ### Frameworks
 
@@ -246,7 +246,7 @@ An optional pack runs through ESLint next to Biome, or with ESLint as the only l
 | `profile` (time budgets)         | Yes                      | Not planned                                                                                               |
 | `snapshot` and `diff`            | Yes                      | Not planned                                                                                               |
 | `config-types`                   | Yes                      | Not needed                                                                                                |
-| `migrate`                        | From its own v2          | From ESLint flat configs; stops when a scope cannot be preserved                                          |
+| `migrate`                        | From its own v2          | From ESLint flat configs; lists what it leaves out, stops only on what it cannot carry safely             |
 | Agent files                      | `generate-skill`         | `AGENTS.md` block, a skill, hooks for each edit and for when the agent stops, and a guard on the baseline |
 | Output for agents                | No                       | Yes, `--format agent`, the default when an agent runs pawl                                                |
 | ESLint MCP scaffold              | Yes                      | Not planned                                                                                               |

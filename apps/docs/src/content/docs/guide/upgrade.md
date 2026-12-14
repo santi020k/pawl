@@ -60,13 +60,13 @@ Locked rules keep their protected levels when strict mode changes. In CI, `--max
    To do it by hand instead, run `pawl doctor`. A release can move the Biome version pawl pins, or the range it takes for ESLint, Oxlint, Prettier or a pack's plugin. The doctor names each tool that does not match and the version to install:
 
    ```txt wrap
-   Problem: @biomejs/biome 2.5.0 is not a version pawl works with (2.6.10). Install @biomejs/biome@2.6.10.
+   Problem: @biomejs/biome 2.5.0 is not a version pawl works with (2.6.11). Install @biomejs/biome@2.6.11.
    ```
 
    Install Biome at that exact version:
 
    ```sh
-   npm install -D --save-exact @biomejs/biome@2.6.10
+   npm install -D --save-exact @biomejs/biome@2.6.11
    ```
 
 3. Run `pawl sync`. It rewrites the files pawl writes from the policy where the new release writes them differently: the root `biome.json`, the rules in `.pawl/rules/`, `.oxlintrc.json` and the Prettier config. ESLint reads the policy live, so it has nothing to sync. A stale config normally makes `pawl check --ci` exit with code 2. A compatible Pawl update can keep using generated Biome, Oxlint and Prettier configs, including existing Biome guard files, while their contents and inputs match the previous release’s record. Commit `.pawl/biome-overrides.json`, `.pawl/oxlint-globals.json` and `.pawl/prettier-generation.json` alongside the files they describe when Pawl creates them. Running `pawl sync` updates the generated files and their records.
@@ -77,7 +77,7 @@ Locked rules keep their protected levels when strict mode changes. In CI, `--max
 
 ## Keep Biome exact
 
-Pawl works with one exact Biome version, because it reads a report format Biome may change between releases. Keep that version exact in `package.json`, `2.6.10` rather than `^2.6.10`, so that installing without the lockfile cannot pick a Biome the installed pawl does not take. `npm install --save-exact`, `pnpm add --save-exact`, `yarn add --exact` and `bun add --exact` all write it that way.
+Pawl works with one exact Biome version, because it reads a report format Biome may change between releases. Keep that version exact in `package.json`, `2.6.11` rather than `^2.6.11`, so that installing without the lockfile cannot pick a Biome the installed pawl does not take. `npm install --save-exact`, `pnpm add --save-exact`, `yarn add --exact` and `bun add --exact` all write it that way.
 
 ## Which version a repo runs
 

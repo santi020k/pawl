@@ -7,18 +7,7 @@
 
 /** The colors of a run. `pass`, `fail` and `caution` are the badges of a check's summary. */
 export type Tone =
-  | 'prompt'
-  | 'command'
-  | 'path'
-  | 'error'
-  | 'warn'
-  | 'rule'
-  | 'muted'
-  | 'ok'
-  | 'plain'
-  | 'pass'
-  | 'fail'
-  | 'caution'
+  'prompt' | 'command' | 'path' | 'error' | 'warn' | 'rule' | 'muted' | 'ok' | 'plain' | 'pass' | 'fail' | 'caution'
 
 export type Segment = readonly [text: string, tone?: Tone]
 

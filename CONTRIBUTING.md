@@ -24,7 +24,7 @@ On macOS, Pawl uses SourceKit from the selected Command Line Tools when running 
 | OG           | Social-card generation, metadata and JSON-LD; `pnpm docs:build` generates the cards, and `pnpm --filter @santi020k/pawl-docs run audit` checks the built site. CI and deployment run the audit. |
 | Astro Doctor | `pnpm --filter @santi020k/pawl-docs run doctor`, also run in CI.                                                                                                                                |
 | Quality      | Git hooks and the repository-check task in `quality.yml`, plus the shared pnpm setup action in CI. `pnpm ok` remains the canonical gate.                                                        |
-| Commitprompt | `pnpm commit` and commit-message validation through the Quality hook.                                                                                                                           |
+| Commitprompt | `pnpm commit` writes the message; the `commit-msg` hook checks it with `quality commit check`, which follows the same rules.                                                                    |
 | Tilde        | Spell checking with `pnpm run lint:spell`, part of `pnpm ok` and the pre-commit hook. Accept a project word with `pnpm exec tilde ignore <word>`; existing `cspell:` comments keep working.     |
 | Dep Beacon   | Recommended in `.vscode/extensions.json` for dependency versions, pnpm catalogs and OSV findings in the editor.                                                                                 |
 
@@ -34,7 +34,7 @@ Pawl itself supplies this repository's lint policy, replacing ESLint Config Basi
 
 ## Commits
 
-Commits follow Conventional Commits. `pnpm commit` opens [Commitprompt](https://github.com/santi020k/commitprompt), and the `commit-msg` hook validates every message.
+Commits follow Conventional Commits. `pnpm commit` opens [Commitprompt](https://github.com/santi020k/commitprompt), and the `commit-msg` hook validates every message with `quality commit check`. Try the rules on a branch with `quality commit check --since origin/main`.
 
 ## Changesets
 

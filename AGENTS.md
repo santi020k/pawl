@@ -10,7 +10,7 @@ pnpm build && pnpm test   # tests run against the real Biome and ESLint
 pnpm typecheck
 pnpm check                # pawl checking its own code; must stay clean
 pnpm fix
-pnpm ok                   # the full gate: also cspell, knip and the generated-files check
+pnpm ok                   # the full gate: also Tilde, knip and the generated-files check
 pnpm changeset            # every user-visible change to @santi020k/pawl needs one
 ```
 

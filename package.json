@@ -17,7 +17,7 @@
     "fix": "pnpm --filter @santi020k/pawl run build && node packages/pawl/dist/cli.js fix",
     "hooks:install": "quality hooks install",
     "lint:knip": "knip",
-    "lint:spell": "cspell . --gitignore --cache --no-progress --show-suggestions",
+    "lint:spell": "tilde check --cache",
     "ok": "turbo run build typecheck test && pnpm run test:scripts && node packages/pawl/dist/cli.js check && pnpm run lint:spell && pnpm run lint:knip && pnpm run check:generated",
     "pre-commit": "pnpm run check && pnpm run lint:spell",
     "pre-push": "pnpm run ok",
@@ -33,7 +33,7 @@
     "@changesets/changelog-github": "catalog:",
     "@changesets/cli": "catalog:",
     "@santi020k/commitprompt": "catalog:",
-    "cspell": "catalog:",
+    "@santi020k/tilde": "catalog:",
     "knip": "catalog:",
     "turbo": "catalog:",
     "typescript": "catalog:"

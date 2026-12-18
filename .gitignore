@@ -8,5 +8,4 @@ coverage
 .env
 .env.*
 !.env.example
-.cspellcache
 .claude/worktrees/

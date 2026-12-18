@@ -15,7 +15,7 @@ tools:
     enabled: true
     check: false
     required: true
-  cspell:
+  tilde:
     enabled: true
     check: false
     required: true
@@ -41,7 +41,7 @@ hooks:
         pass_hook_args: true
   pre-commit:
     steps:
-      - name: Check with pawl and cspell
+      - name: Check with pawl and Tilde
         command: pnpm
         args: [run, pre-commit]
   pre-push:

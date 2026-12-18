@@ -15,9 +15,9 @@ catalog:
   "@santi020k/commitprompt": ^1.1.0
   "@santi020k/lumen-astro": ^6.1.0
   "@santi020k/og": ^1.2.2
+  "@santi020k/tilde": 1.1.0
   "@types/node": ^26.6.12
   astro: ^7.5.1
-  cspell: ^10.7.0
   eslint: ^10.17.0
   knip: ^6.55.0
   oxlint: 1.97.0
@@ -64,3 +64,9 @@ overrides:
   "minimatch@>=7.0.0 <11.0.10": "^11.0.10"
   # SVGO 4 and css-select 6 still request css-what 7.
   "css-what@>=7.0.0 <8.1.0": "^8.1.0"
+
+# First-party developer tools, released together with this repository's tooling updates. pnpm
+# otherwise holds every release back for a day.
+minimumReleaseAgeExclude:
+  - "@santi020k/tilde"
+  - "@santi020k/tilde-*"

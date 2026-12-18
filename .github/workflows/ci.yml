@@ -37,7 +37,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up pnpm workspace
-        uses: santi020k/quality/actions/setup-pnpm@b456ccc07a80cac227cc314be16c8309557ea8e6 # v2.1.0
+        uses: santi020k/quality/actions/setup-pnpm@c3a3c411e08ff7610af1a2b8974611afa66183a3 # v4.0.1
         with:
           node-version: ${{ matrix.node }}
           task-cache-path: .turbo/cache
@@ -78,6 +78,25 @@ jobs:
           pnpm run test:scripts
           node packages/pawl/dist/cli.js check
 
+      - name: Set up Quality
+        if: matrix.node == 22
+        uses: ./.github/actions/setup-quality
+
+      - name: Install actionlint
+        if: matrix.node == 22
+        run: |
+          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Lint the workflows
+        if: matrix.node == 22
+        run: quality check --only actionlint --format github
+
+      # Offline: fails on an outdated, incompatible or deprecated santi020k tool, or on missing setup.
+      - name: Check the santi020k tool stack
+        if: matrix.node == 22
+        run: quality stack check
+
       - name: Install the packed package like a consumer
         run: pnpm run check:packed-install
 
@@ -93,7 +112,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up pnpm workspace
-        uses: santi020k/quality/actions/setup-pnpm@b456ccc07a80cac227cc314be16c8309557ea8e6 # v2.1.0
+        uses: santi020k/quality/actions/setup-pnpm@c3a3c411e08ff7610af1a2b8974611afa66183a3 # v4.0.1
         with:
           node-version: 22
 

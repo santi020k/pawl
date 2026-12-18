@@ -24,25 +24,28 @@ jobs:
     permissions:
       pull-requests: read
     steps:
-      # The Quality pin and the setup action come from the base branch, so a pull request cannot
-      # change the check that reads its own title, and no code from it runs.
-      - name: Check out the base branch's Quality setup
+      # The commit rules come from the base branch, so a pull request cannot loosen the rules for
+      # its own title, and no code from it runs. .quality-version is left out: Quality refuses to
+      # run under another version than it names, and the base branch may pin an older one.
+      - name: Check out the base branch's commit rules
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
           persist-credentials: false
           sparse-checkout: |
-            /.quality-version
-            /.github/actions/setup-quality/
+            /.nvmrc
             /package.json
             /.commitlintrc*
           sparse-checkout-cone-mode: false
 
-      - name: Set up Quality
-        uses: ./.github/actions/setup-quality
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: .nvmrc
 
       # The squash commit takes the title, so it follows the same rules as `quality commit check`
-      # in the commit-msg hook.
+      # in the commit-msg hook. The newest published Quality 4 checks it, because this job builds
+      # nothing and every 4.x release has `commit check --message`.
       - name: Validate pull request title
         shell: bash
         env:
@@ -53,7 +56,7 @@ jobs:
             PR_TITLE=$(gh pr view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json title --jq .title)
           fi
           # `--message=` keeps a title that starts with "-" from being read as an option.
-          if ! quality commit check --message="$PR_TITLE"; then
+          if ! npm exec --yes --package @santi020k/quality@4 -- quality commit check --message="$PR_TITLE"; then
             echo "::error::Use a Conventional Commit title, for example: feat: add repository-aware checks"
             exit 1
           fi

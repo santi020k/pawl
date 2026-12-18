@@ -12,7 +12,7 @@ catalog:
   "@fontsource-variable/geist": ^5.3.1
   "@fontsource-variable/geist-mono": ^5.3.1
   "@santi020k/astro-doctor": ^1.7.0
-  "@santi020k/commitprompt": ^1.1.0
+  "@santi020k/commitprompt": ^2.0.0
   "@santi020k/lumen-astro": ^6.1.0
   "@santi020k/og": ^1.2.2
   "@santi020k/tilde": 1.1.0
@@ -70,3 +70,4 @@ overrides:
 minimumReleaseAgeExclude:
   - "@santi020k/tilde"
   - "@santi020k/tilde-*"
+  - "@santi020k/commitprompt"

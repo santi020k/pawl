@@ -1,19 +1,18 @@
 name: Deploy Docs
 
 on:
+  # Every main update runs the plan. `quality deploy` compares the docs with their last recorded
+  # deployment, so a commit that no docs input uses installs and builds nothing, and a change whose
+  # deployment failed stays pending until a run deploys it. Do not add path filters: the `deploy`
+  # section of quality.yml and the docs build inputs in apps/docs/turbo.json list what the site reads.
   push:
     branches: [main]
-    paths:
-      - "apps/docs/**"
-      # The rules page is generated from the library's rule catalog, and the changelog page reads the
-      # packages' changelogs and the pending changesets.
-      - "packages/pawl/**"
-      - "packages/pawl-policy/CHANGELOG.md"
-      - ".changeset/**"
-      - "pnpm-lock.yaml"
-      - "pnpm-workspace.yaml"
-      - ".github/workflows/deploy-docs.yml"
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Deploy even if the docs have not changed since their last deployment, for example after a release creates its tag or after rotating a secret.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -27,37 +26,64 @@ jobs:
   # changelog page reads, and then starts this workflow itself. Deploying on the push too would build
   # the site twice, the first time without the tag.
   plan:
+    if: github.ref == 'refs/heads/main'
     name: Plan the deploy
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      deployments: read
     outputs:
-      deploy: ${{ steps.plan.outputs.deploy }}
+      deploy: ${{ steps.plan.outputs.docs }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The last deployed commit can be many commits back. Quality reads older files with git.
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
 
       - name: Leave a new version to the release
-        id: plan
+        id: release
         env:
           EVENT_NAME: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
         run: |
-          deploy=true
+          wait=false
           # Only when everything is known: this push changed the version, and the version has no tag
-          # yet. Anything that cannot be read deploys, as before.
+          # yet. Anything that cannot be read goes on to the plan, as before.
           if [ "$EVENT_NAME" = "push" ]; then
             version=$(jq -r .version packages/pawl/package.json)
-            if git fetch --no-tags --quiet --depth=1 origin "$BEFORE" &&
-              manifest=$(git show "${BEFORE}:packages/pawl/package.json") &&
+            if manifest=$(git show "${BEFORE}:packages/pawl/package.json") &&
               previous=$(printf '%s' "$manifest" | jq -er .version) &&
               tags=$(git ls-remote origin "refs/tags/v${version}"); then
               if [ -n "$previous" ] && [ "$previous" != "$version" ] && [ -z "$tags" ]; then
-                deploy=false
+                wait=true
                 echo "::notice::This push brings v${version}, which has no tag yet. The Release workflow deploys the docs once it has created it."
               fi
             fi
           fi
-          echo "deploy=${deploy}" >> "$GITHUB_OUTPUT"
+          echo "wait=${wait}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Quality
+        if: steps.release.outputs.wait != 'true'
+        uses: ./.github/actions/setup-quality
+
+      # Writes docs=true when the docs changed since their last recorded deployment. The release is
+      # left pending, not recorded, so the run that the Release workflow starts still deploys it.
+      - name: Find what changed since the last deployment
+        id: plan
+        if: steps.release.outputs.wait != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          args=(deploy plan --target docs --github-output)
+          if [ "$FORCE" = true ]; then
+            args+=(--force)
+          fi
+          quality "${args[@]}"
 
   build-and-deploy:
     name: Build & Deploy to Cloudflare Pages
@@ -68,6 +94,10 @@ jobs:
     environment:
       name: docs-production
       url: https://pawl.santi020k.com
+    permissions:
+      contents: read
+      # Quality records each deployment, which the next plan compares with.
+      deployments: write
     steps:
       - name: Check Doppler deployment secrets
         env:
@@ -90,12 +120,18 @@ jobs:
         with:
           # Starlight reads each page's "Last updated" date from the Git history.
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up pnpm workspace
         uses: santi020k/quality/actions/setup-pnpm@c3a3c411e08ff7610af1a2b8974611afa66183a3 # v4.0.1
         with:
           node-version-file: .nvmrc
 
+      - name: Set up Quality
+        uses: ./.github/actions/setup-quality
+
+      # Built here, without the task cache: the changelog page dates each version by its tag, which
+      # no build input records.
       - name: Build docs
         run: pnpm --filter @santi020k/pawl-docs run build
 
@@ -116,13 +152,25 @@ jobs:
             pnpm exec wrangler pages project create pawl-docs --production-branch=main
           fi
 
-      - name: Deploy to Cloudflare Pages
-        working-directory: apps/docs
+      # Runs the steps of the `docs` target in quality.yml: writes release.json, deploys to
+      # Cloudflare Pages, checks that the public docs answer and serve this commit, and records the
+      # deployment for the next plan.
+      - name: Deploy to Cloudflare Pages and check the public docs
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: >-
-          pnpm exec wrangler pages deploy dist
-          --project-name=pawl-docs
-          --branch=main
-          --commit-hash=${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: quality deploy run --target docs --skip-build --force
+
+      # Inspects the social and search metadata of the live home page and the first pages of its
+      # sitemap. The deployment is already recorded, so a failure here reports the live site and does
+      # not hold the next deployment back.
+      - name: Inspect the live docs metadata
+        uses: santi020k/quality/actions/inspect-metadata@c3a3c411e08ff7610af1a2b8974611afa66183a3 # v4.0.1
+        with:
+          urls: https://pawl.santi020k.com/
+          sitemap: true
+          # The OG version that pnpm-workspace.yaml's catalog pins, on the Node.js already set up.
+          og-version: 2.0.1
+          node-version: ""
+          fail-on-warnings: true

@@ -109,3 +109,32 @@ release:
     # Refuses a version that raises a rule's level, or renames one, within its major line.
     - command: node
       args: [scripts/release.ts, standard]
+# .github/workflows/deploy-docs.yml deploys the docs when they changed since their last recorded
+# deployment. It builds the site itself, so Quality writes the revision, deploys and checks it.
+deploy:
+  # Tests never reach the site.
+  ignore:
+    - "**/*.test.ts"
+  targets:
+    docs:
+      package: "@santi020k/pawl-docs"
+      build: false
+      steps:
+        # Written at deploy time, so the live check proves this commit is served.
+        - name: Write the deployed revision
+          command: sh
+          args: [-c, 'printf ''{"revision":"%s"}\n'' "$QUALITY_DEPLOY_REVISION" > apps/docs/dist/release.json']
+        - name: Deploy to Cloudflare Pages
+          command: sh
+          args:
+            - -c
+            - >-
+              pnpm exec wrangler pages deploy dist --project-name=pawl-docs --branch=main
+              --commit-hash="$QUALITY_DEPLOY_REVISION"
+          working_directory: apps/docs
+      check:
+        urls:
+          - https://pawl.santi020k.com/
+          - https://pawl.santi020k.com/guide/getting-started/
+          - https://pawl.santi020k.com/changelog/
+        revision_url: https://pawl.santi020k.com/release.json

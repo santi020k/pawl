@@ -7,7 +7,7 @@
 //   node scripts/release.ts guard [base]   a branch that is not a release leaves the versions alone
 //   node scripts/release.ts plan           what the release workflow has to do, as step outputs
 //   node scripts/release.ts standard       the version about to be published keeps the standard's levels
-//   node scripts/release.ts verify         the published packages install and run
+//   node scripts/release.ts verify         the published packages carry provenance, install and run
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -63,6 +63,25 @@ export const npmStateFrom = (status: number | null, stdout: string, stderr: stri
   }
   if (/\bE404\b/.test(`${stderr}\n${stdout}`)) return 'unknown-package'
   throw new Error(`npm did not answer for version ${version}:\n${stderr.trim()}`)
+}
+
+/**
+ * What `npm view <name>@<version> dist.attestations --json` said, as a problem, or undefined when the
+ * version carries an SLSA provenance statement. Every published pawl version has one, and trusted
+ * publishing must keep it.
+ */
+export const provenanceProblem = (name: string, version: string, stdout: string): string | undefined => {
+  const attestations: unknown = stdout.trim() === '' ? undefined : JSON.parse(stdout)
+  const provenance =
+    typeof attestations === 'object' && attestations !== null && 'provenance' in attestations
+      ? attestations.provenance
+      : undefined
+  const predicate =
+    typeof provenance === 'object' && provenance !== null && 'predicateType' in provenance
+      ? provenance.predicateType
+      : undefined
+  if (typeof predicate === 'string' && predicate.startsWith('https://slsa.dev/provenance/')) return undefined
+  return `${name}@${version} was published without provenance.`
 }
 
 /** Every reason the tree is not a prepared release of one version. Empty when it is. */
@@ -257,6 +276,12 @@ const verify = async (): Promise<void> => {
       state = npmState(pkg)
     }
     if (state !== 'published') throw new Error(`${pkg.name}@${pkg.version} is not on npm.`)
+    const problem = provenanceProblem(
+      pkg.name,
+      pkg.version,
+      run('npm', ['view', `${pkg.name}@${pkg.version}`, 'dist.attestations', '--json'])
+    )
+    if (problem) throw new Error(problem)
   }
   const project = mkdtempSync(join(tmpdir(), 'pawl-published-'))
   try {

@@ -6,6 +6,7 @@ import {
   firstPublishProblem,
   type NpmState,
   npmStateFrom,
+  provenanceProblem,
   type ReleasePackage,
   releaseBranchVersion,
   type SourceInput,
@@ -79,6 +80,22 @@ describe('npmStateFrom', () => {
     assert.throws(() => npmStateFrom(1, '', 'npm error code ENOTFOUND', '1.2.0'), /ENOTFOUND/)
     assert.throws(() => npmStateFrom(null, '', '', '1.2.0'))
     assert.throws(() => npmStateFrom(0, '"1.2.0"', '', '1.2.0'), /did not list the versions/)
+  })
+})
+
+describe('provenanceProblem', () => {
+  it('accepts a version with an SLSA provenance statement', () => {
+    const attestations = JSON.stringify({
+      url: 'https://registry.npmjs.org/-/npm/v1/attestations/@santi020k%2fpawl@1.2.0',
+      provenance: { predicateType: 'https://slsa.dev/provenance/v1' }
+    })
+    assert.equal(provenanceProblem('@santi020k/pawl', '1.2.0', attestations), undefined)
+  })
+
+  it('refuses a version published without one', () => {
+    for (const stdout of ['', '{}', '{"url":"https://registry.npmjs.org/"}', '{"provenance":{}}']) {
+      assert.match(provenanceProblem('@santi020k/pawl', '1.2.0', stdout) ?? '', /without provenance/, stdout)
+    }
   })
 })
 

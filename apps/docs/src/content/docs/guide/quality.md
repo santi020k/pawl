@@ -22,7 +22,7 @@ The boundary is the job, not the programming language. Pawl can run supported na
 
 ## Run Pawl as part of the gate
 
-Run the check from the repository root. Install Pawl and its chosen tools in the repository first, then add a task. Quality 2.1, the current release, runs it as a pass/fail gate:
+Run the check from the repository root. Install Pawl and its chosen tools in the repository first, then add a task. Quality 3 and later read Pawl's JSON report with the `pawl-json` parser:
 
 ```yaml title="quality.yml"
 version: 1
@@ -30,27 +30,18 @@ tasks:
   pawl:
     name: Pawl lint and formatting
     command: pnpm
-    args: [exec, pawl, check, --ci]
-    parser: generic
+    args: [--silent, exec, pawl, check, --ci, --format, json]
+    parser: pawl-json
     required: true
 ```
 
 Quality's detection only hands off the engines, so add an explicit task that covers every workspace where you need Pawl.
 
-Quality 2.2, the next release, reads Pawl's JSON report with the `pawl-json` parser:
+With it, `quality check` runs Pawl alongside the other configured checks. Quality shows file findings and setup failures and honors Pawl's exit code, warning budget and baseline. Keep `--ci --format json` so a completed check emits one report with consistent exit semantics, and pnpm's `--silent` so nothing else reaches that report. A usage error, such as combining `--since` and `--changed`, exits with code 2 before the check starts. In that case stdout is empty. Treat the task as failed and show the diagnostic from stderr.
 
-```yaml title="quality.yml"
-version: 1
-tasks:
-  pawl:
-    name: Pawl lint and formatting
-    command: pnpm
-    args: [exec, pawl, check, --ci, --format, json]
-    parser: pawl-json
-    required: true
-```
+Quality 2.1 does not know the `pawl-json` parser. There, use `parser: generic` and `args: [exec, pawl, check, --ci]`, and Quality sees only whether the check passed.
 
-With it, `quality check` runs Pawl alongside the other configured checks. Quality shows file findings and setup failures and honors Pawl's exit code, warning budget and baseline. Keep `--ci --format json` so a completed check emits one report with consistent exit semantics. A usage error, such as combining `--since` and `--changed`, exits with code 2 before the check starts. In that case stdout is empty. Treat the task as failed and show the diagnostic from stderr.
+From Quality 4, Quality's JavaScript presets set Pawl up in place of the ESLint and Prettier configuration they used to generate: `quality preset update` adds `pawl.config.json` and this task. See [Upgrade to Quality 4](https://quality.santi020k.com/upgrading-to-quality-4/#move-javascript-presets-to-pawl).
 
 There is deliberately no file-extension filter here: Pawl may own native-language checks, Markdown and Docker checks as well as JavaScript. A JavaScript-only filter could skip that work during a changed-file run.
 

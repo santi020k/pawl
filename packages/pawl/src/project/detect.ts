@@ -510,6 +510,9 @@ const TEST_RUNNER_PACKAGES = ['vitest', 'jest']
  * file is no import either. Linear in the size of the file.
  */
 export const importsNodeTest = (source: string, file = ''): boolean =>
+  // The scan takes each specifier as the file spells it, so a file that never spells the module
+  // cannot import it. Most test files do not, and the scan is the slow part of detection.
+  source.includes('node:test') &&
   // The unbuilt check's own scan of module specifiers: a string, comment or template that holds a
   // node:test file, as a fixture does, is no import.
   fileImports(source, file).modules.some(({ specifier }) => specifier === 'node:test')

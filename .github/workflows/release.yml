@@ -1,9 +1,10 @@
 name: Release
 
 # A release is prepared on a release/v<version> branch and merged into main through a pull request.
-# This workflow then publishes the versions npm does not have yet, checks them and creates the
-# v<version> tag and GitHub release on the merged commit. It does nothing when main holds no new
-# version, and it is safe to run again after a failure.
+# This workflow then runs `quality release publish`, which publishes the versions npm does not have
+# yet, waits until npm serves them and creates the v<version> tag and GitHub release on the merged
+# commit, and checks the published packages. It does nothing when main holds no new version, and it
+# is safe to run again after a failure.
 on:
   push:
     branches: [main]
@@ -16,6 +17,8 @@ on:
       - "packages/pawl-policy/**"
       - "scripts/release.ts"
       - "scripts/standard-compatibility.ts"
+      - ".quality-version"
+      - "quality.yml"
       - "package.json"
       - "pnpm-lock.yaml"
       - "pnpm-workspace.yaml"
@@ -176,55 +179,31 @@ jobs:
         if: needs.prepare.outputs.publish == 'true' && needs.prepare.outputs.validated != 'true'
         run: pnpm run check:packed-install
 
-      - name: Publish to npm with provenance
-        if: needs.prepare.outputs.publish == 'true'
-        run: pnpm run release
+      - name: Set up Quality
+        uses: ./.github/actions/setup-quality
 
-      # Only a 404 means the release is missing; any other failure stops the run.
-      - name: Find the GitHub release
-        id: find
+      # Builds the packages, repeats the catalog-level comparison, publishes each version npm does not
+      # have yet with provenance through trusted publishing, waits until npm serves it, then creates
+      # the annotated v<version> tag and the GitHub release. It reads what exists first, so a run that
+      # is started again continues an interrupted release and changes nothing after a finished one.
+      - name: Publish, tag and create the GitHub release
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.prepare.outputs.version }}
+          NPM_CONFIG_PROVENANCE: "true"
         run: |
-          if FOUND=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/v${VERSION}" --jq .tag_name 2>&1); then
-            echo "released=true" >> "$GITHUB_OUTPUT"
-          elif grep -q "HTTP 404" <<< "$FOUND"; then
-            echo "released=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "::error::Could not look up the release v${VERSION}: ${FOUND}"
-            exit 1
-          fi
+          quality release publish --format json > "${RUNNER_TEMP}/publish.json"
+          echo "published=$(jq '.published' "${RUNNER_TEMP}/publish.json")" >> "$GITHUB_OUTPUT"
 
       - name: Verify the published packages
-        if: needs.prepare.outputs.publish == 'true' || steps.find.outputs.released == 'false'
+        if: steps.publish.outputs.published == 'true'
         run: node scripts/release.ts verify
-
-      - name: Create the tag and GitHub release
-        if: steps.find.outputs.released == 'false'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          TAG="v${VERSION}"
-          # A published tag never moves: refuse one that points at another commit. The last line is
-          # the commit of an annotated tag.
-          REFS=$(git ls-remote origin "refs/tags/${TAG}" "refs/tags/${TAG}^{}")
-          TAGGED=$(printf '%s\n' "$REFS" | tail -n 1 | cut -f1)
-          if [ -n "$TAGGED" ] && [ "$TAGGED" != "$GITHUB_SHA" ]; then
-            echo "::error::The tag ${TAG} points at ${TAGGED}, not at ${GITHUB_SHA}. Release a new version instead."
-            exit 1
-          fi
-          node scripts/release.ts notes "${RUNNER_TEMP}/release-notes.md"
-          PRERELEASE=""
-          case "$VERSION" in *-*) PRERELEASE="--prerelease" ;; esac
-          gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --notes-file "${RUNNER_TEMP}/release-notes.md" $PRERELEASE
 
       # The changelog page dates each version by its tag, which exists only now. deploy-docs.yml left
       # the push that brought this version to this run, so the site is built once, here. A run that is
       # started again deploys again: the first one may have created the release and then failed here.
       - name: Deploy the docs
-        if: steps.find.outputs.released == 'false' || github.run_attempt > 1
+        if: steps.publish.outputs.published == 'true' || github.run_attempt > 1
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run deploy-docs.yml --ref main

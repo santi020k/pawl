@@ -92,3 +92,20 @@ hooks:
       - name: Run the full gate
         command: pnpm
         args: [run, pre-push]
+# A release is prepared by hand on a release/v<version> branch with `quality release version`, and
+# merged into main through a pull request. .github/workflows/release.yml then runs
+# `quality release publish`, which publishes the versions npm does not have yet, waits until npm
+# serves them, and creates the v<version> tag and its GitHub Release.
+release:
+  repository: santi020k/pawl
+  workspace:
+    tag: v{version}
+  fixed:
+    - ["@santi020k/pawl", "@santi020k/pawl-policy"]
+  before_publish:
+    # Only the published packages: the root build also builds the docs site.
+    - command: pnpm
+      args: [exec, turbo, run, build, --filter=@santi020k/pawl, --filter=@santi020k/pawl-policy]
+    # Refuses a version that raises a rule's level, or renames one, within its major line.
+    - command: node
+      args: [scripts/release.ts, standard]

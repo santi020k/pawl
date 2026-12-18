@@ -1,9 +1,9 @@
 /**
  * Pawl's release history, for the changelog page. Read at build time from three places:
  *
- * - each package's CHANGELOG.md, which Changesets writes on a release branch;
+ * - each package's CHANGELOG.md, which `quality release version` writes on a release branch;
  * - the `v<version>` git tag that the release workflow creates once a version is on npm, for its date;
- * - the changesets in .changeset/ that are merged but not released yet.
+ * - the change files in .changeset/ that are merged but not released yet.
  *
  * Nothing here is written by hand, so the page follows the release process without a step of its own.
  */

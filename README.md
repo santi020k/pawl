@@ -58,7 +58,7 @@ pnpm fix
 pnpm ok           # everything above plus spelling, unused code, the docs site checks and generated files, as CI runs it
 pnpm hooks:install  # Git hooks from quality.yml (needs the Quality CLI)
 pnpm commit       # a Conventional Commit, through Commitprompt
-pnpm changeset    # record a user-visible change for the next release
+pnpm changeset    # record a user-visible change for the next release (quality release add)
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the release process and [SECURITY.md](SECURITY.md) to report a vulnerability.

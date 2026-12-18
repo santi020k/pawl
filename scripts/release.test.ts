@@ -8,9 +8,9 @@ import {
   npmStateFrom,
   type ReleasePackage,
   releaseBranchVersion,
-  releaseNotes,
   type SourceInput,
   sourceProblems,
+  unreleasedVersion,
   versionChanges
 } from './release.ts'
 
@@ -58,7 +58,7 @@ describe('changelogSection', () => {
     assert.equal(changelogSection('', '1.2.0'), undefined)
   })
 
-  it('is empty for a version Changesets bumped without a change of its own', () => {
+  it('is empty for a version bumped without a change of its own', () => {
     assert.equal(changelogSection('# pkg\n\n## 1.2.0\n\n## 1.1.0\n\n- A fix.\n', '1.2.0'), '')
   })
 })
@@ -122,7 +122,7 @@ describe('sourceProblems', () => {
     assert.match(sourceProblems(source({ packages: [pkg({ changelog: '' })] })).join('\n'), /no entry for 1\.2\.0/)
   })
 
-  it('refuses pending changesets', () => {
+  it('refuses pending change files', () => {
     assert.match(sourceProblems(source({ pendingChangesets: ['calm-dogs-run.md'] })).join('\n'), /calm-dogs-run\.md/)
   })
 
@@ -175,12 +175,20 @@ describe('firstPublishProblem', () => {
   })
 })
 
-describe('releaseNotes', () => {
-  it('joins each package entry under its own heading', () => {
-    const notes = releaseNotes([pkg(), pkg({ name: '@santi020k/pawl-policy', changelog: '' })])
+describe('unreleasedVersion', () => {
+  it('is the first version npm does not have', () => {
+    const policy = pkg({ name: '@santi020k/pawl-policy' })
+    assert.equal(unreleasedVersion([{ pkg: pkg(), state: 'unpublished' }]), '1.2.0')
     assert.equal(
-      notes,
-      '## @santi020k/pawl@1.2.0\n\n### Minor Changes\n\n- A new rule.\n\n## @santi020k/pawl-policy@1.2.0\n\nNo changes recorded.'
+      unreleasedVersion([
+        { pkg: pkg({ version: '1.1.0' }), state: 'published' },
+        { pkg: policy, state: 'unpublished' }
+      ]),
+      '1.2.0'
     )
+  })
+
+  it('is undefined once npm has every version', () => {
+    assert.equal(unreleasedVersion([{ pkg: pkg(), state: 'published' }]), undefined)
   })
 })

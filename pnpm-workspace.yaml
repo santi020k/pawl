@@ -7,8 +7,6 @@ catalog:
   "@astrojs/check": ^0.9.12
   "@astrojs/starlight": ^0.43.3
   "@biomejs/biome": 2.6.11
-  "@changesets/changelog-github": ^2.0.1
-  "@changesets/cli": ^3.2.0
   "@fontsource-variable/geist": ^5.3.1
   "@fontsource-variable/geist-mono": ^5.3.1
   "@santi020k/astro-doctor": ^2.0.0

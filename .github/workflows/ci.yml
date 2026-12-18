@@ -43,6 +43,10 @@ jobs:
           task-cache-path: .turbo/cache
           task-cache-key: node-${{ matrix.node }}
 
+      - name: Set up Quality
+        if: matrix.node == 22
+        uses: ./.github/actions/setup-quality
+
       # Versions, changelogs and the branch name must agree before a release merges.
       - name: Check the release branch
         if: >-
@@ -51,7 +55,9 @@ jobs:
           startsWith(github.head_ref, 'release/')
         env:
           HEAD_REF: ${{ github.head_ref }}
-        run: node scripts/release.ts check "$HEAD_REF"
+        run: |
+          node scripts/release.ts check "$HEAD_REF"
+          quality release check
 
       - name: Keep versions for release branches
         if: >-
@@ -77,10 +83,6 @@ jobs:
           pnpm exec turbo run build test --filter=@santi020k/pawl --filter=@santi020k/pawl-policy
           pnpm run test:scripts
           node packages/pawl/dist/cli.js check
-
-      - name: Set up Quality
-        if: matrix.node == 22
-        uses: ./.github/actions/setup-quality
 
       - name: Install actionlint
         if: matrix.node == 22

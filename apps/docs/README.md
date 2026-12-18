@@ -39,7 +39,7 @@ pnpm --filter @santi020k/pawl-docs run doctor      # Astro Doctor
 
 `/changelog/` shows every release, newest first, and nothing on it is written by hand. At build time, the `releases` collection reads:
 
-- `packages/*/CHANGELOG.md`, which Changesets writes on a release branch. Both packages share one version, so each release on the page has the notes of both.
+- `packages/*/CHANGELOG.md`, which `quality release version` writes on a release branch. Both packages share one version, so each release on the page has the notes of both.
 - The `v<version>` tags, for each release's date. A version without a tag is shown as not on npm yet. The release workflow creates the tag after publishing, then starts the docs deploy, so the page shows the release within minutes of it.
 - The changesets in `.changeset/`, as "Next release" at the top, when there are any.
 

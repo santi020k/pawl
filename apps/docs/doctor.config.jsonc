@@ -1,0 +1,10 @@
+{
+  "overrides": [
+    {
+      // The release notes are HTML rendered at build time from this repository's own changelogs and
+      // change files, never from user input.
+      "files": ["src/components/Releases.astro"],
+      "rules": { "astro-doctor/no-set-html": "off" }
+    }
+  ]
+}

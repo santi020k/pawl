@@ -7,7 +7,7 @@
     "audit": "santi-og audit",
     "build": "santi-og generate && astro build",
     "dev": "astro dev",
-    "doctor": "astro-doctor",
+    "doctor": "astro-doctor --require-files --no-telemetry --fail-on warning",
     "og": "santi-og generate",
     "preview": "astro preview",
     "test": "node --test \"src/**/*.test.ts\"",

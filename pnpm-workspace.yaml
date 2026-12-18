@@ -11,10 +11,10 @@ catalog:
   "@changesets/cli": ^3.2.0
   "@fontsource-variable/geist": ^5.3.1
   "@fontsource-variable/geist-mono": ^5.3.1
-  "@santi020k/astro-doctor": ^1.7.0
+  "@santi020k/astro-doctor": ^2.0.0
   "@santi020k/commitprompt": ^2.0.0
   "@santi020k/lumen-astro": ^6.1.0
-  "@santi020k/og": ^1.2.2
+  "@santi020k/og": ^2.0.1
   "@santi020k/tilde": 1.1.0
   "@types/node": ^26.6.12
   astro: ^7.5.1
@@ -56,11 +56,9 @@ allowBuilds:
 # Patched versions of dev-only dependencies that upstream still pins to vulnerable ones. Drop each
 # override once the package that pulls it in moves past it.
 overrides:
-  # satori 0.36.0, through @santi020k/og: GHSA-px8p-9vwx-vf98
+  # satori 0.66.0, through @santi020k/og 2: GHSA-px8p-9vwx-vf98
   "fflate@<0.7.5": "^0.7.5"
-  # @santi020k/astro-doctor 1.7.0: GHSA-3g3m-2fjr-6pw4
-  "glob@>=9.0.0 <14.0.2": "^14.0.2"
-  # eslint 10.12.0, pinned by @santi020k/astro-doctor 1.7.0 (eslint 10.15 already uses minimatch 11): GHSA-g3hv-75wg-m249
+  # eslint 10.12.0, pinned by @santi020k/astro-doctor 2.0.0 (eslint 10.15 already uses minimatch 11): GHSA-g3hv-75wg-m249
   "minimatch@>=7.0.0 <11.0.10": "^11.0.10"
   # SVGO 4 and css-select 6 still request css-what 7.
   "css-what@>=7.0.0 <8.1.0": "^8.1.0"
@@ -68,6 +66,8 @@ overrides:
 # First-party developer tools, released together with this repository's tooling updates. pnpm
 # otherwise holds every release back for a day.
 minimumReleaseAgeExclude:
+  - "@santi020k/astro-doctor"
+  - "@santi020k/og"
   - "@santi020k/tilde"
   - "@santi020k/tilde-*"
   - "@santi020k/commitprompt"

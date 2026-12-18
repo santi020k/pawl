@@ -62,7 +62,8 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: node scripts/release.ts guard "origin/${BASE_REF}"
 
-      # Build, typecheck, test, pawl on its own code, spelling, unused code, generated files.
+      # Build, typecheck, test, pawl on its own code, spelling, unused code, Astro Doctor, the OG audit
+      # of the built site and the generated files.
       - name: Validate repository
         if: matrix.node == 22
         run: pnpm ok
@@ -76,15 +77,6 @@ jobs:
           pnpm exec turbo run build test --filter=@santi020k/pawl --filter=@santi020k/pawl-policy
           pnpm run test:scripts
           node packages/pawl/dist/cli.js check
-
-      - name: Diagnose the docs site with Astro Doctor
-        if: matrix.node == 22
-        run: pnpm --filter @santi020k/pawl-docs run doctor
-
-      # Reads the site that `pnpm ok` built: meta tags, social cards, JSON-LD, sitemap and robots.txt.
-      - name: Audit the docs site's SEO and social metadata
-        if: matrix.node == 22
-        run: pnpm --filter @santi020k/pawl-docs run audit
 
       - name: Install the packed package like a consumer
         run: pnpm run check:packed-install

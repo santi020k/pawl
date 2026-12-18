@@ -1,0 +1,4 @@
+# GitHub's standard Xcode 27 image postdates actionlint's built-in runner list.
+self-hosted-runner:
+  labels:
+    - xcode-27

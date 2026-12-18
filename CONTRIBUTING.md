@@ -23,7 +23,7 @@ On macOS, Pawl uses SourceKit from the selected Command Line Tools when running 
 | Lumen UI     | Landing-page components and semantic tokens in `apps/docs`.                                                                                                                                     |
 | OG           | Social-card generation, metadata and JSON-LD; `pnpm docs:build` generates the cards, and `pnpm --filter @santi020k/pawl-docs run audit` checks the built site. CI and deployment run the audit. |
 | Astro Doctor | `pnpm --filter @santi020k/pawl-docs run doctor`, also run in CI.                                                                                                                                |
-| Quality      | Git hooks and the repository-check task in `quality.yml`, plus the shared pnpm setup action in CI. `pnpm ok` remains the canonical gate.                                                        |
+| Quality      | Git hooks, and `quality check`, which runs the checks of `pnpm ok` as separate tasks in `quality.yml`. `pnpm ok` remains the canonical gate.                                                    |
 | Commitprompt | `pnpm commit` writes the message; the `commit-msg` hook checks it with `quality commit check`, which follows the same rules.                                                                    |
 | Tilde        | Spell checking with `pnpm run lint:spell`, part of `pnpm ok` and the pre-commit hook. Accept a project word with `pnpm exec tilde ignore <word>`; existing `cspell:` comments keep working.     |
 | Dep Beacon   | Recommended in `.vscode/extensions.json` for dependency versions, pnpm catalogs and OSV findings in the editor.                                                                                 |

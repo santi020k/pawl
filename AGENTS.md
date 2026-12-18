@@ -10,11 +10,11 @@ pnpm build && pnpm test   # tests run against the real Biome and ESLint
 pnpm typecheck
 pnpm check                # pawl checking its own code; must stay clean
 pnpm fix
-pnpm ok                   # the full gate: also Tilde, knip and the generated-files check
+pnpm ok                   # the full gate: also Tilde, knip, Astro Doctor, the OG audit and the generated-files check
 pnpm changeset            # every user-visible change to @santi020k/pawl needs one
 ```
 
-Quality (`quality.yml`) runs `pnpm ok` as the repository check and owns the Git hooks. `.quality-version` pins Quality 4, and the hooks refuse to run under another version. Quality treats this repo as managed by pawl, so it leaves the engines to pawl; its Biome adapter is enabled only for `quality format` and `quality fix`. Keep `pnpm ok` the canonical gate. `pnpm commit` writes commit messages with Commitprompt, and the `commit-msg` hook checks them with `quality commit check`.
+Quality (`quality.yml`) runs the same checks as `pnpm ok` as separate tasks, reading pawl's own JSON report, and owns the Git hooks. `.quality-version` pins Quality 4, and the hooks refuse to run under another version. Quality treats this repo as managed by pawl, so it leaves the engines to pawl; its Biome adapter is enabled only for `quality format` and `quality fix`. Keep `pnpm ok` the canonical gate. `pnpm commit` writes commit messages with Commitprompt, and the `commit-msg` hook checks them with `quality commit check`.
 
 ## Layout
 

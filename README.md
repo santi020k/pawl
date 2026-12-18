@@ -55,7 +55,7 @@ pnpm test         # unit and end-to-end tests, against the real Biome and ESLint
 pnpm typecheck
 pnpm check        # pawl checking its own code
 pnpm fix
-pnpm ok           # everything above plus spelling, unused code and generated files, as CI runs it
+pnpm ok           # everything above plus spelling, unused code, the docs site checks and generated files, as CI runs it
 pnpm hooks:install  # Git hooks from quality.yml (needs the Quality CLI)
 pnpm commit       # a Conventional Commit, through Commitprompt
 pnpm changeset    # record a user-visible change for the next release

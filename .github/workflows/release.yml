@@ -189,7 +189,7 @@ jobs:
         run: |
           if FOUND=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/v${VERSION}" --jq .tag_name 2>&1); then
             echo "released=true" >> "$GITHUB_OUTPUT"
-          elif printf '%s' "$FOUND" | grep -q "HTTP 404"; then
+          elif grep -q "HTTP 404" <<< "$FOUND"; then
             echo "released=false" >> "$GITHUB_OUTPUT"
           else
             echo "::error::Could not look up the release v${VERSION}: ${FOUND}"

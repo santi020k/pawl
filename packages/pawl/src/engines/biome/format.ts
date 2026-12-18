@@ -1,14 +1,12 @@
 import { spawn } from 'node:child_process'
-import { createRequire } from 'node:module'
 import { availableParallelism } from 'node:os'
 import { dirname, extname, relative, resolve } from 'node:path'
 import { findProjectRoot } from '../../policy/load.ts'
 import { toPosix } from '../../utils/fs.ts'
-import { isRecord } from '../../utils/json.ts'
 import { resolveBin } from '../engine.ts'
 import { BIOME_VERSION } from './config.ts'
 import { BIOME_EXTENSIONS, FORMATTER_OFF_BY_DEFAULT } from './files.ts'
-import { BIOME_BIN, biomeVersion } from './run.ts'
+import { BIOME_BIN, type BiomeProgram, biomeProgram, biomeVersion } from './run.ts'
 
 /** One file to format: where it goes, which picks its language and the config's rules for it, and its text. */
 export interface FormatFileInput {
@@ -27,30 +25,14 @@ export interface FormatFileOptions {
   concurrency?: number
 }
 
-/** A program and the arguments that come before Biome's own. */
-interface BiomeCommand {
-  file: string
-  args: string[]
-}
-
-/** True on Linux with musl instead of glibc, where Biome ships a separate binary. */
-const isMusl = (): boolean => {
-  if (process.platform !== 'linux') return false
-
-  const report: unknown = process.report.getReport()
-  const header = isRecord(report) ? report.header : undefined
-
-  return !(isRecord(header) && typeof header.glibcVersionRuntime === 'string')
-}
-
 /** The projects already warned about their Biome version, once per process. */
 const warned = new Set<string>()
 
 /**
  * The native Biome binary beside the package the project would run, which saves starting Node for
- * every file, or Biome's own Node launcher where there is no such binary.
+ * every file, or Biome's own Node launcher where there is no such binary (see `biomeProgram`).
  */
-const biomeCommand = (root: string): BiomeCommand => {
+const biomeCommand = (root: string): BiomeProgram => {
   const launcher = resolveBin(root, BIOME_BIN)
   const installed = biomeVersion(root)
 
@@ -69,13 +51,7 @@ const biomeCommand = (root: string): BiomeCommand => {
     )
   }
 
-  const native = `@biomejs/cli-${process.platform}-${process.arch}${isMusl() ? '-musl' : ''}/biome${process.platform === 'win32' ? '.exe' : ''}`
-
-  try {
-    return { file: createRequire(launcher).resolve(native), args: [] }
-  } catch {
-    return { file: process.execPath, args: [launcher] }
-  }
+  return biomeProgram(launcher)
 }
 
 /** Biome's report, shortened to what says why it could not format. */
@@ -88,12 +64,12 @@ const reason = (output: string): string => {
 /** What Biome says when the project's config switches off the formatter for a file's language. */
 const FORMATTER_DISABLED = 'formatter is currently disabled'
 
-const runFormat = (command: BiomeCommand, root: string, path: string, content: string): Promise<string> =>
+const runFormat = (command: BiomeProgram, root: string, path: string, content: string): Promise<string> =>
   new Promise((resolvePromise, reject) => {
     const failed = (detail: string): Error => new Error(`Biome could not format ${path}:\n${reason(detail)}`.trim())
     const child = spawn(command.file, [...command.args, 'format', '--colors=off', `--stdin-file-path=${path}`], {
       cwd: root,
-      env: { ...process.env, FORCE_COLOR: '0', NO_COLOR: '1' },
+      env: { ...process.env, ...command.env, FORCE_COLOR: '0', NO_COLOR: '1' },
       stdio: ['pipe', 'pipe', 'pipe']
     })
     const stdout: Buffer[] = []
@@ -157,7 +133,7 @@ export const formatFiles = async (
   if (pending.length === 0) return formatted
 
   // Every project's Biome is found before any file is formatted, so a missing one fails at once.
-  const commands = new Map<string, BiomeCommand>()
+  const commands = new Map<string, BiomeProgram>()
 
   for (const { root } of pending) {
     if (!commands.has(root)) commands.set(root, biomeCommand(root))

@@ -135,6 +135,17 @@ describe('the scan', () => {
     ])
   })
 
+  it('finds the one line that hides something in a file of plain ASCII text', () => {
+    const lines = Array.from({ length: 50 }, (_, index) => `export const line${index} = ${index}`)
+
+    lines[36] = `export const role = 'user\u2066'`
+
+    const root = project({ 'src/plain.ts': `${lines.join('\n')}\n`, 'src/ascii.ts': 'export const a = 1\n' })
+
+    expect(rules(root)).toEqual(['src/plain.ts:37:26'])
+    expect(findHidden('only ASCII here, tabs\tand all')).toBeUndefined()
+  })
+
   it('says what is hidden and what to do, at error level', () => {
     const root = project({ 'AGENTS.md': `Be careful.${tags('rm -rf /')}\n` })
     const [finding] = runScan(hiddenScan, { root, policy })

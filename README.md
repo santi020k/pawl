@@ -55,10 +55,10 @@ pnpm test         # unit and end-to-end tests, against the real Biome and ESLint
 pnpm typecheck
 pnpm check        # pawl checking its own code
 pnpm fix
-pnpm ok           # everything above plus spelling, unused code and generated files, as CI runs it
+pnpm ok           # everything above plus spelling, unused code, the docs site checks and generated files, as CI runs it
 pnpm hooks:install  # Git hooks from quality.yml (needs the Quality CLI)
 pnpm commit       # a Conventional Commit, through Commitprompt
-pnpm changeset    # record a user-visible change for the next release
+pnpm changeset    # record a user-visible change for the next release (quality release add)
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the release process and [SECURITY.md](SECURITY.md) to report a vulnerability.
@@ -74,7 +74,7 @@ Requires Node 22.18 or later.
 
 ## Design decisions
 
-- **TypeScript, zero dependencies.** Every engine, formatter and plugin is an optional peer that the project installs.
+- **TypeScript, zero dependencies.** Every engine and formatter is an optional peer that the project installs. The ESLint plugins come in one package, `@santi020k/pawl-eslint`, which `@santi020k/pawl-policy` brings with it.
 - **Biome by default, not by force.** It lints and formats in one binary, so it is what auto picks. ESLint and Prettier are equal choices.
 - **ESLint's rule names are the vocabulary.** `biome:group/name` reaches a Biome-only rule; any other unknown name is passed to ESLint.
 - **Thin config files.** A project's `biome.json` extends `@santi020k/pawl/biome` and holds only what its policy changes.
@@ -102,7 +102,7 @@ Status on 2026-11-18, checked against eslint-config-basic 3.6, Biome 2.6.8 and E
 | ------------ | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
 | ESLint       | The engine                                                                       | A linter you can choose, and the host for every optional pack                                   |
 | Biome        | Compatibility only: turns off overlapping ESLint rules                           | The default linter and formatter when you leave the choice to pawl                              |
-| Oxlint       | Compatibility only: turns off overlapping ESLint rules                           | A linter you can choose. It enforces 162 of the 202 rules; ESLint can host the packs next to it |
+| Oxlint       | Compatibility only: turns off overlapping ESLint rules                           | A linter you can choose. It enforces 167 of the 207 rules; ESLint can host the packs next to it |
 | Prettier     | Compatibility only                                                               | A formatter you can choose                                                                      |
 | TypeScript 7 | TypeScript files cannot be linted: typescript-eslint 8.73 does not load under it | Works through Biome, which does not use the compiler                                            |
 
@@ -132,7 +132,7 @@ The old config set 260 rules itself. Rules it inherited from plugin presets are 
 - "By Oxlint or pawl itself" means Oxlint enforces it and Biome has no equivalent (16 rules), or a guard or a Markdown check of pawl's own does (17). Oxlint still marks one of the 16, `import/export`, as unstable, so it too is on only under strict.
 - Of the 73 not in pawl yet, 18 were left out on purpose.
 
-The rule-by-rule list is in [docs/rules-from-eslint-config-basic.md](docs/rules-from-eslint-config-basic.md). Pawl also has rules the old config did not set: the catalog holds 202.
+The rule-by-rule list is in [docs/rules-from-eslint-config-basic.md](docs/rules-from-eslint-config-basic.md). Pawl also has rules the old config did not set: the catalog holds 207.
 
 ### Frameworks
 
@@ -246,7 +246,7 @@ An optional pack runs through ESLint next to Biome, or with ESLint as the only l
 | `profile` (time budgets)         | Yes                      | Not planned                                                                                               |
 | `snapshot` and `diff`            | Yes                      | Not planned                                                                                               |
 | `config-types`                   | Yes                      | Not needed                                                                                                |
-| `migrate`                        | From its own v2          | From ESLint flat configs; stops when a scope cannot be preserved                                          |
+| `migrate`                        | From its own v2          | From ESLint flat configs; lists what it leaves out, stops only on what it cannot carry safely             |
 | Agent files                      | `generate-skill`         | `AGENTS.md` block, a skill, hooks for each edit and for when the agent stops, and a guard on the baseline |
 | Output for agents                | No                       | Yes, `--format agent`, the default when an agent runs pawl                                                |
 | ESLint MCP scaffold              | Yes                      | Not planned                                                                                               |

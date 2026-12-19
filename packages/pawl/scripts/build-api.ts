@@ -1,8 +1,9 @@
 /**
  * Writes api.md, the public surface of @santi020k/pawl: every name src/index.ts exports, with its
- * declaration from the built .d.ts files, and the declarations those refer to. A change to the API
- * shows up as a diff of this file in review, and `pnpm run check:generated` fails when the file is
- * out of date. Comments are left out, so only a change of shape changes the file.
+ * declaration from the built .d.ts files. A change to the API shows up as a diff of this file in
+ * review, and `pnpm run check:generated` fails when the file is out of date. Comments are left out,
+ * so only a change of shape changes the file. It fails when a public signature refers to a
+ * declaration src/index.ts does not export, because a user of the package could not name it.
  * The names src/internal.ts exports are listed without their declarations: semantic versioning
  * does not cover them, but moving a name between the two entries still shows in review.
  * Run after the build with: pnpm run api
@@ -161,7 +162,7 @@ const internalExports = entryExports(INTERNAL)
 const both = internalExports.filter(entry => publicNames.has(entry.name)).map(entry => entry.name)
 
 if (both.length > 0) throw new Error(`Exported from both entries: ${both.join(', ')}`)
-const referenced = new Map<string, { file: string; text: string }>()
+const referenced = new Set<string>()
 
 /** The declarations a statement refers to that the package does not export by name. */
 const follow = (file: string, text: string): void => {
@@ -172,10 +173,13 @@ const follow = (file: string, text: string): void => {
 
     const found = find(file, word)
 
-    if (found === undefined || referenced.has(`${located(found.file)}#${word}`)) continue
-    if (found.file === file && found.text === text) continue
+    if (found === undefined || (found.file === file && found.text === text)) continue
 
-    referenced.set(`${located(found.file)}#${word}`, { file: found.file, text: found.text.replace(/^export\s+/, '') })
+    const where = `${word} (src/${located(found.file)})`
+
+    if (referenced.has(where)) continue
+
+    referenced.add(where)
     follow(found.file, found.text)
   }
 }
@@ -193,13 +197,10 @@ for (const entry of [...exported].sort((a, b) => a.name.localeCompare(b.name))) 
   follow(found.file, found.text)
 }
 
-const internal = [...referenced.entries()]
-  .sort(([a], [b]) => a.localeCompare(b))
-  .map(([key, { text }]) => {
-    const [file, name] = key.split('#')
-
-    return `### \`${name}\`\n\nFrom \`src/${file}\`.\n\n\`\`\`ts\n${text}\n\`\`\``
-  })
+if (referenced.size > 0)
+  throw new Error(
+    `Public signatures refer to declarations that src/index.ts does not export, so users cannot name them. Export each one, or keep it out of the public signatures:\n${[...referenced].sort().join('\n')}`
+  )
 
 const internalByFile = new Map<string, string[]>()
 
@@ -226,16 +227,6 @@ const document = [
   '',
   sections.join('\n\n'),
   '',
-  ...(internal.length > 0
-    ? [
-        '## Types the exports refer to',
-        '',
-        'These declarations appear in public signatures. Changes to them also affect consumers.',
-        '',
-        internal.join('\n\n'),
-        ''
-      ]
-    : []),
   '## `@santi020k/pawl/internal`',
   '',
   `${internalExports.length} exports that semantic versioning does not cover: any release may change them. Only their names are listed, so moving a name to or from \`@santi020k/pawl\` shows here.`,
@@ -245,6 +236,4 @@ const document = [
 ].join('\n')
 
 writeFileSync(join(PACKAGE, 'api.md'), document)
-process.stdout.write(
-  `Wrote api.md: ${exported.length} exports, ${referenced.size} referenced types, ${internalExports.length} internal exports\n`
-)
+process.stdout.write(`Wrote api.md: ${exported.length} exports, ${internalExports.length} internal exports\n`)

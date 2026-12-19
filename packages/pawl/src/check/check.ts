@@ -36,6 +36,7 @@ import {
   newSuppressions,
   parseBaseline,
   readBaseline,
+  type Suppression,
   scanSuppressions,
   unreadableBaseline,
   writeBaseline
@@ -43,15 +44,21 @@ import {
 import { ACCEPT_TRAILER, accepts, BASELINE_GROWTH, baselineGrowth, growthFinding } from './baseline-growth.ts'
 import { engineTitle } from './output.ts'
 import { type CheckResult, isBlocked } from './result.ts'
-import { scanTests, testCounts, weakerTests } from './tests.ts'
+import { scanTests, type TestFile, testCounts, weakerTests } from './tests.ts'
 
 export interface CheckOptions {
   root: string
   /** Opt in to the declared deterministic ESLint cache. Fix runs are always uncached. */
   eslintCache?: boolean
-  /** Only look at files changed against HEAD, plus untracked ones. Outside a git repository, every file. */
+  /**
+   * Only look at files changed against HEAD, plus untracked ones. Outside a git repository, every
+   * file. Ignored when `since` is given.
+   */
   changed?: boolean
-  /** Only look at files changed since the branch left this git ref, such as `origin/main`. */
+  /**
+   * Only look at files changed since the branch left this git ref, such as `origin/main`. It takes the
+   * place of `changed` when both are given; the CLI refuses `--since` with `--changed`.
+   */
   since?: string
   /**
    * Only look at these files and folders. Each is relative to the root, or absolute and inside it;
@@ -118,6 +125,27 @@ const outdated = (engine: Engine, root: string): SetupIssue | undefined => {
     code: 'engine-failed',
     message: `${engineTitle(engine.name)} did not run: ${engine.packageName} ${installed} is installed, older than the versions this pawl works with (${engine.range}).`,
     fix: 'Run "pawl upgrade" to install a version pawl works with.'
+  }
+}
+
+/** What pawl reads in the files itself: the findings of its own scans, the comments that switch checks off, and the tests. */
+interface OwnReading {
+  findings: Finding[]
+  suppressions: Suppression[]
+  tests: TestFile[]
+}
+
+/**
+ * Do pawl's own work while the engines run. When the work throws, the error waits for the engines
+ * to end, so none of them is left running with no one to hear how it ended.
+ */
+const whileRunning = async <T>(running: Promise<unknown>, work: () => T): Promise<T> => {
+  try {
+    return work()
+  } catch (error) {
+    await running.catch(() => undefined)
+
+    throw error
   }
 }
 
@@ -349,10 +377,18 @@ export const check = async (options: CheckOptions): Promise<CheckResult> => {
         )
       : undefined
 
+  // Pawl's own reading of the files, which needs nothing the engines report.
+  const ownFindings = (): Finding[] => runScans({ root, policy, ignores: detection.ignores, ...own })
+  const ownMarks = (): Omit<OwnReading, 'findings'> => {
+    const files = scoped ? scoped.files : repoFiles()
+
+    return { suppressions: scanSuppressions(root, ignored, files), tests: scanTests(root, ignored, files) }
+  }
+
   // A check only reads, so its engines run at the same time. A fix writes files that the next
   // engine reads, so there each engine waits for the one before it. Either way the outcomes are
   // taken in the order of the registry, so the report does not depend on which engine ends first.
-  const outcomes = await mapAsync(
+  const running = mapAsync(
     active,
     async (engine): Promise<EngineOutcome> => {
       const installed = engine.installed(root)
@@ -376,6 +412,11 @@ export const check = async (options: CheckOptions): Promise<CheckResult> => {
     },
     { together: !run.write }
   )
+  // A check reads the files itself while the engines run, since nothing writes them. A fix waits:
+  // pawl reads what the engines, and then the tools of other languages, wrote.
+  const early: OwnReading | undefined =
+    run.write || idle ? undefined : await whileRunning(running, () => ({ findings: ownFindings(), ...ownMarks() }))
+  const outcomes = await running
 
   for (const outcome of outcomes) {
     findings.push(...outcome.findings)
@@ -402,7 +443,7 @@ export const check = async (options: CheckOptions): Promise<CheckResult> => {
 
   // Pawl's own checks for the files no engine reads.
   if (!idle) {
-    findings.push(...runScans({ root, policy, ignores: detection.ignores, ...own }))
+    findings.push(...(early?.findings ?? ownFindings()))
 
     // The other languages the policy names, each with its own tools.
     // The tools of other languages get only the files past every ignore.
@@ -430,9 +471,7 @@ export const check = async (options: CheckOptions): Promise<CheckResult> => {
   // The policy's ignore list applies at once, even before the engine config is synced. Pawl's own
   // findings follow the ignores of its scans, which read agent rules files the engines skip.
   const kept = findings.filter(finding => !(finding.engine === 'pawl' ? ownIgnored : ignored)(finding.file))
-  const scopedOrRepo = scoped ? scoped.files : repoFiles()
-  const suppressions = idle ? [] : scanSuppressions(root, ignored, scopedOrRepo)
-  const tests = idle ? [] : scanTests(root, ignored, scopedOrRepo)
+  const { suppressions, tests } = idle ? { suppressions: [], tests: [] } : (early ?? ownMarks())
 
   if (options.updateBaseline) {
     // A check that did not complete knows only some of the findings. Recorded as the baseline,

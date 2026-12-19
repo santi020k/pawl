@@ -9,9 +9,12 @@ import {
   BIOME_OWNERSHIP_FILE,
   biomeOwnership,
   biomeOwnershipRecord,
+  biomeRuleKeys,
+  droppedBiomeRules,
   isBiomeOwnershipFor,
   ownsBiomeOverrides,
-  recordedBiomeGlobals
+  recordedBiomeGlobals,
+  withoutBiomeRules
 } from '../engines/biome/ownership.ts'
 import {
   biomeContextFor,
@@ -186,6 +189,8 @@ const biomeWrite = (
         writeJson(join(root, BIOME_OWNERSHIP_FILE), {
           ...biomeOwnership(file, value, policyGlobals),
           generation: configGeneration(engineInputs(policy, context), value),
+          // The rules the policy sets, so a later sync can remove one the policy drops.
+          rules: biomeRuleKeys(biomeProjectConfig(policy, context)),
           ...biomeRulesGeneration(policy, context)
         })
       }
@@ -249,7 +254,10 @@ export const planBiomeConfig = (
     }
 
     const merged = syncBiomeGlobals(
-      { ...mergeDeep(value, expected), extends: mergeExtends(expected.extends, value.extends) },
+      withoutBiomeRules(
+        { ...mergeDeep(value, expected), extends: mergeExtends(expected.extends, value.extends) },
+        droppedBiomeRules(root, file, value, expected)
+      ),
       expected,
       ownedGlobals,
       value

@@ -41,6 +41,8 @@ Node 22.18 or later.
      yarn dlx @santi020k/pawl init
      ```
 
+     Yarn 1 has no `dlx`: run `npx @santi020k/pawl init` there.
+
      </TabItem>
      <TabItem label="Bun">
 
@@ -94,6 +96,8 @@ pawl upgrade            # install the tool versions this pawl works with, then s
 pawl explain no-console # what a rule does, and its level in this repo
 pawl doctor             # check the setup and the tool versions
 ```
+
+Pawl is a dependency of the project, so a shell finds it through the package manager: `npx --no pawl check`, `pnpm exec pawl check`, `yarn pawl check` or `bunx pawl check`. `init` also adds `check` and `fix` scripts to `package.json`, or `pawl:check` and `pawl:fix` when those names are taken, so `npm run check` works too.
 
 The engines also work on their own: `npx biome check` and `npx eslint .` use the same config files.
 

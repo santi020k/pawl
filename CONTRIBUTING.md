@@ -23,8 +23,9 @@ On macOS, Pawl uses SourceKit from the selected Command Line Tools when running 
 | Lumen UI     | Landing-page components and semantic tokens in `apps/docs`.                                                                                                                                     |
 | OG           | Social-card generation, metadata and JSON-LD; `pnpm docs:build` generates the cards, and `pnpm --filter @santi020k/pawl-docs run audit` checks the built site. CI and deployment run the audit. |
 | Astro Doctor | `pnpm --filter @santi020k/pawl-docs run doctor`, also run in CI.                                                                                                                                |
-| Quality      | Git hooks and the repository-check task in `quality.yml`, plus the shared pnpm setup action in CI. `pnpm ok` remains the canonical gate.                                                        |
-| Commitprompt | `pnpm commit` and commit-message validation through the Quality hook.                                                                                                                           |
+| Quality      | Git hooks, and `quality check`, which runs the checks of `pnpm ok` as separate tasks in `quality.yml`. `pnpm ok` remains the canonical gate.                                                    |
+| Commitprompt | `pnpm commit` writes the message; the `commit-msg` hook checks it with `quality commit check`, which follows the same rules.                                                                    |
+| Tilde        | Spell checking with `pnpm run lint:spell`, part of `pnpm ok` and the pre-commit hook. Accept a project word with `pnpm exec tilde ignore <word>`; existing `cspell:` comments keep working.     |
 | Dep Beacon   | Recommended in `.vscode/extensions.json` for dependency versions, pnpm catalogs and OSV findings in the editor.                                                                                 |
 
 In VS Code, install the recommended [Dep Beacon extension](https://marketplace.visualstudio.com/items?itemName=santi020k.vscode-dep-beacon), then open `package.json` or `pnpm-workspace.yaml`. In Zed, install Dep Beacon from the extension registry; it needs no project configuration. This is editor assistance, not a CI gate. Review updates before applying them and regenerate the lockfile with the repository's pnpm version. Keep Biome and Oxlint upgrades coordinated with the generated-file checks described in [AGENTS.md](AGENTS.md).
@@ -33,17 +34,17 @@ Pawl itself supplies this repository's lint policy, replacing ESLint Config Basi
 
 ## Commits
 
-Commits follow Conventional Commits. `pnpm commit` opens [Commitprompt](https://github.com/santi020k/commitprompt), and the `commit-msg` hook validates every message.
+Commits follow Conventional Commits. `pnpm commit` opens [Commitprompt](https://github.com/santi020k/commitprompt), and the `commit-msg` hook validates every message with `quality commit check`. Try the rules on a branch with `quality commit check --since origin/main`.
 
-## Changesets
+## Change files
 
-Run `pnpm changeset` for any user-visible change to `@santi020k/pawl`. Choose patch, minor or major by semantic versioning and describe the effect for users. Changes that do not affect the package can use the `skip-changelog` label instead. The `Changeset` workflow checks this, and is the only one that runs again when a label changes.
+Run `pnpm changeset`, which runs `quality release add`, for any user-visible change to `@santi020k/pawl` or `@santi020k/pawl-policy`. Choose patch, minor or major by semantic versioning and describe the effect for users. It writes a change file to `.changeset/`; `quality release status` shows the versions the pending files produce. Changes that do not affect the package can use the `skip-changelog` label instead. The `Changeset` workflow checks this with `quality release status --since`, and is the only one that runs again when a label changes.
 
 ## Pull requests
 
 Use a Conventional Commit title, keep changes focused and add tests for behavior changes. After changing a rule, the style or the Biome version, regenerate the presets and the rules page; `pnpm ok` fails if they are out of date.
 
-`packages/pawl/api.md` is the public API of the package, generated from the built declarations by `pnpm --filter @santi020k/pawl run api` after a build. A pull request that changes an export, or a type an export refers to, changes that file: review the diff as an API change, and say in the changeset whether it breaks users. `pnpm ok` fails when the file is out of date.
+`packages/pawl/api.md` is the public API of the package, generated from the built declarations by `pnpm --filter @santi020k/pawl run api` after a build. A pull request that changes an export, or a type an export refers to, changes that file: review the diff as an API change, and say in the change file whether it breaks users. `pnpm ok` fails when the file is out of date.
 
 ## Engine canary
 
@@ -61,15 +62,15 @@ The [benchmarks page](https://pawl.santi020k.com/guide/benchmarks/) reads `apps/
 
 `@santi020k/pawl` and `@santi020k/pawl-policy` share one version. A release is a pull request from a `release/v<version>` branch into `main`; nothing else changes a version, and CI refuses a version change on any other branch.
 
-1. Start from an up-to-date `main` and create the branch. Changesets decides the version: run `pnpm changeset status` to see it, then `git switch -c release/v<version>`.
-2. Run `pnpm version-packages`. It consumes the changesets and writes the versions, the changelogs and the lockfile. It needs a `GITHUB_TOKEN` to link pull requests in the changelog. Commit the result.
-3. Run `pnpm release:check`, then push the branch and open the pull request with `gh pr create --template release.md`. CI runs the same check: the branch name, every package version and the changelogs must agree, no changeset may be left, and the version must be new on npm and untagged. The check also compares default and strict catalog levels with the previous compatible release tag on `origin`. Fetch release tags before running it locally. For 1.0.0 it compares against the newest stable 0.x tag. Under 0.x the comparison applies to patches. From 1.0 it applies to patches and minors.
-4. Merge the pull request. `.github/workflows/release.yml` runs on `main`: it validates the repository, unless CI already passed on the pull request's head and the merged commit has exactly those files, publishes the versions npm does not have with provenance through trusted publishing, installs them from the registry, then creates the `v<version>` tag and the GitHub release on the merged commit. Last, it starts the docs deploy, so the [changelog page](https://pawl.santi020k.com/changelog/) shows the release with its date; the merge itself does not deploy the docs, so a release deploys them once. If the docs did not deploy, start the Release run again, or run `gh workflow run deploy-docs.yml --ref main`.
+1. Start from an up-to-date `main` and create the branch. Quality decides the version from the change files: run `quality release status` to see it, then `git switch -c release/v<version>`.
+2. Run `pnpm version-packages`, which runs `quality release version`. It consumes the change files and writes the versions, the changelogs and the lockfile. Commit the result.
+3. Run `pnpm release:check` and `quality release check`, then push the branch and open the pull request with `gh pr create --template release.md`. CI runs the same check: the branch name, every package version and the changelogs must agree, no change file may be left, and the version must be new on npm and untagged. The check also compares default and strict catalog levels with the previous compatible release tag on `origin`. Fetch release tags before running it locally. For 1.0.0 it compares against the newest stable 0.x tag. Under 0.x the comparison applies to patches. From 1.0 it applies to patches and minors.
+4. Merge the pull request. `.github/workflows/release.yml` runs on `main`: it validates the repository, unless CI already passed on the pull request's head and the merged commit has exactly those files, and runs `quality release publish`. That builds the two packages, repeats the catalog-level comparison, publishes the versions npm does not have with provenance through trusted publishing, waits until npm serves them, then creates the annotated `v<version>` tag and the GitHub release on the merged commit. The workflow then installs the published packages from the registry. Last, it starts the docs deploy, so the [changelog page](https://pawl.santi020k.com/changelog/) shows the release with its date; the merge itself does not deploy the docs, so a release deploys them once. If the docs did not deploy, start the Release run again, or run `gh workflow run deploy-docs.yml --ref main`.
 5. Check the release on npm and GitHub, then delete the release branch.
 
-Work for the next version can start before the current one is out: create its `release/v<version>` branch early and open feature pull requests into it. CI checks those pull requests like the ones into `main`, and each still needs a changeset. Run `pnpm version-packages` on the branch only when the release is ready.
+Work for the next version can start before the current one is out: create its `release/v<version>` branch early and open feature pull requests into it. CI checks those pull requests like the ones into `main`, and each still needs a change file. Run `pnpm version-packages` on the branch only when the release is ready.
 
-The workflow publishes only what is missing, so a failed run is fixed with "Re-run failed jobs" on that same run, which keeps the release commit. Do not merge anything else into `main` until the release run is green; the workflow refuses to release a later commit that carries new changesets. A published version or tag is never replaced: fix a bad release with a new version. To roll back, deprecate the version with `npm deprecate` and release a fix.
+The workflow publishes only what is missing, so a failed run is fixed with "Re-run failed jobs" on that same run, which keeps the release commit. Do not merge anything else into `main` until the release run is green; the workflow refuses to release a later commit that carries new change files. A published version or tag is never replaced: fix a bad release with a new version. To roll back, deprecate the version with `npm deprecate` and release a fix.
 
 ### Plugin stores at v1
 
@@ -105,7 +106,7 @@ The `npm` and `docs-production` environments on GitHub allow only the `main` bra
 
 ### The changelog page
 
-The site's changelog is built from each package's `CHANGELOG.md`, the `v<version>` tags and the pending changesets, so it needs no step of its own: the changesets in a release are its notes. Write each changeset for the people who use pawl, since it is published as written. See [apps/docs/README.md](apps/docs/README.md#changelog).
+The site's changelog is built from each package's `CHANGELOG.md`, the `v<version>` tags and the pending change files, so it needs no step of its own: the change files in a release are its notes. Write each change file for the people who use pawl, since it is published as written. See [apps/docs/README.md](apps/docs/README.md#changelog).
 
 ## Secrets
 

@@ -52,11 +52,12 @@ describe('installedVersion', () => {
 })
 
 describe('the plugin ranges', () => {
-  it('give every pack the range its plugin has as a peer, and a real floor', () => {
+  it('give every pack a real floor, and leave the plugins out of the peers', () => {
     for (const pack of PACKS) {
       if (pack.plugin === 'eslint') continue
 
-      expect(PEER_RANGES[pack.plugin], pack.plugin).toBe(pack.range)
+      // A plugin comes from the project or the ESLint toolkit; a peer would make package managers install it.
+      expect(PEER_RANGES[pack.plugin], pack.plugin).toBeUndefined()
       expect(pack.range, pack.plugin).not.toBe('*')
       expect(pack.range, pack.plugin).toMatch(/^>=\d+\.\d+\.\d+$/)
     }
@@ -68,8 +69,10 @@ describe('the plugin ranges', () => {
       const written = rangeFor(name)
       const lowest = /^\^(\d+\.\d+\.\d+)$/.exec(written)?.[1]
 
+      const range = PACKS.find(pack => pack.plugin === name)?.range ?? '>=8.15.0'
+
       expect(lowest, `${name} ${written}`).toBeDefined()
-      expect(satisfies(lowest ?? '', PEER_RANGES[name] ?? ''), `${name} ${written}`).toBe(true)
+      expect(satisfies(lowest ?? '', range), `${name} ${written}`).toBe(true)
     }
   })
 })

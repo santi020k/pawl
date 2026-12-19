@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "build": "turbo run build",
-    "changeset": "changeset",
+    "changeset": "quality release add",
     "check": "pnpm --filter @santi020k/pawl run build && node packages/pawl/dist/cli.js check",
     "check:generated": "pnpm --filter @santi020k/pawl run preset && pnpm --filter @santi020k/pawl run docs:rules && pnpm --filter @santi020k/pawl run schema && pnpm --filter @santi020k/pawl run oxlint-rules && pnpm --filter @santi020k/pawl run plugin-skill && pnpm --filter @santi020k/pawl run api && git diff --exit-code -- packages/pawl/api.md plugins/pawl/skills/pawl/SKILL.md packages/pawl/presets packages/pawl/pawl.config.schema.json packages/pawl/baseline.schema.json packages/pawl/src/engines/oxlint/rules.ts apps/docs/src/content/docs/reference/rules.md apps/docs/src/data/counts.json",
     "check:packed-install": "node scripts/check-packed-install.ts",
@@ -16,29 +16,30 @@
     "docs:dev": "pnpm --filter @santi020k/pawl-docs run dev",
     "fix": "pnpm --filter @santi020k/pawl run build && node packages/pawl/dist/cli.js fix",
     "hooks:install": "quality hooks install",
+    "lint:astro": "pnpm --filter @santi020k/pawl-docs run doctor",
     "lint:knip": "knip",
-    "lint:spell": "cspell . --gitignore --cache --no-progress --show-suggestions",
-    "ok": "turbo run build typecheck test && pnpm run test:scripts && node packages/pawl/dist/cli.js check && pnpm run lint:spell && pnpm run lint:knip && pnpm run check:generated",
+    "lint:og": "pnpm --filter @santi020k/pawl-docs run audit",
+    "lint:spell": "tilde check --cache",
+    "ok": "pnpm run ok:build && node packages/pawl/dist/cli.js check && pnpm run lint:spell && pnpm run lint:knip && pnpm run lint:astro && pnpm run lint:og && pnpm run check:generated",
+    "ok:build": "turbo run build typecheck test && pnpm run test:scripts",
     "pre-commit": "pnpm run check && pnpm run lint:spell",
     "pre-push": "pnpm run ok",
-    "release": "turbo run build && node scripts/release.ts publish",
+    "release": "quality release publish",
     "release:check": "node scripts/release.ts check",
     "test": "turbo run test",
     "test:scripts": "node --test \"scripts/*.test.ts\"",
     "typecheck": "turbo run typecheck",
-    "version-packages": "changeset version && pnpm install --lockfile-only"
+    "version-packages": "quality release version"
   },
   "devDependencies": {
     "@biomejs/biome": "catalog:",
-    "@changesets/changelog-github": "catalog:",
-    "@changesets/cli": "catalog:",
     "@santi020k/commitprompt": "catalog:",
-    "cspell": "catalog:",
+    "@santi020k/tilde": "catalog:",
     "knip": "catalog:",
     "turbo": "catalog:",
     "typescript": "catalog:"
   },
-  "packageManager": "pnpm@11.6.0",
+  "packageManager": "pnpm@11.29.1",
   "engines": {
     "node": ">=22.18.0"
   }

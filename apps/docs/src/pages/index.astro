@@ -193,7 +193,7 @@ const features = [
     title: 'A shared standard',
     body: 'Extend @santi020k/pawl-policy or publish your own. Repos may tighten any rule, but locked rules cannot be loosened.',
     href: '/guide/policy/',
-    icon: 'building-2'
+    icon: 'building-complex'
   },
   {
     title: 'Monorepo aware',
@@ -236,7 +236,7 @@ const facts = [
       <Container class="hero__inner">
         <Stack gap="xl" class="hero__copy">
           <Pill href="/changelog/" variant="brand" class="hero__release">
-            {version ? `v${version} on npm · See what's new` : 'Early release'}
+            {version ? `v${version} on npm · See what's new` : `See what's new`}
             <Icon name="arrow-up-right" decorative size="sm" />
           </Pill>
           <h1 id="hero-title">Fast guardrails<br />for <span class="lime">AI-written<br />code.</span></h1>
@@ -481,8 +481,8 @@ const facts = [
           <Stack gap="xl" align="center" class="cta__inner">
             <h2 id="cta-title">Set up a repo in one command.</h2>
             <p>
-              {version ? `Pawl ${version} is on npm.` : 'Pawl is early.'} It is tested against the real Biome and ESLint, and until
-              1.0 a minor release may still change the API.
+              {version ? `Pawl ${version} is on npm.` : 'Pawl is on npm.'} It is tested against the real Biome and ESLint, and a
+              minor or patch release never breaks your config or the API.
             </p>
             <PackageManagerInstall />
             <Stack direction="horizontal" gap="md" wrap justify="center">

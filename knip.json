@@ -20,7 +20,12 @@
       "project": ["src/**/*.ts", "scripts/**/*.ts", "test/**/*.ts"]
     },
     "packages/pawl-policy": {
-      "entry": ["test/**/*.test.ts"]
+      "entry": ["test/**/*.test.ts"],
+      "ignoreDependencies": ["@santi020k/pawl-eslint"]
+    },
+    "packages/pawl-eslint": {
+      "entry": ["test/**/*.test.ts"],
+      "ignoreDependencies": [".+"]
     },
     "apps/docs": {
       "entry": ["og.config.mjs", "og.audit.config.mjs"],

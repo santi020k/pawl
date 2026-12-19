@@ -211,7 +211,7 @@ Commit what it writes. In a monorepo, a package that starts using a new technolo
 
 ### ESLint cannot find a rule of the standard
 
-ESLint stops with `Could not find "no-unassigned-vars" in plugin "@"`, or the same for `preserve-caught-error`. The installed ESLint is older than the rules of the standard, which ESLint added in 9.27 and 9.35. Pawl 0.6 takes ESLint 9.35.0 or later, and `typescript-eslint` 8.15.0 or later. `pawl doctor` names each tool below its floor; `pawl upgrade` installs newer ones.
+ESLint stops with `Could not find "no-unassigned-vars" in plugin "@"`, or the same for `preserve-caught-error`. The installed ESLint is older than the rules of the standard, which ESLint added in 9.27 and 9.35. Since 0.6, pawl takes ESLint 9.35.0 or later, and `typescript-eslint` 8.15.0 or later. `pawl doctor` names each tool below its floor; `pawl upgrade` installs newer ones.
 
 ### The baseline allows more than it does on the base branch
 
@@ -268,7 +268,7 @@ With Oxlint as the only linter, the guards' code patterns do not run; only their
 ### A tool version pawl does not work with
 
 ```txt
-Problem: @biomejs/biome 2.5.0 is not a version pawl works with (2.6.10). Install @biomejs/biome@2.6.10.
+Problem: @biomejs/biome 2.5.0 is not a version pawl works with (2.6.11). Install @biomejs/biome@2.6.11.
 ```
 
 Pawl reads Biome's JSON report, which Biome may change between releases, so it works with one exact Biome. For ESLint, Oxlint, Prettier and the pack plugins it declares a range. Run `pawl upgrade` to install the versions pawl takes and sync the config, or install the version the message names yourself.

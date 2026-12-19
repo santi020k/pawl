@@ -1,5 +1,19 @@
 # @santi020k/pawl-policy
 
+## 1.1.0
+
+### Minor Changes
+
+- The policy depends on `@santi020k/pawl-eslint`, the ESLint toolkit, so ESLint and the plugins of the packs for the common stacks come with it. A project installs `@santi020k/pawl` and `@santi020k/pawl-policy`, and adds no ESLint plugin by hand. A project that runs Biome alone installs the toolkit too, without running it.
+
+- `import/no-unresolved` is off. TypeScript and the bundler already refuse an import that does not resolve, and they know the virtual modules, such as `astro:content`, and the path aliases that the rule reports by mistake. Repos that turned it off themselves can remove that override.
+
+### Patch Changes
+
+- Name `@santi020k/pawl` as a peer dependency from the policy's own version up, within the major, so the package manager reports a pawl older than the policy. Install the two together. The policy's rules are unchanged.
+- Updated dependencies [`2e5fa2f`, `b983aee`, `2de6623`]:
+  - @santi020k/pawl@1.1.0
+
 ## 1.0.0
 
 ### Major Changes

@@ -104,3 +104,58 @@ export const biomeRecordCurrent = (
     sameJson([...new Set(recordGlobals(record))].sort(), [...new Set(globals)].sort())
   )
 }
+
+/** The rules a biome.json sets under `linter.rules`, as `group/rule`. */
+export const biomeRuleKeys = (config: JsonRecord): string[] => {
+  const linter = isRecord(config.linter) ? config.linter : {}
+  const rules = isRecord(linter.rules) ? linter.rules : {}
+
+  return Object.entries(rules).flatMap(([group, entries]) =>
+    isRecord(entries) ? Object.keys(entries).map(rule => `${group}/${rule}`) : []
+  )
+}
+
+/**
+ * The rules pawl last wrote into this biome.json for the policy, from its record. A later sync
+ * removes the ones the policy no longer sets; a rule the project added itself is not in the list.
+ */
+export const recordedBiomeRules = (root: string, file: string): string[] => {
+  const record = biomeOwnershipRecord(root)
+  const rules = record?.config === file ? record.rules : undefined
+
+  return Array.isArray(rules) ? rules.filter((rule): rule is string => typeof rule === 'string') : []
+}
+
+/** The rules pawl wrote that the policy no longer sets and the file still has. */
+export const droppedBiomeRules = (root: string, file: string, value: JsonRecord, expected: JsonRecord): string[] => {
+  const wanted = new Set(biomeRuleKeys(expected))
+  const present = new Set(biomeRuleKeys(value))
+
+  return recordedBiomeRules(root, file).filter(rule => !wanted.has(rule) && present.has(rule))
+}
+
+/** A copy of a biome.json without the given `group/rule` entries, and without groups they leave empty. */
+export const withoutBiomeRules = (config: JsonRecord, keys: readonly string[]): JsonRecord => {
+  if (keys.length === 0 || !isRecord(config.linter) || !isRecord(config.linter.rules)) return config
+
+  const rules: JsonRecord = { ...config.linter.rules }
+
+  for (const key of keys) {
+    const [group = '', rule = ''] = key.split('/')
+    const entries = rules[group]
+
+    if (!isRecord(entries)) continue
+
+    const { [rule]: _dropped, ...rest } = entries
+
+    if (Object.keys(rest).length > 0) rules[group] = rest
+    else delete rules[group]
+  }
+
+  const { rules: _rules, ...linter } = config.linter
+  const { linter: _linter, ...rest } = config
+
+  if (Object.keys(rules).length > 0) return { ...rest, linter: { ...linter, rules } }
+
+  return Object.keys(linter).length > 0 ? { ...rest, linter } : rest
+}

@@ -1,5 +1,33 @@
 # @santi020k/pawl
 
+## 1.1.0
+
+### Minor Changes
+
+- ESLint and the plugins of the packs can come from one package, `@santi020k/pawl-eslint`, the ESLint toolkit. Pawl looks for ESLint and each plugin in the project first, then in the toolkit: the project's own, or one that a package the project depends on brings, as `@santi020k/pawl-policy` now does. A project that extends that policy installs `@santi020k/pawl` and the policy and adds no ESLint plugin by hand. `pawl init` installs the toolkit in place of the plugins it brings; `pawl add`, `pawl doctor` and `pawl migrate` count what it brings as installed.
+
+  The ESLint plugins are no longer optional peers of pawl. Package managers that install optional peers, or keep the ones an older lockfile resolved, no longer pull hundreds of plugin packages into a project that runs Biome alone. Pawl still checks each plugin against its pack's floor through `pawl doctor`. This does not break users: a project that installed its plugins keeps them, and pawl loads them as before.
+
+- Pawl now works with Biome 2.6.11, exactly. Run `pawl upgrade` to install it and sync the generated config; until then, `pawl check` stops with a setup problem and exit code 2, also on a Dependabot or Renovate branch that changes only pawl's version. See [Moving to 1.1](https://pawl.santi020k.com/guide/upgrade/#moving-to-11). Biome 2.6.11 writes a type alias on one line when it fits the line width, so `pawl check` can report formatting in code that Biome 2.6.10 had formatted until `pawl fix` runs. The standard does not change: the nursery rules Biome added are not part of the catalog.
+
+### Patch Changes
+
+- ESLint next to Biome no longer fails on a locked rule that Biome enforces. A policy that locks a rule, such as `unused-imports/no-unused-imports`, made ESLint ask for the rule's plugin even where Biome runs the rule; ESLint now leaves it to Biome, and loads the plugin only when the project has it.
+
+- `pawl sync` now removes from `biome.json` a rule the policy no longer sets. It used to merge the new rules over the old ones, so a rule the policy dropped stayed in force and sync said the files were up to date.
+
+- `pawl migrate` no longer seems to hang on a config with a block per workspace package, such as the one `projects` in `@santi020k/eslint-config-basic` writes: it compared every block with every earlier one for each rule. It now works out once which blocks share files, and reads such a config in under a second where it took minutes.
+
+- `pawl init` in a pnpm workspace with a catalog installs what the catalog names from it, as `eslint@catalog:`, and writes `catalog:` in `devDependencies` with `--no-install`. Biome stays pinned to the version pawl takes.
+
+- `pawl init` and `pawl migrate` now send a legacy `.eslintrc` through `npx @eslint/migrate-config` before `pawl migrate`, which reads flat config only; they used to suggest running `pawl migrate` on the `.eslintrc` itself, or installing ESLint 9, and migration then refused it. The "Left out" note for scoped parsers and globals names policy keys that exist, `detect` and an override's `globals`, in place of `technologies`.
+
+- `readCheckReport` accepts setup codes and engine names that a later 1.x release adds, instead of calling the report invalid. An unknown setup code is read through the process exit code: exit 2 is a setup problem, and any other exit code must still match the report, so an unknown code never turns a failed check into success. Setup codes and engine names must still look like `biome-missing` or `swift-format`.
+  
+  This does not break users: every report that 1.0.0 accepted reads the same. A `switch` on `setup[].code`, `findings[].engine` or `engines` should have a default branch for names this release does not list.
+
+- `pawl check` is faster: on pawl's own repository it takes about 40% less time. Its own scans, the count of tests and the search for comments that switch checks off now run while the engines do, in place of after them; a fix still waits for the engines, since they write the files. The check starts Biome's native binary directly, as `formatFiles` already did, without starting Node for Biome's launcher; it runs the launcher when `BIOME_BINARY` is set, and when the only binary in reach is not of the launcher's own version, which `formatFiles` now checks too. Detection reads only the test files that spell `node:test` for an import of it, and the hidden-character scan skips text that is all ASCII. Nothing a check reports changes.
+
 ## 1.0.0
 
 ### Major Changes

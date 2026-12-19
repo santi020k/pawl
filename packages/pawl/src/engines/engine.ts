@@ -385,6 +385,8 @@ export interface BinLookup {
   fallback: string
   /** Also look beside pawl itself, for an engine pawl can bring along. */
   besidePawl?: boolean
+  /** More folders to look from after the project, such as the ESLint toolkit's. */
+  alsoFrom?: readonly string[]
 }
 
 interface FoundBin {
@@ -394,8 +396,13 @@ interface FoundBin {
 }
 
 /** A tool's bin as the project would run it, with its package's version. */
-const findBin = (root: string, { packageName, bin, fallback, besidePawl = false }: BinLookup): FoundBin | undefined => {
-  for (const from of [join(root, 'package.json'), ...(besidePawl ? [import.meta.filename] : [])]) {
+const findBin = (
+  root: string,
+  { packageName, bin, fallback, besidePawl = false, alsoFrom = [] }: BinLookup
+): FoundBin | undefined => {
+  const places = [root, ...alsoFrom].map(dir => join(dir, 'package.json'))
+
+  for (const from of [...places, ...(besidePawl ? [import.meta.filename] : [])]) {
     try {
       const manifestPath = createRequire(from).resolve(`${packageName}/package.json`)
       const manifest = readJson<{ bin?: string | Record<string, string>; version?: unknown }>(manifestPath)

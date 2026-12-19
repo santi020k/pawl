@@ -3,6 +3,7 @@ import { getGuard } from '../catalog/guards.ts'
 import { getPack, onlyWhenNamed } from '../catalog/packs.ts'
 import { loadProject } from '../policy/project.ts'
 import { ESLINT_CONFIG_FILES, hasAny } from '../project/config-files.ts'
+import { toolkitPackages } from '../project/toolkit.ts'
 import type { Policy } from '../types.ts'
 import { writeText } from '../utils/fs.ts'
 import { PACKAGE_NAME } from '../version.ts'
@@ -55,7 +56,8 @@ export const planAdd = async (root: string, names: readonly string[], install = 
 
   if (policyAction) actions.push(policyAction)
 
-  const present = listed(root)
+  // What the project's ESLint toolkit brings, as through its policy, is installed already.
+  const present = new Set([...listed(root), ...toolkitPackages(root)])
   // ESLint lints the scripts too, also next to Biome, and reads TypeScript only with typescript-eslint.
   const eslint = needsEslint ? ['eslint', ...(detection.typescript ? ['typescript-eslint'] : [])] : []
   const needed = [...new Set([...eslint, ...packPackages(names)])].filter(name => !present.has(name))

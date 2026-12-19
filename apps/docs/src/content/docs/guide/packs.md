@@ -1,11 +1,11 @@
 ---
 
 title: Packs
-description: "51 optional packs of ESLint plugin rules, for Vitest, Testing Library, Zod, unicorn and more. Pawl holds the rules; your project installs the plugin."
+description: "51 optional packs of ESLint plugin rules, for Vitest, Testing Library, Zod, unicorn and more. Pawl holds the rules; the plugin comes from your project or the ESLint toolkit."
 head: [{ tag: title, content: "Packs: optional ESLint plugin rules | pawl" }]
 ---
 
-A pack is a set of ESLint rules for one plugin. For libraries that need no plugin, see [Guards](/guide/guards/). Pawl ships each pack as data, its rules and levels, and your project installs the plugin. There are 51, each checked against its real plugin.
+A pack is a set of ESLint rules for one plugin. For libraries that need no plugin, see [Guards](/guide/guards/). Pawl ships each pack as data, its rules and levels. The plugin comes from your project, or from the ESLint toolkit, `@santi020k/pawl-eslint`, which brings the plugins of most packs in one install; see [The ESLint toolkit](/guide/install/#the-eslint-toolkit). There are 51, each checked against its real plugin.
 
 ```sh
 pawl add zod testing-library   # installs eslint and the plugins, writes eslint.config.js if needed
@@ -25,7 +25,7 @@ pawl doctor                    # shows which packs are active
 
 ## How packs switch on
 
-- A pack for something your project depends on switches on as soon as its plugin is installed. `init` tells you which ones fit.
+- A pack for something your project depends on switches on as soon as its plugin is installed, by the project or through the ESLint toolkit. `init` tells you which ones fit.
 - The rule packs and formats are opt-in: `pawl add` records them under `packs` in the policy.
 - A pack starts from the plugin's own recommended rules, then applies the standard's levels, then your policy's `rules`.
 - The `typescript` pack starts from typescript-eslint's `strictTypeChecked` and `stylisticTypeChecked` presets, so it needs type information: promises that nobody awaits, values of type `any` that reach typed code and assertions that change nothing are errors. The config files of pawl and of ESLint and Oxlint, such as `pawl.config.ts`, get its other rules without type information, so they parse when the `tsconfig.json` leaves them out, as Vite's and Svelte's templates do. Other config files at the root that no tsconfig includes, such as `vitest.config.ts`, go to typescript-eslint's default project, up to 8 of them. The pack leaves `@typescript-eslint/no-unsafe-class-instance-assignment` off: from typescript-eslint 8.73.0 it can overflow the stack and stop ESLint. See [Troubleshooting](/guide/troubleshooting/#eslint-fails-with-maximum-call-stack-size-exceeded).

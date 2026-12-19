@@ -39,7 +39,7 @@ pnpm --filter @santi020k/pawl-docs run doctor      # Astro Doctor
 
 `/changelog/` shows every release, newest first, and nothing on it is written by hand. At build time, the `releases` collection reads:
 
-- `packages/*/CHANGELOG.md`, which Changesets writes on a release branch. Both packages share one version, so each release on the page has the notes of both.
+- `packages/*/CHANGELOG.md`, which `quality release version` writes on a release branch. Both packages share one version, so each release on the page has the notes of both.
 - The `v<version>` tags, for each release's date. A version without a tag is shown as not on npm yet. The release workflow creates the tag after publishing, then starts the docs deploy, so the page shows the release within minutes of it.
 - The changesets in `.changeset/`, as "Next release" at the top, when there are any.
 
@@ -63,7 +63,7 @@ The production alias `pawl-docs.pages.dev` also serves the site, with canonical 
 
 ## Deploy
 
-`.github/workflows/deploy-docs.yml` builds the site and deploys `dist` to the Cloudflare Pages project `pawl-docs` with `wrangler pages deploy`. It runs on a push to `main` that touches `apps/docs/`, `packages/pawl/` or the lockfile, and on demand from the Actions tab. A push that brings a new, untagged version is the exception: the release workflow deploys that one, after it has created the tag, so a release builds the site once. It uses the GitHub environment `docs-production`, which gets two secrets from Doppler (project `pawl`, config `prd`) through a Doppler sync. Change them in Doppler, not in GitHub:
+`.github/workflows/deploy-docs.yml` runs on every push to `main` and on demand from the Actions tab. `quality deploy plan` compares the docs with their last recorded deployment, so a push that changes nothing the site reads, such as pawl's own source or tests, installs and builds nothing. When the docs changed, the workflow builds the site, and `quality deploy run` (the `deploy` section of `quality.yml`) writes `release.json`, deploys `dist` to the Cloudflare Pages project `pawl-docs` with `wrangler pages deploy`, checks that the live pages answer and serve this commit, and records the deployment. Quality's inspect-metadata action then reads the live pages' social and search metadata. A push that brings a new, untagged version is the exception: the release workflow deploys that one, after it has created the tag, so a release builds the site once. Use the `force` input to deploy what has not changed, for example after rotating a secret. It uses the GitHub environment `docs-production`, which gets two secrets from Doppler (project `pawl`, config `prd`) through a Doppler sync. Change them in Doppler, not in GitHub:
 
 | Secret                  | What it is                                               |
 | ----------------------- | -------------------------------------------------------- |
@@ -96,3 +96,7 @@ The hero illustration in `src/assets/index-wheel.svg` places the Index wheel on 
 - `biome.json` here turns on Biome's full HTML support, so the linter sees what `.astro` templates use. Without it, every import used only in a template is reported as unused.
 - The landing page stores the theme under Starlight's `starlight-theme` key, so a choice made on either side carries over.
 - Lumen 6 components use the Pawl palette and Geist fonts from `tokens.css`, which also styles inline links.
+
+## Biome scopes
+
+Pawl's own docs migration preserves the former file as `apps/docs/biome.before-root-scopes.json`. Biome 2.6.8 accepts `html.experimentalFullSupportEnabled` inside overrides but does not apply it there. The docs' original HTML support is therefore explicitly enabled at the top level of this repository's root config. All 12 existing HTML-family source files are Astro files in `apps/docs`; this preserves their parser behavior. This is a repository-specific choice, not a Pawl default or an automatic consumer migration. Other repositories must review their own parser boundaries. Roll back by restoring the preserved config and the prior Pawl version together; do not combine the old nested config with the new scope contract.

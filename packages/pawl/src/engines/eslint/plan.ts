@@ -1268,6 +1268,8 @@ const integrateConfig = (
   const hosts = [...(options.technologies?.includes('astro') ? ['**/*.astro'] : []), ...components]
   const physical = [...SCRIPT_FILES, ...hosts.filter((file, index) => hosts.indexOf(file) === index)]
   const rules: Rules = {}
+  // Locked rules the fast linter enforces on the scripts: ESLint holds their floor on the files only it reads.
+  const hostRules: Rules = {}
   const typedRules: Rules = {}
   const twins: Rules = {}
   const componentTwins: Rules = {}
@@ -1300,7 +1302,15 @@ const integrateConfig = (
       continue
     }
     const given = options.policy.options[name] ?? getRule(name)?.options?.eslint
-    const target = needsTypeInformation(eslintName, plugins) ? typedRules : rules
+    const typed = needsTypeInformation(eslintName, plugins)
+
+    // On the scripts, Biome or Oxlint reports it already: a floor there would report it twice.
+    if (!typed && fastLinterCovers(name, options)) {
+      hostRules[eslintName] = given ? [level, ...given] : level
+      continue
+    }
+
+    const target = typed ? typedRules : rules
     target[eslintName] = given ? [level, ...given] : level
     const twin = prefix ? undefined : getRule(name)?.aliases?.find(alias => alias.startsWith(`${TS_PREFIX}/`))
     if (twin && options.typescript && plugins[TS_PREFIX]) {
@@ -1323,6 +1333,8 @@ const integrateConfig = (
     )
   const locked: FlatConfig[] = []
   if (Object.keys(rules).length > 0) locked.push({ name: 'pawl/locked', files: physical, plugins: used(rules), rules })
+  if (hosts.length > 0 && Object.keys(hostRules).length > 0)
+    locked.push({ name: 'pawl/locked/hosts', files: [...new Set(hosts)], plugins: used(hostRules), rules: hostRules })
   if (Object.keys(twins).length > 0)
     locked.push({ name: 'pawl/locked/typescript-twins', files: TS_FILES, plugins: used(twins), rules: twins })
   if (components.length > 0 && Object.keys(componentTwins).length > 0)

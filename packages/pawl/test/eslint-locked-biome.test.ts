@@ -39,7 +39,7 @@ describe('locked rules a fast linter enforces', () => {
     )
   })
 
-  it('still names a locked plugin rule in the floor when the plugin is there', async () => {
+  it('holds the floor on the files only ESLint reads, and leaves the scripts to Biome', async () => {
     const root = astroProject()
     const rule: Rule.RuleModule = {
       create: context => ({ Program: node => context.report({ node, message: 'Locked floor ran.' }) })
@@ -55,16 +55,19 @@ describe('locked rules a fast linter enforces', () => {
       baseConfig: [{ rules: { 'no-debugger': 'off' } }],
       plugins: { 'unused-imports': { rules: { 'no-unused-imports': rule } } }
     })
-    const floor = plan.config.find(block => block.name === 'pawl/locked')
+    const floor = plan.config.find(block => block.name === 'pawl/locked/hosts')
 
     expect(plan.notEnforced.filter(item => item.required)).toEqual([])
-    expect(floor?.rules).toMatchObject({ 'unused-imports/no-unused-imports': 'error' })
+    // A shared config cannot loosen them in Astro components, which Biome does not fully lint.
+    expect(floor?.files).toEqual(['**/*.astro'])
+    expect(floor?.rules).toMatchObject({ 'unused-imports/no-unused-imports': 'error', 'no-debugger': 'error' })
 
+    // Biome reports them in the scripts, so ESLint does not report them a second time.
     const reports = await new ESLint({ cwd: root, overrideConfigFile: true, overrideConfig: plan.config }).lintFiles([
       'src/index.js'
     ])
 
-    expect(reports.flatMap(report => report.messages).map(message => message.ruleId)).toContain(
+    expect(reports.flatMap(report => report.messages).map(message => message.ruleId)).not.toContain(
       'unused-imports/no-unused-imports'
     )
   })

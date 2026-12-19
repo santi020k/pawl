@@ -101,7 +101,7 @@ release:
   workspace:
     tag: v{version}
   fixed:
-    - ["@santi020k/pawl", "@santi020k/pawl-policy"]
+    - ["@santi020k/pawl", "@santi020k/pawl-policy", "@santi020k/pawl-eslint"]
   before_publish:
     # Only the published packages: the root build also builds the docs site.
     - command: pnpm

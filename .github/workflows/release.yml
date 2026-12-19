@@ -15,6 +15,7 @@ on:
       - "scripts/check-pack-plugins.ts"
       - "packages/pawl/**"
       - "packages/pawl-policy/**"
+      - "packages/pawl-eslint/**"
       - "scripts/release.ts"
       - "scripts/standard-compatibility.ts"
       - ".quality-version"

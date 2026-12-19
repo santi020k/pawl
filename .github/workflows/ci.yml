@@ -80,7 +80,7 @@ jobs:
       - name: Build, test and run pawl on this Node version
         if: matrix.node != 22
         run: |
-          pnpm exec turbo run build test --filter=@santi020k/pawl --filter=@santi020k/pawl-policy
+          pnpm exec turbo run build test --filter=@santi020k/pawl --filter=@santi020k/pawl-policy --filter=@santi020k/pawl-eslint
           pnpm run test:scripts
           node packages/pawl/dist/cli.js check
 

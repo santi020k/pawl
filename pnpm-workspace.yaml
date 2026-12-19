@@ -18,14 +18,14 @@ catalog:
   astro: ^7.5.2
   eslint: ^10.17.0
   knip: ^6.56.2
-  oxlint: 1.97.0
-  oxlint-tsgolint: 7.0.2009
+  oxlint: 1.98.0
+  oxlint-tsgolint: 7.1.2000
   prettier: ^3.10.3
   starlight-links-validator: ^0.27.2
   turbo: ^2.11.17
-  typescript: ^7.0.2
+  typescript: ^7.1.2
   vitest: ^5.1.2
-  wrangler: ^4.175.0
+  wrangler: ^4.176.0
 
 # astro check does not support TypeScript 7 yet, so the docs type-check with TypeScript 6.
 catalogs:

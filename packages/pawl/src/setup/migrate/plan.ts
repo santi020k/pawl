@@ -9,6 +9,7 @@ import { effectiveRules, type RuleContext } from '../../policy/levels.ts'
 import { findConfigFile, resolvePolicy, resolveSpecifier } from '../../policy/load.ts'
 import { ESLINT_CONFIG_FILES, firstExisting } from '../../project/config-files.ts'
 import { allTechnologies, type Detection, detect, packageTechnologies, technologies } from '../../project/detect.ts'
+import { toolkitRoots } from '../../project/toolkit.ts'
 import type { Level, Policy, PolicyInput } from '../../types.ts'
 import { toPosix, writeText } from '../../utils/fs.ts'
 import { isRecord, sameJson } from '../../utils/json.ts'
@@ -524,7 +525,8 @@ export const planMigrate = async ({
     base,
     basePolicy,
     parent,
-    pluginRoots: sharedConfigRoots(root)
+    // The plugins the old config got from its shared configs, then those of the ESLint toolkit.
+    pluginRoots: [...sharedConfigRoots(root), ...toolkitRoots(root)]
   }
   const { packs, namedPacks } = await choosePacks(migration)
   let standard: Side = { rules: new Map(), formatting: new Map(), samples: [] }

@@ -6,6 +6,7 @@ import { eslintPlanFor } from '../engines/eslint/plan.ts'
 import { TYPE_AWARE_PACKAGE } from '../engines/oxlint/config.ts'
 import { OXLINT_VERSION, TSGOLINT_VERSION } from '../engines/oxlint/rules.ts'
 import type { Detection, PackageManager } from '../project/detect.ts'
+import { TOOLKIT_PACKAGE } from '../project/toolkit.ts'
 import type { Policy } from '../types.ts'
 import { readJson } from '../utils/json.ts'
 import { installedVersion, satisfies } from '../utils/semver.ts'
@@ -24,6 +25,8 @@ const DEV_FLAG: Record<PackageManager, string> = { pnpm: ' -D', npm: ' -D', yarn
 /** Version ranges pawl writes into package.json when it does not run the package manager itself. */
 const TOOL_RANGES: Record<string, string> = {
   [PACKAGE_NAME]: `^${VERSION}`,
+  // The ESLint toolkit is released with pawl, at the same version.
+  [TOOLKIT_PACKAGE]: `^${VERSION}`,
   '@biomejs/biome': BIOME_VERSION,
   eslint: '^10.0.0',
   oxlint: OXLINT_VERSION,

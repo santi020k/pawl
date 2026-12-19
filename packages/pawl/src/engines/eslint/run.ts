@@ -1,5 +1,6 @@
 import { scopedName } from '../../catalog/rules.ts'
 import { projectPath } from '../../project/files.ts'
+import { toolkitRoots } from '../../project/toolkit.ts'
 import type { Finding } from '../../types.ts'
 import { toPosix } from '../../utils/fs.ts'
 import { isRecord } from '../../utils/json.ts'
@@ -41,11 +42,14 @@ interface EslintResult {
 
 const BIN = { packageName: 'eslint', bin: 'eslint', fallback: 'bin/eslint.js' }
 
-/** ESLint is installed in the project. Pawl never brings its own. */
-export const eslintInstalled = (root: string): boolean => resolveBin(root, BIN) !== undefined
+/** Where ESLint is looked up: the project, then the ESLint toolkit it has, as through its policy. */
+const lookup = (root: string) => ({ ...BIN, alsoFrom: toolkitRoots(root) })
+
+/** ESLint is installed in the project, or comes with its ESLint toolkit. Pawl never brings its own. */
+export const eslintInstalled = (root: string): boolean => resolveBin(root, lookup(root)) !== undefined
 
 /** The version of the ESLint that would run. */
-export const eslintVersion = (root: string): string | undefined => binVersion(root, BIN)
+export const eslintVersion = (root: string): string | undefined => binVersion(root, lookup(root))
 
 // Zero is a position too: ESLint passes on a parse error's column as the parser counts it, and the
 // YAML and GraphQL parsers count from 0. The finding moves it to 1.
@@ -119,7 +123,7 @@ export const runEslint = async ({
   write = false,
   eslintCache = false
 }: RunOptions): Promise<EngineRun> => {
-  const bin = resolveBin(root, BIN)
+  const bin = resolveBin(root, lookup(root))
 
   if (!bin) {
     throw new EngineError('ESLint is not installed in this project. Add it with your package manager.', {

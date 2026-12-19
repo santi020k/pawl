@@ -65,6 +65,7 @@ export type {
   TaskReachability
 } from './project/task-reachability.ts'
 export { analyzeTaskReachability } from './project/task-reachability.ts'
+export { TOOLKIT_BRINGS, TOOLKIT_PACKAGE, toolkitDir } from './project/toolkit.ts'
 export type { Toolset } from './project/toolset.ts'
 export { toolset } from './project/toolset.ts'
 export type { Compatibility, DoctorReport } from './report/doctor.ts'

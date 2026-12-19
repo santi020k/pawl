@@ -28,6 +28,7 @@ import { ALWAYS_IGNORED, ignoreMatcher, makeIgnore } from '../project/ignores.ts
 import { LANGUAGE_INFO, type Language } from '../project/languages.ts'
 import { analyzeLintTraversal, type LintTraversalReport } from '../project/lint-traversal.ts'
 import { analyzeTaskReachability, type TaskReachability } from '../project/task-reachability.ts'
+import { toolkitDir } from '../project/toolkit.ts'
 import { idlePacks, idlePacksIssue } from '../project/toolset.ts'
 import type { EngineName, FormatterName, Policy, Runtime, SetupIssue } from '../types.ts'
 import { toPosix } from '../utils/fs.ts'
@@ -118,11 +119,12 @@ const compatibility = (
   root: string,
   name: string,
   wanted: string | undefined,
-  besidePawl = false
+  besidePawl = false,
+  fallback?: string
 ): Compatibility | undefined => {
   if (!wanted) return undefined
 
-  const installed = installedVersion(root, name, besidePawl ? PACKAGE_ROOT : undefined)
+  const installed = installedVersion(root, name, besidePawl ? PACKAGE_ROOT : fallback)
 
   return { name, wanted, installed, ok: installed !== undefined && satisfies(installed, wanted) }
 }
@@ -332,7 +334,8 @@ export const doctor = async (root: string): Promise<DoctorReport> => {
     for (const name of plan.activePacks) {
       const pack = getPack(name)
 
-      if (pack && pack.plugin !== 'eslint') push(compatibility(root, pack.plugin, pack.range))
+      // A plugin the project does not have comes from its ESLint toolkit.
+      if (pack && pack.plugin !== 'eslint') push(compatibility(root, pack.plugin, pack.range, false, toolkitDir(root)))
     }
 
     problems.push(...notEnforcedProblems(plan.notEnforced))

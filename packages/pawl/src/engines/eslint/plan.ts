@@ -20,6 +20,7 @@ import {
   toEngineGlob,
   toEslintIgnores
 } from '../../project/ignores.ts'
+import { toolkitDir, toolkitRoots } from '../../project/toolkit.ts'
 import type { Policy, Runtime } from '../../types.ts'
 import { isRecord } from '../../utils/json.ts'
 import { toList } from '../../utils/list.ts'
@@ -1417,7 +1418,7 @@ const fastLinterCovers = (
   (oxlintActive === true && oxlintCovers(getRule(name)?.name ?? name, oxlintTypeAware))
 
 /**
- * The plugins of the locked rules the fast linter covers, where the project has
+ * The plugins of the locked rules the fast linter covers, where the project or its toolkit has
  * them. The rest of the plan leaves those rules to the fast linter and loads no plugin for them,
  * but the floor that keeps a shared config from loosening them still names them.
  */
@@ -1548,7 +1549,9 @@ export const planNeedsTypes = ({ root, policy, detection, tools }: Project): boo
 
     const reason = wants(pack, activation)
 
-    return reason === 'suggested' ? installedVersion(root, pack.plugin) !== undefined : reason !== undefined
+    return reason === 'suggested'
+      ? installedVersion(root, pack.plugin, toolkitDir(root)) !== undefined
+      : reason !== undefined
   })
 
   if (packReadsTypes) return true
@@ -1581,6 +1584,8 @@ export const eslintPlanFor = async (
   return eslintPlan({
     ...integration,
     root,
+    // ESLint's plugins come from the project, or else from the ESLint toolkit its policy brings.
+    pluginRoots: [...(integration.pluginRoots ?? []), ...toolkitRoots(root)],
     policy: resolved,
     biomeActive: tools.linter === 'biome',
     oxlintActive: tools.linter === 'oxlint',

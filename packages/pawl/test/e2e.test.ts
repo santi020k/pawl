@@ -9,6 +9,7 @@ import { check } from '../src/check/check.ts'
 import { formatAgent } from '../src/check/output.ts'
 import { exitCode } from '../src/check/result.ts'
 import { BIOME_PRESET, BIOME_VERSION, biomeTechPreset } from '../src/engines/biome/config.ts'
+import { TOOLKIT_BRINGS, TOOLKIT_PACKAGE } from '../src/project/toolkit.ts'
 import { doctor } from '../src/report/doctor.ts'
 import { planAdd } from '../src/setup/add.ts'
 import { describePlan, formatWritten, planInit, recordBaseline } from '../src/setup/init.ts'
@@ -1273,7 +1274,7 @@ describe("the tools are the project's choice", { timeout: 60_000 }, () => {
     await expect(planAdd(root, ['nope'])).rejects.toThrow(/Unknown pack: nope/)
   })
 
-  it('installs every plugin ESLint needs as the linter, so the doctor finds none missing', async () => {
+  it('installs every plugin ESLint needs as the linter, through the toolkit, so the doctor finds none missing', async () => {
     const files = {
       'package.json': {
         name: 'fixture',
@@ -1297,26 +1298,24 @@ describe("the tools are the project's choice", { timeout: 60_000 }, () => {
     ]
     const plan = await planInit({ root, engine: 'eslint', editor: false })
 
-    expect(plan.packages).toEqual(expect.arrayContaining(['eslint', '@eslint/js', 'typescript-eslint', ...plugins]))
-    expect(plan.install).toContain(' eslint-plugin-unicorn ')
+    // ESLint stays the project's own; the plugins come in one package, the ESLint toolkit.
+    expect(plan.packages).toEqual(
+      expect.arrayContaining(['eslint', '@eslint/js', 'typescript-eslint', TOOLKIT_PACKAGE])
+    )
+    expect(plan.packages.filter(name => plugins.includes(name))).toEqual([])
+    expect(plan.install).toContain(` ${TOOLKIT_PACKAGE}`)
 
     const written = await planInit({ root, engine: 'eslint', editor: false, install: false })
 
     applyPlan(written)
     link(root)
 
-    // Each plugin the doctor would ask for is one init installs, and package.json takes it at the pack's floor.
+    // Each plugin the doctor would ask for is one the toolkit brings, and package.json takes the toolkit at pawl's version.
     const missing = (await doctor(root)).engines.eslint?.notEnforced.map(item => item.needs) ?? []
 
     expect(missing).toEqual(expect.arrayContaining(plugins))
-    expect(missing.filter(name => !written.packages.includes(name))).toEqual([])
-    expect(json(root, 'package.json')).toMatchObject({
-      devDependencies: {
-        'eslint-plugin-unicorn': '^77.0.0',
-        'eslint-plugin-promise': '^7.0.0',
-        '@vitest/eslint-plugin': '^1.0.0'
-      }
-    })
+    expect(missing.filter(name => !TOOLKIT_BRINGS.includes(name))).toEqual([])
+    expect(json(root, 'package.json')).toMatchObject({ devDependencies: { [TOOLKIT_PACKAGE]: `^${VERSION}` } })
 
     // "pawl add" in a project that ESLint lints installs them too.
     const linted = project({ ...files, 'pawl.config.json': { engine: 'eslint' } })

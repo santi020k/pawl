@@ -5,7 +5,7 @@ description: "Lint with Biome, Oxlint or ESLint and format with Biome or Prettie
 head: [{ tag: title, content: "Choosing tools: Biome, Oxlint, ESLint or Prettier | pawl" }]
 ---
 
-Pawl has no dependencies. Every tool is an optional peer, and `init` installs the ones you pick.
+Pawl has no dependencies. Every tool is an optional peer, and `init` installs the ones you pick. The ESLint plugins come from the project or from [the ESLint toolkit](/guide/install/#the-eslint-toolkit).
 
 What each engine costs on a real codebase, and what pawl adds on top of it, is on the [benchmarks](/guide/benchmarks/) page.
 

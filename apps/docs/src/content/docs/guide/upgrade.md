@@ -72,6 +72,8 @@ A company policy package, such as `@acme/pawl-policy`, extends pawl's standard, 
 
 **Install the policy with pawl.** `@santi020k/pawl-policy` 1.1 names `@santi020k/pawl` as a peer dependency. Install the two in one command, as step 1 shows. Under npm, installing a newer policy next to an older pawl stops with `ERESOLVE`; the other package managers warn.
 
+**Drop the ESLint plugins the policy now brings.** `@santi020k/pawl-policy` 1.1 depends on [the ESLint toolkit](/guide/install/#the-eslint-toolkit), so a repo that extends it can remove from its `devDependencies` ESLint and the plugins the toolkit brings, and an override that turns `import/no-unresolved` off, which the policy now does. A plugin the toolkit leaves out, such as `@eslint/markdown`, stays the repo's own. The plugins are no longer optional peers of pawl, so a repo that installed one for a pack keeps it, and pawl loads it as before.
+
 **Read reports from later releases.** From 1.1, `readCheckReport` accepts the setup codes and engine names a later 1.x release adds. Code that switches on `setup[].code`, `findings[].engine` or `engines` needs a default branch. See [JSON report](/reference/report/).
 
 ## Moving to 1.0

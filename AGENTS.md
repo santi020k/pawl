@@ -1,6 +1,6 @@
 # Working in this repo
 
-Pawl is a TypeScript library and CLI in `packages/pawl`. The website and docs are in `apps/docs`: Astro Starlight for the doc pages, Lumen UI for the landing page and custom components. See `apps/docs/README.md`.
+Pawl is a TypeScript library and CLI in `packages/pawl`. `packages/pawl-policy` is Santiago's policy, and `packages/pawl-eslint` is the ESLint toolkit: a package whose dependencies are ESLint, typescript-eslint and the plugins of the packs, which the policy depends on so a project installs no plugin by hand. The website and docs are in `apps/docs`: Astro Starlight for the doc pages, Lumen UI for the landing page and custom components. See `apps/docs/README.md`.
 
 ## Commands
 
@@ -39,8 +39,8 @@ A new engine is an `Engine` in `engines/<name>/engine.ts`, added to `engines/reg
 
 ## Rules of the codebase
 
-- Zero dependencies. Every engine, formatter and ESLint plugin is an optional peer. Use Node built-ins.
-- A pack in `src/catalog/packs.ts` is data only. Never import a plugin from pawl; load it from the project.
+- Zero dependencies. Every engine and formatter is an optional peer; ESLint plugins are not peers at all, so a package manager never installs them for a project that runs Biome alone. Use Node built-ins.
+- A pack in `src/catalog/packs.ts` is data only. Never import a plugin from pawl; load it from the project, or from the ESLint toolkit the project has (`src/project/toolkit.ts`), in that order.
 - Source imports use the `.ts` extension. Only erasable TypeScript syntax: no enums, no parameter properties.
 - The rule catalog in `src/catalog/rules.ts` is the product. A test checks every Biome mapping against the pinned Biome schema.
 - After changing a rule, the style or the Biome version, run `pnpm --filter @santi020k/pawl run preset` and `pnpm --filter @santi020k/pawl run docs:rules`, and commit the results.
@@ -53,7 +53,7 @@ A new engine is an `Engine` in `engines/<name>/engine.ts`, added to `engines/reg
 - The policy carries rule options in two shapes. `options` is ESLint's shape and goes to ESLint and Oxlint only. `biomeOptions` is Biome's shape and goes to Biome only, where it replaces the options the catalog gives the rule. Never translate one shape into the other.
 - A guard in `src/catalog/guards.ts` is data only: imports and code patterns to refuse for one library. Every entry needs a message that says what to do instead. A code pattern has two forms that must match the same code: an ESLint selector and a GritQL pattern, which pawl writes into the project's `.pawl/rules/` for Biome. Test both against the real engines.
 - The Docker checks in `src/scans/docker.ts` and the Markdown checks in `src/scans/markdown.ts` are the only rules pawl implements itself as line scans, because no engine reads those files. Keep each one a plain line scan that skips what is not prose or instructions, with a test for a file that is wrong and one that is fine. They honour the same ignores as the engines (`src/project/ignores.ts`).
-- A new pack needs its plugin as an optional peer in `packages/pawl/package.json`, and a run against the real plugin before it ships.
+- A new pack needs a `range` for its plugin and a run against the real plugin before it ships. When the plugin is small and fits a stack many projects use, add it to `packages/pawl-eslint/package.json` and to `TOOLKIT_BRINGS` in `src/project/toolkit.ts` (a test keeps the two equal). Leave large or niche plugins out of the toolkit: every project that uses the policy installs it.
 - Every engine failure must reach the user as a setup problem with exit code 2. Never report success when part of the check did not run.
 - Output has three readers. A person at a terminal gets the rich view (`terminal().rich`): symbols, code frames, the rail, colors where allowed. Coding agents, pipes and logs get plain text that stays the same from run to run; an agent's `check` and `fix` default to `--format agent`. Editors read `--format editor`. Spin only when `terminal().animate` says so and ask only when `terminal().interactive` does, so nothing waits for an answer nobody can give.
 - Pawl has no standard of its own for Rust, Swift or Kotlin. A language runs only when the policy names it in `languages`, with the project's own config; pawl applies the policy's levels to what the tool reports, by the tool's rule name (`clippy:needless_return`). A tool that is not installed is `language-tool-missing`, a blocking setup problem.

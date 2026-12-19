@@ -74,7 +74,7 @@ Requires Node 22.18 or later.
 
 ## Design decisions
 
-- **TypeScript, zero dependencies.** Every engine, formatter and plugin is an optional peer that the project installs.
+- **TypeScript, zero dependencies.** Every engine and formatter is an optional peer that the project installs. The ESLint plugins come in one package, `@santi020k/pawl-eslint`, which `@santi020k/pawl-policy` brings with it.
 - **Biome by default, not by force.** It lints and formats in one binary, so it is what auto picks. ESLint and Prettier are equal choices.
 - **ESLint's rule names are the vocabulary.** `biome:group/name` reaches a Biome-only rule; any other unknown name is passed to ESLint.
 - **Thin config files.** A project's `biome.json` extends `@santi020k/pawl/biome` and holds only what its policy changes.

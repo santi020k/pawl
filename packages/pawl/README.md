@@ -224,7 +224,7 @@ Findings keep the tool's rule name, such as `clippy:unwrap_used`, and `rules` an
 
 ## Choosing tools
 
-Pawl has no dependencies. Every tool is an optional peer, and `init` installs the ones you pick.
+Pawl has no dependencies. Every tool is an optional peer, and `init` installs the ones you pick. The ESLint plugins of the packs come from the project or from `@santi020k/pawl-eslint`, the ESLint toolkit, which installs them in one package.
 
 | Job    | Choices                 | Default on auto |
 | ------ | ----------------------- | --------------- |

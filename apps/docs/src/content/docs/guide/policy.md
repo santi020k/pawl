@@ -142,7 +142,7 @@ export default {
 npm install --save-dev @santi020k/pawl@latest @santi020k/pawl-policy@latest
 ```
 
-Install it with pawl, as above: the two share one version, and the policy names pawl as a peer dependency, so npm refuses a policy that is newer than the installed pawl.
+Install it with pawl, as above: the two share one version, and the policy names pawl as a peer dependency, so npm refuses a policy that is newer than the installed pawl. The policy depends on [the ESLint toolkit](/guide/install/#the-eslint-toolkit), `@santi020k/pawl-eslint`, so the ESLint plugins of the packs come with it: the project installs no plugin by hand.
 
 Repos extend it. A repo can still tighten any rule, but an attempt to loosen a locked one is ignored and reported by `pawl check` and `pawl doctor`.
 
@@ -158,7 +158,7 @@ export default {
 }
 ```
 
-Name `@santi020k/pawl` as a peer dependency in the package's `package.json`, such as `"peerDependencies": { "@santi020k/pawl": "^1.1.0" }` for the oldest pawl it was tested with, so that a repo with an older pawl hears about it when it installs the policy.
+Name `@santi020k/pawl` as a peer dependency in the package's `package.json`, such as `"peerDependencies": { "@santi020k/pawl": "^1.1.0" }` for the oldest pawl it was tested with, so that a repo with an older pawl hears about it when it installs the policy. To bring the ESLint plugins with the policy, add `@santi020k/pawl-eslint` to its `dependencies`, or any plugin of your own: pawl looks for the toolkit through each package the repo depends on.
 
 :::note
 Policy packages must ship JavaScript, because Node does not run TypeScript from `node_modules`.

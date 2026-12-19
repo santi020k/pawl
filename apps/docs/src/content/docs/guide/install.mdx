@@ -1,6 +1,6 @@
 ---
 title: Install
-description: "Install pawl with npm, pnpm, yarn or Bun. It needs Node 22.18 or later and has no dependencies: Biome, Oxlint, ESLint, Prettier and plugins are optional peers."
+description: "Install pawl with npm, pnpm, yarn or Bun. It needs Node 22.18 or later and has no dependencies: Biome, Oxlint, ESLint and Prettier are optional peers, and @santi020k/pawl-eslint brings the ESLint plugins in one install."
 head: [{ tag: title, content: "Install pawl with npm, pnpm, yarn or Bun | pawl" }]
 ---
 
@@ -64,7 +64,7 @@ If the install fails, pawl prints the command to run yourself and exits with cod
 
 ## The tools
 
-Pawl has no dependencies. Every engine, formatter and ESLint plugin is an optional peer: your project installs the ones it uses, and pawl loads them from there.
+Pawl has no dependencies. Every engine and formatter is an optional peer: your project installs the ones it uses, and pawl loads them from there. ESLint plugins are not peers, so a package manager never installs them into a project that runs Biome alone; they come from the project or from [the ESLint toolkit](#the-eslint-toolkit).
 
 | Package          | What it is for                                     | Peer range       |
 | ---------------- | -------------------------------------------------- | ---------------- |
@@ -87,9 +87,11 @@ In a TypeScript project, `init` also installs `oxlint-tsgolint`. Oxlint runs the
 
 ### ESLint as the linter
 
-When ESLint is the linter, `init` also installs `@eslint/js`, and `typescript-eslint` in a TypeScript project. These run the `javascript` and `typescript` packs. It also installs the plugins that the rules of the standard need when ESLint runs them in place of Biome: `eslint-plugin-unicorn`, `eslint-plugin-promise`, `eslint-plugin-unused-imports`, `eslint-plugin-import-x`, `eslint-plugin-no-only-tests`, and `@vitest/eslint-plugin` in a project that tests with Vitest. The `import/*` rules run with `eslint-plugin-import-x`, registered under `import`, because `eslint-plugin-import` does not support ESLint 10 yet; a project that already has `eslint-plugin-import` keeps it, and a rule the plugin in use does not implement is listed by `pawl doctor`. These are the plugins `pawl doctor` would otherwise report as missing. `pawl add`, in a project that ESLint lints, installs the ones that are missing too. With `--no-install`, `init` and `add` write them into `devDependencies` with the rest.
+When ESLint is the linter, `init` also installs `@eslint/js`, and `typescript-eslint` in a TypeScript project. These run the `javascript` and `typescript` packs. It also installs [the ESLint toolkit](#the-eslint-toolkit), which brings the plugins that the rules of the standard need when ESLint runs them in place of Biome: `eslint-plugin-unicorn`, `eslint-plugin-promise`, `eslint-plugin-unused-imports`, `eslint-plugin-import-x`, `eslint-plugin-no-only-tests`, and `@vitest/eslint-plugin` in a project that tests with Vitest. The `import/*` rules run with `eslint-plugin-import-x`, registered under `import`, because `eslint-plugin-import` does not support ESLint 10 yet; a project that already has `eslint-plugin-import` keeps it, and a rule the plugin in use does not implement is listed by `pawl doctor`. These are the plugins `pawl doctor` would otherwise report as missing. `pawl add`, in a project that ESLint lints, installs the ones that are missing too, unless the project has the toolkit. With `--no-install`, `init` and `add` write them into `devDependencies` with the rest.
 
-| Package                 | Peer range |
+None of these is a peer of pawl. `pawl doctor` checks the plugin of each active pack against the pack's floor, wherever it comes from:
+
+| Package                 | Floor      |
 | ----------------------- | ---------- |
 | `@eslint/js`            | `>=9.0.0`  |
 | `typescript-eslint`     | `>=8.15.0` |
@@ -97,13 +99,21 @@ When ESLint is the linter, `init` also installs `@eslint/js`, and `typescript-es
 | `eslint-plugin-promise` | `>=7.0.0`  |
 | `@vitest/eslint-plugin` | `>=1.0.0`  |
 
-The other three plugins are not peers of pawl, and `pawl doctor` does not check their versions.
-
-Under npm, these plugins go in last, in a command of their own. npm refuses a whole install when the peer range of one package leaves out a version the project has: `@vitest/eslint-plugin` 1.6.28 leaves out TypeScript 5. Then only that last command fails: pawl says so and exits with code 2, with pawl and ESLint already installed, and `pawl doctor` names the plugins that are still missing. pnpm, Yarn and Bun warn about such a range and install the plugin.
+Under npm, the toolkit or the plugins go in last, in a command of their own. npm refuses a whole install when the peer range of one package leaves out a version the project has: `@vitest/eslint-plugin` 1.6.28 leaves out TypeScript 5. Then only that last command fails: pawl says so and exits with code 2, with pawl and ESLint already installed, and `pawl doctor` names the plugins that are still missing. pnpm, Yarn and Bun warn about such a range and install the plugin.
 
 ### Plugins
 
-Each optional [pack](/guide/packs/) runs one ESLint plugin, and the plugin is an optional peer too, with a floor: the oldest version that passed a run of the pack against it. `pawl add <pack>` installs ESLint and the plugin. A pack that is wanted but whose plugin is missing, fails to load or is older than its floor is listed by `pawl doctor`.
+Each optional [pack](/guide/packs/) runs one ESLint plugin, with a floor: the oldest version that passed a run of the pack against it. `pawl add <pack>` installs ESLint and the plugin, unless the project's ESLint toolkit brings it. A pack that is wanted but whose plugin is missing, fails to load or is older than its floor is listed by `pawl doctor`.
+
+### The ESLint toolkit
+
+`@santi020k/pawl-eslint` is one package whose dependencies are ESLint, `@eslint/js`, `typescript-eslint` and the plugins of the packs for the stacks most projects use: the rule packs (`unicorn`, `regexp`, `node`, `promise`, `sonarjs`, `security`, `perfectionist`, `jsdoc`, `depend`), the formats (`jsonc`, `yaml`, `toml`, `html`, `package-json`, `pnpm`), the test runners (`vitest`, `jest`, `jest-dom`, `testing-library`, `playwright`, `cypress`), the frameworks (`astro`, `vue`, `svelte`, `solid`, `lit`, `angular`, `next`, `preact`, `react-hooks`, `hono`) and the libraries (`zod`, `tailwind`, `tanstack-query`, `tanstack-router`), with the plugins the standard's own rules need under ESLint (`unused-imports`, `no-only-tests`, `import-x`, `react-refresh`).
+
+Pawl looks for ESLint and each plugin in the project first, then in the toolkit, so a version the project installs itself always wins. The toolkit can be a dev dependency of the project, or come with its policy: `@santi020k/pawl-policy` depends on it, so a project that extends that policy installs `@santi020k/pawl` and `@santi020k/pawl-policy` and nothing else. A pack for something the project depends on, such as `astro` or `vitest`, then switches on by itself once an `eslint.config.js` runs ESLint next to Biome.
+
+The plugins that are large or fit few projects are not in it, and a project that wants their packs installs them itself: `markdown`, `mdx`, `graphql`, `cspell`, `stencil`, `storybook`, `nest`, `swagger`, `jsx-a11y`, `compat`, `i18next`, `ai` and `astro-doctor`.
+
+`init` installs the toolkit in place of the plugins it brings, so a project gets one package instead of one per pack; ESLint, `@eslint/js` and `typescript-eslint` stay the project's own, for editors and scripts that look for them there. `pawl add <pack>` installs only the plugin of the pack, unless the project has the toolkit already. `pawl migrate` keeps the plugins the old config used, at their versions.
 
 ## Check the install
 

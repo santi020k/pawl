@@ -304,4 +304,36 @@ export default [
     await expectSame(before, after, ['src/index.js', 'apps/web/index.js', 'apps/web/deep/future.js'], ['no-debugger'])
     expect(migration.policy.overrides?.map(override => override.files)).toEqual([['/**/*.js'], ['/apps/web/**/*.js']])
   })
+  it('reads a config with a block per workspace package and hundreds of rules in seconds', async () => {
+    // @santi020k/eslint-config-basic's own repo: 84 workspace packages, each repeating the root's rules.
+    // Comparing every rule with every earlier block took minutes and looked like a hang.
+    const rules = Object.fromEntries(Array.from({ length: 300 }, (_, index) => [`no-rule-${index}`, 'error']))
+    const workspaces = Array.from({ length: 84 }, (_, index) => `packages/p${index}`)
+    // Each block names several kinds of file, as the configs for TypeScript and frameworks do.
+    const kinds = ['js', 'jsx', 'ts', 'tsx', 'mjs', 'cjs', 'mts', 'cts']
+    const sources = (dir: string) => kinds.map(kind => `${dir}**/*.${kind}`)
+    const tests = (dir: string) => kinds.map(kind => `${dir}**/*.test.${kind}`)
+    const entries = [
+      { files: sources(''), rules },
+      { files: tests(''), rules: { 'no-rule-0': 'off' } },
+      ...workspaces.flatMap(dir => [
+        { files: sources(`${dir}/`), rules },
+        { files: tests(`${dir}/`), rules: { 'no-rule-0': 'off' } }
+      ])
+    ]
+    const plugin = `{ rules: Object.fromEntries(Array.from({ length: 300 }, (_, i) => ['no-rule-' + i, { meta: { type: 'problem' }, create: () => ({}) }])) }`
+    const config = `const plugin = ${plugin}
+export default ${JSON.stringify(entries)}.map(entry => ({ ...entry, plugins: { p: plugin }, rules: Object.fromEntries(Object.entries(entry.rules).map(([name, level]) => ['p/' + name, level])) }))
+`
+    const root = fixture(config)
+    const started = performance.now()
+    const { overrides } = await readMigrationScopes(join(root, 'eslint.config.js'), undefined, undefined)
+
+    expect(performance.now() - started).toBeLessThan(5_000)
+    // Each workspace repeats the root, so it keeps only the rule the root's test entry turned off before it.
+    const kept = overrides.filter(override => override.files.some(file => file.startsWith('/packages/')))
+
+    expect(kept.length).toBeGreaterThan(0)
+    expect(new Set(kept.flatMap(override => Object.keys(override.rules ?? {})))).toEqual(new Set(['p/no-rule-0']))
+  })
 })

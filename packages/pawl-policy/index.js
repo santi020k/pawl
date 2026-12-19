@@ -24,7 +24,10 @@ const policy = {
     '@typescript-eslint/no-invalid-void-type': 'error',
     '@typescript-eslint/no-unnecessary-type-assertion': 'error',
     // A declaration or an arrow function is the author's call. Strict would warn about it.
-    'func-style': 'off'
+    'func-style': 'off',
+    // TypeScript and the bundler already refuse an import that does not resolve, and they know the
+    // virtual modules (astro:*, cloudflare:*) and path aliases this check reports by mistake.
+    'import/no-unresolved': 'off'
   },
   overrides: [
     // Scripts and command-line entry points talk to a person through the console.

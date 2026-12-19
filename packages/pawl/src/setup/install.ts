@@ -1,4 +1,4 @@
-import { closeSync, existsSync, openSync, readSync } from 'node:fs'
+import { closeSync, existsSync, openSync, readFileSync, readSync } from 'node:fs'
 import { join } from 'node:path'
 import { getPack, PACKS } from '../catalog/packs.ts'
 import { BIOME_VERSION } from '../engines/biome/config.ts'
@@ -181,6 +181,45 @@ export const upgradeCommand = (
 }
 
 /**
+ * The packages the default catalog of a pnpm workspace names, read from pnpm-workspace.yaml: the
+ * keys under a top-level `catalog:`. Named catalogs are left out, since pawl cannot tell which one a
+ * package belongs to.
+ */
+export const pnpmCatalog = (root: string): Set<string> => {
+  let text: string
+
+  try {
+    text = readFileSync(join(root, 'pnpm-workspace.yaml'), 'utf8')
+  } catch {
+    return new Set()
+  }
+
+  const names = new Set<string>()
+  let inside = false
+
+  for (const line of text.split(/\r?\n/)) {
+    if (/^catalog:\s*(?:#.*)?$/.test(line)) {
+      inside = true
+      continue
+    }
+
+    if (!inside || /^\s*(?:#.*)?$/.test(line)) continue
+
+    if (!/^\s/.test(line)) {
+      inside = false
+      continue
+    }
+
+    const key = /^\s+(?:"([^"]+)"|'([^']+)'|([^\s:'"#][^:]*?))\s*:/.exec(line)
+    const name = key?.[1] ?? key?.[2] ?? key?.[3]
+
+    if (name) names.add(name)
+  }
+
+  return names
+}
+
+/**
  * The command that adds packages to the root of the project with its own package manager, and
  * then the plugins in `after`. npm refuses a whole install when the peer ranges of one package
  * leave out what is there, as eslint-plugin-import's leave out ESLint 10, so under npm those go in
@@ -193,10 +232,14 @@ export const installCommand = (
 ): string => {
   const manager = detection.packageManager ?? 'npm'
   const start = rootStart(detection, manager, DEV_FLAG[manager])
-  // Biome is pinned: pawl reads a report format Biome may change between releases.
-  const specs = packages.map(name =>
-    name === '@biomejs/biome' || name === 'vue-eslint-parser' ? `${name}@${TOOL_RANGES[name]}` : name
-  )
+  const catalog = manager === 'pnpm' ? pnpmCatalog(detection.root) : new Set<string>()
+  const specs = packages.map(name => {
+    // Biome is pinned, also over a catalog: pawl reads a report format Biome may change between releases.
+    if (name === '@biomejs/biome' || name === 'vue-eslint-parser') return `${name}@${TOOL_RANGES[name]}`
+
+    // A package the workspace catalog names keeps the catalog's version, as the rest of the repo does.
+    return catalog.has(name) ? `${name}@catalog:` : name
+  })
 
   if (manager !== 'npm' || after.length === 0 || specs.length === 0)
     return commandFrom(manager, start, [...specs, ...after])

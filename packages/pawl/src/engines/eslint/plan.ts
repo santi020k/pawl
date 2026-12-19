@@ -1198,7 +1198,8 @@ const integrateConfig = (
   config: FlatConfig[],
   options: EslintPlanOptions,
   plan: EslintPlan,
-  rootConfigs: readonly string[] = []
+  rootConfigs: readonly string[] = [],
+  lockedPlugins: Readonly<Record<string, unknown>> = {}
 ): FlatConfig[] => {
   const virtual = processorFiles(options.root, options.untypedFiles ?? [], skippedFolder(options))
   const toolConfigs = [...TOOL_CONFIG_FILES, ...rootConfigs]
@@ -1206,6 +1207,7 @@ const integrateConfig = (
   const all = [...config, ...configBlocks(options.baseConfig ?? [])]
   const plugins: Record<string, unknown> = Object.assign(
     {},
+    lockedPlugins,
     ...all.flatMap(block => (isRecord(block.plugins) ? [block.plugins] : [])),
     options.plugins
   )
@@ -1290,6 +1292,9 @@ const integrateConfig = (
       prefix &&
       (!isRecord(plugin) || !isRecord(plugin.rules) || !isRecord(plugin.rules[eslintName.slice(prefix.length + 1)]))
     ) {
+      // The fast linter enforces it on the files it lints, so a missing plugin only leaves ESLint's
+      // own files, such as the templates of a framework pack, without the floor.
+      if (fastLinterCovers(name, options)) continue
       plan.notEnforced.push({ rule: name, needs: `a ${prefix} implementation for the locked rule`, required: true })
       continue
     }
@@ -1399,6 +1404,42 @@ const validatePackFiles = (options: EslintPlanOptions): void => {
   }
 }
 
+/** Biome or Oxlint is the linter and enforces this rule, so ESLint need not. */
+const fastLinterCovers = (
+  name: string,
+  {
+    biomeActive,
+    oxlintActive,
+    oxlintTypeAware
+  }: Pick<EslintPlanOptions, 'biomeActive' | 'oxlintActive' | 'oxlintTypeAware'>
+): boolean =>
+  (biomeActive && getRule(name)?.biome !== undefined) ||
+  (oxlintActive === true && oxlintCovers(getRule(name)?.name ?? name, oxlintTypeAware))
+
+/**
+ * The plugins of the locked rules the fast linter covers, where the project has
+ * them. The rest of the plan leaves those rules to the fast linter and loads no plugin for them,
+ * but the floor that keeps a shared config from loosening them still names them.
+ */
+const lockedFloorPlugins = async (options: EslintPlanOptions, build: Build): Promise<Record<string, unknown>> => {
+  const found: Record<string, unknown> = {}
+
+  for (const name of options.policy.locked) {
+    if (notFor(name, 'eslint') || !fastLinterCovers(name, options)) continue
+
+    const prefix = rulePrefix(scopedRule(name, 'eslint') ?? name)
+
+    if (!prefix || prefix === TS_PREFIX || found[prefix] !== undefined || options.plugins?.[prefix] !== undefined)
+      continue
+
+    const known = build.plugins.get(prefix) ?? (await importRulePlugin(options.root, options.pluginRoots ?? [], prefix))
+
+    if (known.module) found[prefix] = known.module
+  }
+
+  return found
+}
+
 /** Work out the ESLint configuration for a policy, and what it cannot cover. */
 export const eslintPlan = async (given: EslintPlanOptions): Promise<EslintPlan> => {
   const sharedPlugins: Record<string, unknown> = {}
@@ -1417,16 +1458,14 @@ export const eslintPlan = async (given: EslintPlanOptions): Promise<EslintPlan> 
     if (!isRecord(plugin)) throw new Error(`The supplied ${prefix} plugin must be an object.`)
   }
   validatePackFiles(options)
-  const { root, biomeActive, typescript } = options
+  const { root, typescript } = options
   const loadedTs: Loaded = typescript ? await importVia(root, options.pluginRoots ?? [], 'typescript-eslint') : {}
   const suppliedTs = options.plugins?.[TS_PREFIX]
   const ts: Loaded =
     typescript && suppliedTs !== undefined ? { module: { ...loadedTs.module, plugin: suppliedTs } } : loadedTs
   const build: Build = {
     options,
-    covered: name =>
-      (biomeActive && getRule(name)?.biome !== undefined) ||
-      (options.oxlintActive === true && oxlintCovers(getRule(name)?.name ?? name, options.oxlintTypeAware)),
+    covered: name => fastLinterCovers(name, options),
     ts,
     plugins: new Map(typescript ? [[TS_PREFIX, ts]] : []),
     pluginPackages: new Set(loadedTs.module ? ['typescript-eslint'] : []),
@@ -1466,7 +1505,10 @@ export const eslintPlan = async (given: EslintPlanOptions): Promise<EslintPlan> 
     pluginPackages: [...build.pluginPackages]
   }
 
-  plan.config = scopeRunnerRules(integrateConfig(config, options, plan, build.untypedRootConfigs), options)
+  plan.config = scopeRunnerRules(
+    integrateConfig(config, options, plan, build.untypedRootConfigs, await lockedFloorPlugins(options, build)),
+    options
+  )
   validateSuppliedRules(plan.config, options, plan)
 
   return plan

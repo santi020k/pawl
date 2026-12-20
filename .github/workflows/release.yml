@@ -55,7 +55,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up pnpm workspace
-        uses: santi020k/quality/actions/setup-pnpm@b82bbde055109af500c6dce38b2d55970604b565 # v4.3.0
+        uses: santi020k/quality/actions/setup-pnpm@9a2106785c2493d8c7aff3a0dc6c8b9e66c73aab # v4.4.0
         with:
           cache-save: default-branch
           node-version: 22
@@ -161,7 +161,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up pnpm workspace
-        uses: santi020k/quality/actions/setup-pnpm@b82bbde055109af500c6dce38b2d55970604b565 # v4.3.0
+        uses: santi020k/quality/actions/setup-pnpm@9a2106785c2493d8c7aff3a0dc6c8b9e66c73aab # v4.4.0
         with:
           cache-save: default-branch
           node-version: 22
@@ -183,7 +183,7 @@ jobs:
         run: pnpm run check:packed-install
 
       - name: Set up Quality
-        uses: santi020k/quality/actions/setup-quality@b82bbde055109af500c6dce38b2d55970604b565 # v4.3.0
+        uses: santi020k/quality/actions/setup-quality@9a2106785c2493d8c7aff3a0dc6c8b9e66c73aab # v4.4.0
 
       # Builds the packages, repeats the catalog-level comparison, publishes each version npm does not
       # have yet with provenance through trusted publishing, waits until npm serves it, then creates

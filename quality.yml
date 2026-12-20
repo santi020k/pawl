@@ -6,6 +6,8 @@
 # and report their findings. Biome stays enabled for `quality format` and
 # `quality fix` only, so its checks never run twice.
 version: 1
+stack:
+  required: [quality, pawl, commitprompt, tilde, og, lumen, astro-doctor]
 output: pretty
 tools:
   actionlint:

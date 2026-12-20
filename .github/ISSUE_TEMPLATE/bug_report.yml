@@ -1,0 +1,32 @@
+name: Bug report
+description: Report an unexpected result, a setup failure or a problem with a rule.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For setup problems, try the [troubleshooting guide](https://pawl.santi020k.com/guide/troubleshooting/) first.
+        This report is public. Remove secrets, private paths and proprietary code. Follow the [security policy](https://github.com/santi020k/pawl/security/policy) for suspected vulnerabilities.
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How can we reproduce the problem?
+      description: Include the command you ran, a small code sample and any relevant policy or tool settings.
+      placeholder: |
+        1. Start with…
+        2. Run…
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened, and what did you expect?
+      description: Include the rule name, exit code or relevant lines of output if available.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Share the Pawl, Node.js and tool versions, your operating system and package manager. You can find most of this in `npx --no pawl doctor`.
+      render: text

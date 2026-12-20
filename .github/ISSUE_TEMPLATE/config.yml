@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Getting started
+    url: https://pawl.santi020k.com/guide/getting-started/
+    about: Install Pawl, choose your tools and record your first baseline.
+  - name: Troubleshooting
+    url: https://pawl.santi020k.com/guide/troubleshooting/
+    about: Diagnose missing tools, CI failures and unexpected exit codes.
+  - name: Security policy
+    url: https://github.com/santi020k/pawl/security/policy
+    about: Read how to report a suspected vulnerability privately.

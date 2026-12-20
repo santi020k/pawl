@@ -68,7 +68,7 @@ jobs:
 
       - name: Set up Quality
         if: steps.release.outputs.wait != 'true'
-        uses: ./.github/actions/setup-quality
+        uses: santi020k/quality/actions/setup-quality@b82bbde055109af500c6dce38b2d55970604b565 # v4.3.0
 
       # Writes docs=true when the docs changed since their last recorded deployment. The release is
       # left pending, not recorded, so the run that the Release workflow starts still deploys it.
@@ -123,12 +123,13 @@ jobs:
           persist-credentials: false
 
       - name: Set up pnpm workspace
-        uses: santi020k/quality/actions/setup-pnpm@b89d1ffae989eda64a1476220cb7c8614ee95506 # v4.1.0
+        uses: santi020k/quality/actions/setup-pnpm@b82bbde055109af500c6dce38b2d55970604b565 # v4.3.0
         with:
+          cache-save: default-branch
           node-version-file: .nvmrc
 
       - name: Set up Quality
-        uses: ./.github/actions/setup-quality
+        uses: santi020k/quality/actions/setup-quality@b82bbde055109af500c6dce38b2d55970604b565 # v4.3.0
 
       # Built here, without the task cache: the changelog page dates each version by its tag, which
       # no build input records.
@@ -166,7 +167,7 @@ jobs:
       # sitemap. The deployment is already recorded, so a failure here reports the live site and does
       # not hold the next deployment back.
       - name: Inspect the live docs metadata
-        uses: santi020k/quality/actions/inspect-metadata@b89d1ffae989eda64a1476220cb7c8614ee95506 # v4.1.0
+        uses: santi020k/quality/actions/inspect-metadata@b82bbde055109af500c6dce38b2d55970604b565 # v4.3.0
         with:
           urls: https://pawl.santi020k.com/
           sitemap: true

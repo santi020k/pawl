@@ -10,7 +10,7 @@ catalog:
   "@fontsource-variable/geist": ^5.3.1
   "@fontsource-variable/geist-mono": ^5.3.1
   "@santi020k/astro-doctor": ^2.0.0
-  "@santi020k/commitprompt": ^2.0.0
+  "@santi020k/commitprompt": ^2.1.0
   "@santi020k/lumen-astro": ^6.1.0
   "@santi020k/og": ^2.0.1
   "@santi020k/tilde": 1.1.0

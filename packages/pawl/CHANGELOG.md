@@ -22,11 +22,11 @@
 
 - `pawl init` in a pnpm workspace with a catalog installs what the catalog names from it, as `eslint@catalog:`, and writes `catalog:` in `devDependencies` with `--no-install`. Biome stays pinned to the version pawl takes.
 
-- `pawl init` and `pawl migrate` now explain how to convert a legacy ESLint config. To keep your rules, run `npx @eslint/migrate-config .eslintrc.json` with your own filename, then run `pawl migrate` on the resulting flat config with ESLint 9.35 or later. Neither command runs the converter for you. The "Left out" note for scoped parsers and globals now names the correct policy keys, `detect` and an override's `globals`.
+- `pawl init` and `pawl migrate` now explain how to convert a legacy ESLint config. To keep your rules, run `npx @eslint/migrate-config .eslintrc.json` with your own filename. For `eslintConfig` in `package.json`, use `package.json` as the filename and rename the generated `package.mjs` to `eslint.config.mjs`. Review the flat config, then run `pawl migrate` with ESLint 9.35 or later. The "Left out" note for scoped parsers and globals now names the correct policy keys, `detect` and an override's `globals`.
 
-- `readCheckReport` accepts setup codes and engine names that a later 1.x release adds. It uses the process exit code to interpret unknown setup codes and rejects reports that claim a blocked check can shrink the baseline. Any other exit code must still match the report, so an unknown code never turns a failed check into success. Setup codes and engine names must still look like `biome-missing` or `swift-format`.
-  
-  This does not break users: every report that 1.0.0 accepted reads the same. A `switch` on `setup[].code`, `findings[].engine` or `engines` should have a default branch for names this release does not list.
+- `readCheckReport` accepts setup codes and engine names that a later 1.x release adds. With an unknown setup code, exit `2` indicates a setup problem. Outside CI, it also means the check was blocked, so the parser rejects a claim that the baseline can shrink. Other exit codes must still match the report. Setup codes and engine names must still look like `biome-missing` or `swift-format`.
+
+  This is backward compatible. Every report that 1.0.0 accepted reads the same. A `switch` on `setup[].code`, `findings[].engine` or `engines` should have a default branch for names this release does not list.
 
 - `pawl check` is faster: on pawl's own repository it takes about 40% less time. Its own scans, the count of tests and the search for comments that switch checks off now run while the engines do, in place of after them; a fix still waits for the engines, since they write the files. The check starts Biome's native binary directly, as `formatFiles` already did, without starting Node for Biome's launcher; it runs the launcher when `BIOME_BINARY` is set, and when the only binary in reach is not of the launcher's own version, which `formatFiles` now checks too. Detection reads only the test files that spell `node:test` for an import of it, and the hidden-character scan skips text that is all ASCII. Nothing a check reports changes.
 

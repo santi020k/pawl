@@ -1,0 +1,30 @@
+---
+import Search from '@astrojs/starlight/components/Search.astro'
+---
+
+<Search />
+
+<script>
+  // Starlight chooses the platform keys at runtime. Keep the words separate in the accessible name.
+  const button = document.querySelector('site-search button[data-open-modal]')
+  const shortcut = button?.querySelector('kbd')
+  if (button && shortcut) {
+    shortcut.before(' ')
+    shortcut.querySelector('kbd')?.after(' ')
+    button.setAttribute('aria-label', button.textContent.trim())
+  }
+
+  // Pagefind creates the field when the browser is idle, sometimes after the dialog has opened.
+  const search = document.querySelector('#starlight__search')
+  if (search) {
+    const labelField = (): void => {
+      const field = search.querySelector('input')
+      if (!field) return
+      field.setAttribute('aria-label', field.placeholder)
+      observer.disconnect()
+    }
+    const observer = new MutationObserver(labelField)
+    observer.observe(search, { childList: true, subtree: true })
+    labelField()
+  }
+</script>

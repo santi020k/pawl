@@ -23,3 +23,22 @@ const rules = Astro.locals.starlightRoute.id === 'reference/rules'
       </Default>
     )
 }
+
+<script>
+  // Keep wide tables keyboard-scrollable without adding a tab stop for every table that already fits.
+  const resize = new ResizeObserver(entries => {
+    for (const { target } of entries) {
+      const region = target.closest('.table-scroll')
+      if (!region) continue
+
+      if (region.scrollWidth > region.clientWidth) region.setAttribute('tabindex', '0')
+      else region.removeAttribute('tabindex')
+    }
+  })
+
+  for (const region of document.querySelectorAll('.table-scroll')) {
+    resize.observe(region)
+    const table = region.querySelector('table')
+    if (table) resize.observe(table)
+  }
+</script>

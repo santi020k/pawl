@@ -1,5 +1,5 @@
 {
-  "date": "2026-12-14",
+  "date": "2026-12-21",
   "machine": {
     "cpu": "Apple M5 Pro",
     "cores": 15,
@@ -9,50 +9,50 @@
   "versions": {
     "pawl": "1.1.0",
     "biome": "2.6.11",
-    "oxlint": "1.97.0",
+    "oxlint": "1.98.0",
     "eslint": "10.17.0"
   },
   "corpus": {
     "description": "pawl's own source and tests",
-    "files": 220,
-    "lines": 63018
+    "files": 226,
+    "lines": 63923
   },
   "runs": 10,
   "results": [
     {
       "id": "biome-alone",
       "label": "Biome alone, with the config pawl writes",
-      "medianMs": 163,
-      "minMs": 153,
-      "maxMs": 211
+      "medianMs": 182,
+      "minMs": 173,
+      "maxMs": 189
     },
     {
       "id": "pawl-biome",
       "label": "pawl check, Biome",
-      "medianMs": 521,
-      "minMs": 482,
-      "maxMs": 566
+      "medianMs": 321,
+      "minMs": 301,
+      "maxMs": 350
     },
     {
       "id": "pawl-oxlint",
       "label": "pawl check, Oxlint (Biome formats)",
-      "medianMs": 710,
-      "minMs": 645,
-      "maxMs": 733
+      "medianMs": 506,
+      "minMs": 491,
+      "maxMs": 534
     },
     {
       "id": "pawl-eslint",
       "label": "pawl check, ESLint (Biome formats)",
-      "medianMs": 6371,
-      "minMs": 6244,
-      "maxMs": 6414
+      "medianMs": 7894,
+      "minMs": 7471,
+      "maxMs": 10405
     },
     {
       "id": "hook",
       "label": "pawl fix --hook, one edited file",
-      "medianMs": 200,
-      "minMs": 197,
-      "maxMs": 210
+      "medianMs": 168,
+      "minMs": 165,
+      "maxMs": 233
     }
   ]
 }

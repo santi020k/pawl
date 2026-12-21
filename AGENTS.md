@@ -1,6 +1,6 @@
 # Working in this repo
 
-Pawl is a TypeScript library and CLI in `packages/pawl`. `packages/pawl-policy` is Santiago's policy, and `packages/pawl-eslint` is the ESLint toolkit: a package whose dependencies are ESLint, typescript-eslint and the plugins of the packs, which the policy depends on so a project installs no plugin by hand. The website and docs are in `apps/docs`: Astro Starlight for the doc pages, Lumen UI for the landing page and custom components. See `apps/docs/README.md`.
+Pawl is a TypeScript library and CLI in `packages/pawl`. `packages/pawl-policy` is Santiago's policy, and `packages/pawl-eslint` is the ESLint toolkit: a package whose dependencies are ESLint, typescript-eslint and the plugins of the packs, which the policy depends on so a project installs no plugin by hand. The website and docs are in `apps/docs`: Astro Starlight for the doc pages, Site v1 for the landing shell and built-site verification, and Lumen UI for the custom components. See `apps/docs/README.md`.
 
 ## Commands
 
@@ -42,7 +42,7 @@ A new engine is an `Engine` in `engines/<name>/engine.ts`, added to `engines/reg
 - Zero dependencies. Every engine and formatter is an optional peer; ESLint plugins are not peers at all, so a package manager never installs them for a project that runs Biome alone. Use Node built-ins.
 - A pack in `src/catalog/packs.ts` is data only. Never import a plugin from pawl; load it from the project, or from the ESLint toolkit the project has (`src/project/toolkit.ts`), in that order.
 - Source imports use the `.ts` extension. Only erasable TypeScript syntax: no enums, no parameter properties.
-- `tsc` is TypeScript 7 (`typescript` in the default catalog). It has no JavaScript API, so `astro check` in the docs and typescript-eslint in the ESLint fixtures take TypeScript 6 from the `astro-check` catalog. Drop that catalog once those tools support 7.
+- `tsc` is TypeScript 7 (`typescript` in the default catalog). Its compiler API differs from the one used by `astro check` and typescript-eslint, so the docs, toolkit and ESLint fixtures take TypeScript 6 from the `astro-check` catalog. Drop that catalog once those tools support 7.
 - The rule catalog in `src/catalog/rules.ts` is the product. A test checks every Biome mapping against the pinned Biome schema.
 - After changing a rule, the style or the Biome version, run `pnpm --filter @santi020k/pawl run preset` and `pnpm --filter @santi020k/pawl run docs:rules`, and commit the results.
 - A rule for one technology (React, Qwik, Vue, Svelte, Turborepo) gets that technology's tag, so it only applies where the technology is used.

@@ -114,6 +114,12 @@ header.header {
   -webkit-backdrop-filter: blur(12px) saturate(1.4);
 }
 
+/* Starlight resets the margins that Lumen uses to center the two overlaid icons. */
+.ui-theme-toggle > .ui-icon {
+  inset: 0;
+  margin: auto;
+}
+
 /* The search field reads as a quiet input until it is pointed at. */
 site-search button[data-open-modal] {
   color: var(--sl-color-gray-2);
@@ -502,8 +508,7 @@ starlight-tabs .tablist-wrapper ~ [role="tabpanel"] {
 
 /*
  * Tables read as data: mono header labels, hairline rows.
- * In a column wide enough for the widest table (Guards needs about 35rem), a table fills the column.
- * In a narrower one it keeps Starlight's horizontal scroll, with soft edges that show there is more.
+ * The Site wrapper scrolls horizontally on narrow screens, keeping the native table layout.
  */
 /*
  * Note: a size container also contains layout, so a position: fixed element placed inside doc content
@@ -517,6 +522,17 @@ starlight-tabs .tablist-wrapper ~ [role="tabpanel"] {
 .sl-markdown-content table:not(:where(.not-content *)) {
   font-size: 0.9375rem;
   line-height: 1.55;
+}
+
+.table-scroll > table {
+  display: table;
+  width: 100%;
+  overflow: visible;
+}
+
+.sl-markdown-content .table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
   background:
     linear-gradient(to right, var(--sl-color-bg) 40%, transparent) left center / 2rem 100% no-repeat local,
     linear-gradient(to left, var(--sl-color-bg) 40%, transparent) right center / 2rem 100% no-repeat local,
@@ -535,14 +551,6 @@ starlight-tabs .tablist-wrapper ~ [role="tabpanel"] {
   }
 }
 
-@container pawl-content (min-width: 37.5rem) {
-  .sl-markdown-content table:not(:where(.not-content *)) {
-    display: table;
-    width: 100%;
-    background: none;
-  }
-}
-
 .sl-markdown-content :is(th, td):not(:where(.not-content *)) {
   padding: 0.625rem 1rem;
   border-bottom-color: var(--sl-color-hairline-light);
@@ -556,7 +564,7 @@ starlight-tabs .tablist-wrapper ~ [role="tabpanel"] {
   padding-inline-end: 0;
 }
 
-.sl-markdown-content table th:not(:where(.not-content *)) {
+.sl-markdown-content table thead th:not(:where(.not-content *)) {
   padding-block: 0.5rem;
   border-bottom-color: hsl(var(--line));
   font-family: var(--pawl-font-mono);
@@ -568,7 +576,7 @@ starlight-tabs .tablist-wrapper ~ [role="tabpanel"] {
   color: var(--sl-color-gray-3);
 }
 
-.sl-markdown-content table th code:not(:where(.not-content *)) {
+.sl-markdown-content table thead th code:not(:where(.not-content *)) {
   text-transform: none;
 }
 

@@ -10,7 +10,7 @@ import { planMigrate } from '../src/setup/migrate/plan.ts'
 import { keptIgnores } from '../src/setup/migrate/read.ts'
 import { describeMigration } from '../src/setup/migrate/report.ts'
 import { applyPlan } from '../src/setup/plan.ts'
-import { link, PACKAGE_ROOT, project } from './helpers.ts'
+import { link, PACKAGE_ROOT, project, write } from './helpers.ts'
 
 const RANK = { off: 0, warn: 1, error: 2 } as const
 
@@ -341,6 +341,25 @@ describe('migrating from an ESLint config, with the real ESLint', { timeout: 60_
     expect(existsSync(join(root, 'eslint.config.js'))).toBe(true)
     for (const path of ['eslint.config.before-pawl.js', 'pawl.config.ts', '.pawl/migration.md'])
       expect(existsSync(join(root, path))).toBe(false)
+  })
+
+  it('explains how to name the flat config converted from package.json and then reads it', async () => {
+    const root = project({
+      'package.json': { name: 'fixture', eslintConfig: { rules: { 'no-console': 'off' } } },
+      'src/index.js': 'export const a = 1\n'
+    })
+    link(root, { eslint: true })
+
+    await expect(planMigrate({ root })).rejects.toThrow(
+      /npx @eslint\/migrate-config package\.json.*rename package\.mjs to eslint\.config\.mjs.*pawl migrate/
+    )
+    expect(existsSync(join(root, 'pawl.config.ts'))).toBe(false)
+
+    write(root, { 'eslint.config.mjs': "export default [{ rules: { 'no-console': 'off' } }]\n" })
+    const plan = await planMigrate({ root })
+
+    expect(plan.source).toBe('eslint.config.mjs')
+    expect(plan.policy.rules).toMatchObject({ 'no-console': 'off' })
   })
 
   it('says why when there is nothing to migrate', async () => {

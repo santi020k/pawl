@@ -66,7 +66,7 @@ New errors fail the check. Warnings pass by default. Use `--max-warnings 0` to f
 | [`@santi020k/pawl`](packages/pawl/README.md)               | The CLI and [TypeScript API](https://pawl.santi020k.com/reference/api/). The core package has zero runtime dependencies. |
 | [`@santi020k/pawl-policy`](packages/pawl-policy/README.md) | Santiago Molina’s strict policy, including locked rules and the ESLint toolkit.                                          |
 | [`@santi020k/pawl-eslint`](packages/pawl-eslint/README.md) | ESLint, typescript-eslint and plugins for common [rule packs](https://pawl.santi020k.com/guide/packs/).                  |
-| [`apps/docs`](apps/docs/README.md)                         | The website and documentation, built with Astro Starlight and Lumen UI.                                                  |
+| [`apps/docs`](apps/docs/README.md)                         | The website and documentation, built with Site v1, Astro Starlight and Lumen UI.                                         |
 
 See the [versioning policy](https://pawl.santi020k.com/reference/versioning/) for compatibility guarantees and the [eslint-config-basic comparison](docs/eslint-config-basic-comparison.md) for the original migration tables.
 

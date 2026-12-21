@@ -55,12 +55,12 @@ Node 22.18 or later.
 
    `init` looks at the repo, shows what it will change, and asks before writing. In a terminal it asks how to set up the tools, then what else to add: the editor, coding agents, a pre-commit hook or a GitHub workflow. In CI or under a coding agent it asks nothing, uses `auto`, and adds what the options say.
 
-2. Review the plan and accept it. `init` writes:
+2. Review the plan and accept it. `init` writes the following files and settings.
 
-   - `biome.json`, a few lines that extend the standard;
-   - `check` and `fix` scripts in `package.json`;
-   - `.vscode/settings.json`, so the editor formats and fixes on save, `.vscode/extensions.json`, which recommends the editor extension, and `.vscode/tasks.json`, with tasks that put pawl's findings in the Problems panel (see [Editors](/guide/editors/));
-   - `.pawl/baseline.json`, the findings the repo already has.
+   - `biome.json` extends the standard.
+   - `package.json` gets scripts for `pawl check` and `pawl fix` when the names are available.
+   - `.vscode/settings.json` enables formatting and fixes on save. `.vscode/extensions.json` recommends the editor extension, and `.vscode/tasks.json` adds tasks that put findings in the Problems panel (see [Editors](/guide/editors/)).
+   - `.pawl/baseline.json` records the findings the repo already has.
 
 3. Commit the result, baseline included. From now on, `pawl check` fails only on new findings.
 
@@ -97,7 +97,9 @@ pawl explain no-console # what a rule does, and its level in this repo
 pawl doctor             # check the setup and the tool versions
 ```
 
-Pawl is a dependency of the project, so a shell finds it through the package manager: `npx --no pawl check`, `pnpm exec pawl check`, `yarn pawl check` or `bunx pawl check`. `init` also adds `check` and `fix` scripts to `package.json`, or `pawl:check` and `pawl:fix` when those names are taken, so `npm run check` works too.
+Run the project's copy of pawl with `npx --no pawl check`, `pnpm exec pawl check`, `yarn pawl check` or `bunx pawl check`.
+
+To use a `package.json` script, check which name `init` added. By default, run `npm run check`. If `check` was taken, use `npm run pawl:check`. If both names were taken, `init` adds no check script, so use the direct command above. The same rules apply to `fix` and `pawl:fix`. A command that already has a script keeps its existing name.
 
 The engines also work on their own: `npx biome check` and `npx eslint .` use the same config files.
 

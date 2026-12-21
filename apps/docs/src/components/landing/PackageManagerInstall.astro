@@ -1,6 +1,12 @@
 ---
 import { InstallCommand, Tabs, TabsList, TabsPanel, TabsTrigger } from '@santi020k/lumen-astro'
 
+interface Props {
+  context: string
+}
+
+const { context } = Astro.props
+
 const managers = [
   { name: 'npm', runner: 'npx' },
   { name: 'pnpm', runner: 'pnpm dlx' },
@@ -11,14 +17,14 @@ const managers = [
 
 <div class="install">
   <Tabs initialValue="npm" storageKey="pawl-package-manager">
-    <TabsList aria-label="Package manager">
+    <TabsList aria-label={`${context} package manager`}>
       {managers.map(({ name }) => (
         <TabsTrigger value={name} aria-selected={name === 'npm'}>{name}</TabsTrigger>
       ))}
     </TabsList>
     {managers.map(({ name, runner }) => (
       <TabsPanel value={name} hidden={name !== 'npm'}>
-        <InstallCommand command={`${runner} @santi020k/pawl init`} label={`${name} setup command`} />
+        <InstallCommand command={`${runner} @santi020k/pawl init`} label={`${context} with ${name}`} />
       </TabsPanel>
     ))}
   </Tabs>

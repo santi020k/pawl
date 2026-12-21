@@ -3,11 +3,12 @@
  * The page shell for the landing page. The docs use Starlight's shell; this one shares its
  * theme setting ("starlight-theme" in localStorage), so a theme picked on either side sticks.
  */
-import UIPrimitives from '@santi020k/lumen-astro/runtime'
-import MetadataHead from '@santi020k/og/astro/head'
 import { definePageMetadata } from '@santi020k/og/metadata'
-import { composeJsonLd, serializeJsonLd } from '@santi020k/og/schema'
+import { composeJsonLd } from '@santi020k/og/schema'
+import SiteDocument from '@santi020k/site/astro/components/SiteDocument.astro'
 
+import SiteFooter from '../components/landing/SiteFooter.astro'
+import SiteHeader from '../components/landing/SiteHeader.astro'
 import { locale, siteName, software, sourceCode, website } from '../metadata.ts'
 import { currentVersion } from '../releases.ts'
 
@@ -41,41 +42,24 @@ const site = { siteUrl: Astro.site ?? Astro.url.origin, siteName, locale }
 
 // The site, the CLI as a product (version, price, npm and GitHub) and its repository, from metadata.ts.
 // The version is the newest one on npm, as the changelog has it, where metadata.ts has the one in package.json.
-const jsonLd = serializeJsonLd(
-  composeJsonLd(website, { ...software, ...(version ? { softwareVersion: version } : {}) }, sourceCode)
-)
+const structuredData = composeJsonLd(website, { ...software, ...(version ? { softwareVersion: version } : {}) }, sourceCode)
 ---
 
-<!doctype html>
-<html lang="en" data-theme="dark">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <MetadataHead page={page} site={site} />
+<SiteDocument
+  page={page}
+  site={site}
+  siteName={siteName}
+  structuredData={structuredData}
+  themeStorageKey="starlight-theme"
+  themeColorDark="#14231D"
+  themeColorLight="#F5F7F2"
+  maskIconColor="#3D6B00"
+>
+  <Fragment slot="head">
     <link rel="icon" href="/favicon.ico" sizes="32x32" />
-    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="sitemap" href="/sitemap-index.xml" />
-    <link rel="manifest" href="/site.webmanifest" />
-    <meta name="theme-color" content="#14231D" media="(prefers-color-scheme: dark)" />
-    <meta name="theme-color" content="#F5F7F2" media="(prefers-color-scheme: light)" />
-    <script type="application/ld+json" is:inline set:html={jsonLd} />
-    <script is:inline>
-      // Same rule as Starlight's ThemeProvider, so both halves of the site agree before first paint.
-      ;(() => {
-        let stored = null
-        try {
-          stored = localStorage.getItem('starlight-theme')
-        } catch {
-          // Storage can be unavailable in private modes; fall back to the system setting.
-        }
-        const system = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'
-        document.documentElement.dataset.theme = stored === 'light' || stored === 'dark' ? stored : system
-      })()
-    </script>
-  </head>
-  <body>
-    <slot />
-    <UIPrimitives />
-  </body>
-</html>
+  </Fragment>
+  <SiteHeader slot="header" />
+  <slot />
+  <SiteFooter slot="footer" />
+</SiteDocument>

@@ -31,7 +31,7 @@
   --line: 153 16% 29%;
   --ink: 129 19% 93%;
   --ink-soft: 130 9% 73%;
-  --ink-muted: 129 6% 57%;
+  --ink-muted: 129 6% 62%;
   --brand: 80 87% 63%;
   --brand-solid: 80 87% 63%;
   --brand-soft: 87 41% 11%;
@@ -93,7 +93,7 @@ header .site-title::before {
   width: 0.92em;
   height: 0.92em;
   background-color: hsl(var(--brand));
-  mask: url("../assets/pawl-mark.svg") center / contain no-repeat;
+  mask: url("/mask-icon.svg") center / contain no-repeat;
 }
 
 /* Code blocks rendered by Lumen use the brand palette and Geist Mono in both themes. */

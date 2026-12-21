@@ -75,6 +75,13 @@ jobs:
         if: matrix.node == 22
         run: pnpm ok
 
+      - name: Check accessibility on the built site
+        if: matrix.node == 22
+        working-directory: apps/docs
+        run: |
+          pnpm exec playwright-core install chromium --only-shell --with-deps
+          pnpm run test:a11y
+
       # What depends on the Node version: the packages' build and tests, the scripts' tests and pawl
       # on its own code. Types, spelling, unused code, generated files and the docs site do not
       # change with the runtime, so the Node 22 job alone checks them.

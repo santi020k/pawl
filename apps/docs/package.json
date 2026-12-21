@@ -5,27 +5,35 @@
   "type": "module",
   "scripts": {
     "audit": "santi-og audit",
-    "build": "santi-og generate && astro build",
+    "build": "santi-og generate && astro build && node scripts/audit-site.mjs",
     "dev": "astro dev",
     "doctor": "astro-doctor --require-files --no-telemetry --fail-on warning",
     "og": "santi-og generate",
     "preview": "astro preview",
     "test": "node --test \"src/**/*.test.ts\"",
+    "test:a11y": "node --test scripts/accessibility.mjs",
     "typecheck": "astro check"
   },
   "dependencies": {
+    "@astrojs/markdown-satteri": "catalog:",
     "@astrojs/starlight": "catalog:",
     "@fontsource-variable/geist": "catalog:",
     "@fontsource-variable/geist-mono": "catalog:",
     "@santi020k/lumen-astro": "catalog:",
+    "@santi020k/site": "catalog:",
     "astro": "catalog:"
   },
   "devDependencies": {
     "@astrojs/check": "catalog:",
+    "@axe-core/playwright": "catalog:",
     "@santi020k/astro-doctor": "catalog:",
     "@santi020k/og": "catalog:",
+    "playwright-core": "catalog:",
     "starlight-links-validator": "catalog:",
     "typescript": "catalog:astro-check",
     "wrangler": "catalog:"
+  },
+  "engines": {
+    "node": ">=22.23.4"
   }
 }

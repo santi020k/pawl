@@ -141,6 +141,21 @@ describe('the JSON check report contract', () => {
     })
   })
 
+  it('rejects a shrink suggestion when an unknown setup issue must have blocked the check', () => {
+    const future = { code: 'future-setup-code', message: 'A later release noticed this.' }
+    const shrink = { hasBaseline: true, canShrinkBaseline: true }
+    const source = report({ ...shrink, setup: [future] })
+
+    expect(readCheckReport(source, 2).status).toBe('invalid')
+    expect(readCheckReport(source, 0).status).toBe('ok')
+    // In CI even an advisory issue gives exit 2, so the check may have completed.
+    expect(readCheckReport(source, 2, { ci: true }).status).toBe('setup')
+
+    const blocked = report({ ...shrink, setup: [future, { code: 'engine-failed', message: 'Failed.' }] })
+
+    expect(readCheckReport(blocked, 2, { ci: true }).status).toBe('invalid')
+  })
+
   it('rejects contradictory baseline and completion metadata', () => {
     for (const fields of [
       { baselined: 1 },

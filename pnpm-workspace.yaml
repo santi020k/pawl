@@ -5,7 +5,9 @@ packages:
 
 catalog:
   "@astrojs/check": ^0.9.12
+  "@astrojs/markdown-satteri": ^0.5.0
   "@astrojs/starlight": ^0.43.3
+  "@axe-core/playwright": ^4.14.1
   "@biomejs/biome": 2.6.11
   "@fontsource-variable/geist": ^5.3.1
   "@fontsource-variable/geist-mono": ^5.3.1
@@ -13,13 +15,15 @@ catalog:
   "@santi020k/commitprompt": ^2.1.0
   "@santi020k/lumen-astro": ^6.1.0
   "@santi020k/og": ^2.0.1
+  "@santi020k/site": 1.0.0
   "@santi020k/tilde": 1.1.0
   "@types/node": ^26.6.12
   astro: ^7.5.2
   eslint: ^10.17.0
-  knip: ^6.56.2
+  knip: ^6.57.0
   oxlint: 1.98.0
   oxlint-tsgolint: 7.1.2000
+  playwright-core: ^1.66.1
   prettier: ^3.10.3
   starlight-links-validator: ^0.27.2
   turbo: ^2.11.17
@@ -27,7 +31,7 @@ catalog:
   vitest: ^5.1.2
   wrangler: ^4.176.0
 
-# astro check does not support TypeScript 7 yet, so the docs type-check with TypeScript 6.
+# astro check and typescript-eslint both need the TypeScript 6 compiler API.
 catalogs:
   astro-check:
     typescript: ^6.0.3
@@ -66,6 +70,7 @@ overrides:
 minimumReleaseAgeExclude:
   - "@santi020k/astro-doctor"
   - "@santi020k/og"
+  - "@santi020k/site@1.0.0"
   - "@santi020k/tilde"
   - "@santi020k/tilde-*"
   - "@santi020k/commitprompt"

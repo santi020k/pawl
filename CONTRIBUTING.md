@@ -4,7 +4,7 @@ Thank you for improving pawl. Read [AGENTS.md](AGENTS.md) first: it holds the ru
 
 ## Setup
 
-Use Node.js 22.18 or newer and pnpm (the version in `packageManager`):
+Use Node.js 22.23.4 or newer to build the full workspace, including the docs site. Use the pnpm version in `packageManager`. The Pawl CLI and library still run on Node.js 22.18.0 or newer.
 
 ```sh
 pnpm install
@@ -38,7 +38,7 @@ Commits follow Conventional Commits. `pnpm commit` opens [Commitprompt](https://
 
 ## Change files
 
-Run `pnpm changeset`, which runs `quality release add`, for any user-visible change to `@santi020k/pawl` or `@santi020k/pawl-policy`. Choose patch, minor or major by semantic versioning and describe the effect for users. It writes a change file to `.changeset/`; `quality release status` shows the versions the pending files produce. Changes that do not affect the package can use the `skip-changelog` label instead. The `Changeset` workflow checks this with `quality release status --since`, and is the only one that runs again when a label changes.
+Run `pnpm changeset`, which runs `quality release add`, for any user-visible change to `@santi020k/pawl`, `@santi020k/pawl-policy` or `@santi020k/pawl-eslint`. Choose patch, minor or major by semantic versioning and describe the effect for users. The command writes a change file to `.changeset/`. Run `quality release status` to see the version the pending files produce. Changes that do not affect a published package can use the `skip-changelog` label. The `Changeset` workflow checks this with `quality release status --since`, and is the only one that runs again when a label changes.
 
 ## Pull requests
 
@@ -60,12 +60,12 @@ The [benchmarks page](https://pawl.santi020k.com/guide/benchmarks/) reads `apps/
 
 ## Releases
 
-`@santi020k/pawl` and `@santi020k/pawl-policy` share one version. A release is a pull request from a `release/v<version>` branch into `main`; nothing else changes a version, and CI refuses a version change on any other branch.
+`@santi020k/pawl`, `@santi020k/pawl-policy` and `@santi020k/pawl-eslint` share one version. A release is a pull request from a `release/v<version>` branch into `main`. CI refuses a version change on any other branch.
 
 1. Start from an up-to-date `main` and create the branch. Quality decides the version from the change files: run `quality release status` to see it, then `git switch -c release/v<version>`.
 2. Run `pnpm version-packages`, which runs `quality release version`. It consumes the change files and writes the versions, the changelogs and the lockfile. Commit the result.
 3. Run `pnpm release:check` and `quality release check`, then push the branch and open the pull request with `gh pr create --template release.md`. CI runs the same check: the branch name, every package version and the changelogs must agree, no change file may be left, and the version must be new on npm and untagged. The check also compares default and strict catalog levels with the previous compatible release tag on `origin`. Fetch release tags before running it locally. For 1.0.0 it compares against the newest stable 0.x tag. Under 0.x the comparison applies to patches. From 1.0 it applies to patches and minors.
-4. Merge the pull request. `.github/workflows/release.yml` runs on `main`: it validates the repository, unless CI already passed on the pull request's head and the merged commit has exactly those files, and runs `quality release publish`. That builds the two packages, repeats the catalog-level comparison, publishes the versions npm does not have with provenance through trusted publishing, waits until npm serves them, then creates the annotated `v<version>` tag and the GitHub release on the merged commit. The workflow then installs the published packages from the registry. Last, it starts the docs deploy, so the [changelog page](https://pawl.santi020k.com/changelog/) shows the release with its date; the merge itself does not deploy the docs, so a release deploys them once. If the docs did not deploy, start the Release run again, or run `gh workflow run deploy-docs.yml --ref main`.
+4. Merge the pull request. `.github/workflows/release.yml` validates the repository on `main` unless CI already passed on the pull request's head and the merged commit has exactly those files. It runs `quality release publish` to build Pawl, repeat the catalog-level comparison and publish any missing packages with provenance through trusted publishing. Once npm serves all three packages, Quality creates the annotated `v<version>` tag and the GitHub release on the merged commit. The workflow installs all three packages from the registry, then starts the docs deploy so the [changelog page](https://pawl.santi020k.com/changelog/) shows the release with its date. If the docs did not deploy, start the Release run again, or run `gh workflow run deploy-docs.yml --ref main`.
 5. Check the release on npm and GitHub, then delete the release branch.
 
 Work for the next version can start before the current one is out: create its `release/v<version>` branch early and open feature pull requests into it. CI checks those pull requests like the ones into `main`, and each still needs a change file. Run `pnpm version-packages` on the branch only when the release is ready.

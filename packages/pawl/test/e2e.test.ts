@@ -244,6 +244,15 @@ describe('a real project, with the real Biome', { timeout: 60_000 }, () => {
     expect(again.packages).toEqual([])
   })
 
+  it('preserves both taken check names and adds the fix script independently', async () => {
+    const scripts = { check: 'tsc --noEmit', 'pawl:check': 'node checks.js', fix: 'node format.js' }
+    const root = project({ 'package.json': { name: 'fixture', scripts } })
+
+    applyPlan(await planInit({ root, install: false, editor: false }))
+
+    expect(json(root, 'package.json')).toHaveProperty('scripts', { ...scripts, 'pawl:fix': 'pawl fix' })
+  })
+
   it('does not count a legacy .eslintrc as ESLint running, and points to migrate', async () => {
     const root = project({
       'package.json': { name: 'fixture', private: true, type: 'module', devDependencies: { eslint: '^9.0.0' } },
@@ -292,8 +301,8 @@ describe('a real project, with the real Biome', { timeout: 60_000 }, () => {
         'eslint.config.js',
         'package.json'
       ])
-      expect(plan.notes.join(' ')).toContain(
-        '.eslintrc.json is a legacy ESLint config, which ESLint no longer reads now that eslint.config.js is there.'
+      expect(plan.notes).toContain(
+        '.eslintrc.json is a legacy ESLint config, which ESLint no longer reads now that eslint.config.js is there. Its rules were not carried over. To keep them, move the generated eslint.config.js and any generated pawl.config.ts aside. Run "npx @eslint/migrate-config .eslintrc.json", review the flat config, then run "pawl migrate".'
       )
       applyPlan(plan)
 

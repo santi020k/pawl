@@ -7,7 +7,7 @@
     "eslint": "catalog:",
     "eslint-import-resolver-typescript": "4.4.6",
     "eslint-plugin-astro": "3.2.3",
-    "eslint-plugin-import-x": "4.20.3",
+    "eslint-plugin-import-x": "4.20.4",
     "eslint-plugin-jsonc": "3.4.2",
     "eslint-plugin-jsx-a11y": "6.10.2",
     "eslint-plugin-playwright": "2.12.3",

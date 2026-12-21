@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { PACKS, TOOLKIT_BRINGS } from '@santi020k/pawl/internal'
+import { parser } from 'typescript-eslint'
 import { describe, expect, it } from 'vitest'
 
 import { packages } from '../index.js'
@@ -22,6 +23,12 @@ const atLeast = (version: number[], minimum: number[]): boolean => {
 }
 
 describe('@santi020k/pawl-eslint', () => {
+  it('parses typed code with the compiler API installed by the toolkit', () => {
+    const { ast } = parser.parseForESLint('const count: number = 1')
+
+    expect(ast).toMatchObject({ body: [{ type: 'VariableDeclaration' }] })
+  })
+
   it('brings what pawl expects it to, so init can name it instead of each plugin', () => {
     expect(packages).toEqual(Object.keys(manifest.dependencies))
     expect([...packages].sort()).toEqual([...TOOLKIT_BRINGS].sort())

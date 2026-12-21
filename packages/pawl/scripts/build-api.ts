@@ -8,36 +8,17 @@
  * does not cover them, but moving a name between the two entries still shows in review.
  * Run after the build with: pnpm run api
  */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-
-const PACKAGE = join(dirname(fileURLToPath(import.meta.url)), '..')
-const DIST = join(PACKAGE, 'dist')
-const ENTRY = join(DIST, 'index.d.ts')
-const INTERNAL = join(DIST, 'internal.d.ts')
-
-for (const file of [ENTRY, INTERNAL]) {
-  if (!existsSync(file)) {
-    process.stderr.write(`dist/${relative(DIST, file)} is missing. Run "pnpm run build" first.\n`)
-    process.exit(1)
-  }
-}
-
-interface Module {
-  /** Each top-level declaration, by the name it declares. */
-  declarations: Map<string, string>
-  /** Each imported name, with the module it comes from. */
-  imports: Map<string, string>
-  /** Each name the module exports from another module, with that module. */
-  reexports: Map<string, string>
-}
-
-const modules = new Map<string, Module>()
-
-/** The .d.ts file an import specifier of a .d.ts file points at. */
-const resolveModule = (from: string, specifier: string): string =>
-  join(dirname(from), specifier.replace(/\.(ts|js)$/, '.d.ts'))
+import {
+  isIdentifier,
+  isSourceFile,
+  isTypeOnlyExportDeclaration,
+  isVariableDeclaration,
+  type Node
+} from 'typescript/ast'
+import { API, type Checker, ModuleKind, SymbolFlags, type Symbol as TsSymbol } from 'typescript/sync'
 
 const withoutComments = (text: string): string =>
   text
@@ -46,194 +27,177 @@ const withoutComments = (text: string): string =>
     .filter(line => line.trim() !== '' && !line.trim().startsWith('//'))
     .join('\n')
 
-/** The top-level statements of a .d.ts file: a statement starts on a line with no indent. */
-const statements = (text: string): string[] => {
-  const result: string[] = []
+/** A const's symbol points at the binding. The declaration in api.md includes 'export declare const'. */
+const statements = (symbol: TsSymbol): Node[] =>
+  symbol.declarations.flatMap(handle => {
+    const node = handle.resolve()
 
-  for (const line of withoutComments(text).split('\n')) {
-    if (/^\S/.test(line) && !/^[}\])]/.test(line)) result.push(line)
-    else if (result.length > 0) result[result.length - 1] += `\n${line}`
-  }
+    if (!node || isSourceFile(node)) return []
 
-  return result
-}
+    const statement = isVariableDeclaration(node) ? node.parent.parent : node
 
-const DECLARED =
-  /^(?:export\s+)?(?:declare\s+)?(?:const|let|function|class|interface|type|enum|namespace)\s+([A-Za-z_$][\w$]*)/
-
-const load = (file: string): Module => {
-  const known = modules.get(file)
-
-  if (known) return known
-
-  const module: Module = { declarations: new Map(), imports: new Map(), reexports: new Map() }
-
-  modules.set(file, module)
-
-  for (const statement of statements(readFileSync(file, 'utf8'))) {
-    const from = /from\s+'([^']+)'/.exec(statement)?.[1]
-
-    if (statement.startsWith('import ') && from) {
-      for (const [, name, alias] of statement.matchAll(
-        /(?:type\s+)?([A-Za-z_$][\w$]*)(?:\s+as\s+([A-Za-z_$][\w$]*))?/g
-      )) {
-        if (name && !['import', 'type', 'from'].includes(name))
-          module.imports.set(alias ?? name, resolveModule(file, from))
-      }
-
-      continue
-    }
-
-    const reexport = /^export\s+(?:type\s+)?\{([^}]*)\}\s+from\s+'([^']+)'/.exec(statement.replace(/\s+/g, ' '))
-
-    if (reexport) {
-      for (const part of (reexport[1] ?? '').split(',')) {
-        const name = part
-          .trim()
-          .split(/\s+as\s+/)
-          .pop()
-
-        if (name) module.reexports.set(name, resolveModule(file, reexport[2] ?? ''))
-      }
-
-      continue
-    }
-
-    const name = DECLARED.exec(statement)?.[1]
-
-    if (name) {
-      const before = module.declarations.get(name)
-
-      // Function overloads are several statements for one name.
-      module.declarations.set(name, before ? `${before}\n${statement}` : statement)
-    }
-  }
-
-  return module
-}
-
-/** Where a module's name is declared, following the modules that export it from another one. */
-const find = (file: string, name: string, seen = new Set<string>()): { file: string; text: string } | undefined => {
-  if (seen.has(file) || !existsSync(file)) return undefined
-
-  seen.add(file)
-
-  const module = load(file)
-  const text = module.declarations.get(name)
-
-  if (text !== undefined) return { file, text }
-
-  const next = module.reexports.get(name) ?? module.imports.get(name)
-
-  return next === undefined ? undefined : find(next, name, seen)
-}
-
-/** The names `export { a, b } from './x.ts'` lists in an entry, with the module each comes from. */
-const entryExports = (entry: string): { name: string; file: string; typeOnly: boolean }[] =>
-  statements(readFileSync(entry, 'utf8')).flatMap(statement => {
-    const match = /^export\s+(type\s+)?\{([^}]*)\}\s+from\s+'([^']+)'/.exec(statement.replace(/\s+/g, ' '))
-
-    if (!match) return []
-
-    const [, typeOnly, list = '', from = ''] = match
-
-    return list
-      .split(',')
-      .map(part => part.trim())
-      .filter(Boolean)
-      .map(part => ({
-        name: part.split(/\s+as\s+/).pop() ?? part,
-        file: resolveModule(entry, from),
-        typeOnly: typeOnly !== undefined
-      }))
+    return isSourceFile(statement.parent) ? [statement] : []
   })
 
-const identifiers = (text: string): Set<string> => new Set(text.match(/[A-Za-z_$][\w$]*/g) ?? [])
+/** Follow named imports and re-exports to the same symbol, even if the local spelling differs. */
+const target = (checker: Checker, symbol: TsSymbol): TsSymbol =>
+  symbol.flags & SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol
 
-const located = (file: string): string =>
-  relative(DIST, file)
+const located = (dist: string, node: Node): string =>
+  relative(dist, node.getSourceFile().fileName)
     .split(sep)
     .join('/')
     .replace(/\.d\.ts$/, '.ts')
 
-const exported = entryExports(ENTRY)
-const publicNames = new Set(exported.map(entry => entry.name))
-const internalExports = entryExports(INTERNAL)
-const both = internalExports.filter(entry => publicNames.has(entry.name)).map(entry => entry.name)
+const entryExports = (checker: Checker, dist: string, entry: string) => {
+  const module = checker.getSymbolOfSourceFile(join(dist, entry))
 
-if (both.length > 0) throw new Error(`Exported from both entries: ${both.join(', ')}`)
-const referenced = new Set<string>()
+  if (!module) throw new Error(`No module for ${entry}`)
 
-/** The declarations a statement refers to that the package does not export by name. */
-const follow = (file: string, text: string): void => {
-  const module = load(file)
+  return checker.getExportsOfModule(module).map(item => {
+    const symbol = target(checker, item)
+    const declarations = statements(symbol)
+    const first = declarations[0]
 
-  for (const word of identifiers(text)) {
-    if (publicNames.has(word) || (!module.declarations.has(word) && !module.imports.has(word))) continue
+    if (!first) throw new Error(`No declaration of ${item.name} in ${entry}`)
 
-    const found = find(file, word)
+    const specifier = item.declarations[0]?.resolve()
+    const typeOnly = specifier !== undefined && isTypeOnlyExportDeclaration(specifier)
 
-    if (found === undefined || (found.file === file && found.text === text)) continue
+    return { name: item.name, typeOnly, file: located(dist, first), symbol, declarations }
+  })
+}
 
-    const where = `${word} (src/${located(found.file)})`
+/**
+ * Ask TypeScript what each identifier means. A property label, parameter or type parameter
+ * has its own symbol, even if a top-level declaration shares its name. A literal has none.
+ */
+const checkReferences = (checker: Checker, dist: string, exported: TsSymbol[]): void => {
+  const seen = new Set(exported)
+  const referenced = new Set<string>()
+  const follow = (symbol: TsSymbol): void => {
+    const identifiers: Node[] = []
+    const visit = (node: Node): void => {
+      if (isIdentifier(node)) identifiers.push(node)
+      node.forEachChild(visit)
+    }
 
-    if (referenced.has(where)) continue
+    // A single const statement can declare several bindings. Only visit this one's signature.
+    for (const handle of symbol.declarations) {
+      const declaration = handle.resolve()
 
-    referenced.add(where)
-    follow(found.file, found.text)
+      if (declaration) visit(declaration)
+    }
+
+    for (const reference of checker.getSymbolAtLocation(identifiers)) {
+      if (!reference) continue
+
+      const resolved = target(checker, reference)
+
+      if (seen.has(resolved)) continue
+
+      seen.add(resolved)
+
+      const first = statements(resolved)[0]
+
+      if (!first) continue
+
+      const file = located(dist, first)
+
+      if (file.startsWith('../')) continue
+
+      referenced.add(`${resolved.name} (src/${file})`)
+      follow(resolved)
+    }
+  }
+
+  for (const symbol of exported) follow(symbol)
+
+  if (referenced.size > 0)
+    throw new Error(
+      `Public signatures refer to declarations that src/index.ts does not export, so users cannot name them. Export each one, or keep it out of the public signatures:\n${[...referenced].sort().join('\n')}`
+    )
+}
+
+const describeApi = (checker: Checker, dist: string) => {
+  const exported = entryExports(checker, dist, 'index.d.ts')
+  const publicNames = new Set(exported.map(entry => entry.name))
+  const internalExports = entryExports(checker, dist, 'internal.d.ts')
+  const both = internalExports.filter(entry => publicNames.has(entry.name)).map(entry => entry.name)
+
+  if (both.length > 0) throw new Error(`Exported from both entries: ${both.join(', ')}`)
+
+  checkReferences(
+    checker,
+    dist,
+    exported.map(entry => entry.symbol)
+  )
+
+  const sections = exported
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map(entry => {
+      const text = entry.declarations.map(node => withoutComments(node.getText())).join('\n')
+
+      return `### \`${entry.name}\`${entry.typeOnly ? ' (type)' : ''}\n\nFrom \`src/${entry.file}\`.\n\n\`\`\`ts\n${text}\n\`\`\``
+    })
+
+  const internalByFile = new Map<string, string[]>()
+
+  for (const entry of internalExports) {
+    const file = `src/${entry.file}`
+    const name = `\`${entry.name}\`${entry.typeOnly ? ' (type)' : ''}`
+
+    internalByFile.set(file, [...(internalByFile.get(file) ?? []), name])
+  }
+
+  const internalList = [...internalByFile.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([file, names]) => `- \`${file}\`: ${names.sort((a, b) => a.localeCompare(b)).join(', ')}`)
+    .join('\n')
+
+  const document = [
+    '# @santi020k/pawl public API',
+    '',
+    '<!-- Generated by scripts/build-api.ts from the built declarations. Do not edit: run "pnpm run api". -->',
+    '',
+    `${exported.length} exports from \`@santi020k/pawl\`. A change here is a change to what users of the package can rely on: say in the changeset whether it breaks them.`,
+    '',
+    '## Exports',
+    '',
+    sections.join('\n\n'),
+    '',
+    '## `@santi020k/pawl/internal`',
+    '',
+    `${internalExports.length} exports that semantic versioning does not cover: any release may change them. Only their names are listed, so moving a name to or from \`@santi020k/pawl\` shows here.`,
+    '',
+    internalList,
+    ''
+  ].join('\n')
+
+  return { document, exports: exported.length, internal: internalExports.length }
+}
+
+export const readApi = (dist: string) => {
+  const entries = ['index.d.ts', 'internal.d.ts'].map(file => join(dist, file))
+
+  for (const file of entries)
+    if (!existsSync(file)) throw new Error(`dist/${relative(dist, file)} is missing. Run "pnpm run build" first.`)
+
+  const api = new API()
+
+  try {
+    const program = api.createProgram(entries, { module: ModuleKind.NodeNext, noLib: true, types: [] })
+
+    return describeApi(program.getProject().checker, dist)
+  } finally {
+    api.close()
   }
 }
 
-const sections: string[] = []
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+  const result = readApi(join(root, 'dist'))
 
-for (const entry of [...exported].sort((a, b) => a.name.localeCompare(b.name))) {
-  const found = find(entry.file, entry.name)
-
-  if (found === undefined) throw new Error(`No declaration of ${entry.name} in ${located(entry.file)}`)
-
-  sections.push(
-    `### \`${entry.name}\`${entry.typeOnly ? ' (type)' : ''}\n\nFrom \`src/${located(found.file)}\`.\n\n\`\`\`ts\n${found.text}\n\`\`\``
-  )
-  follow(found.file, found.text)
+  writeFileSync(join(root, 'api.md'), result.document)
+  process.stdout.write(`Wrote api.md: ${result.exports} exports, ${result.internal} internal exports\n`)
 }
-
-if (referenced.size > 0)
-  throw new Error(
-    `Public signatures refer to declarations that src/index.ts does not export, so users cannot name them. Export each one, or keep it out of the public signatures:\n${[...referenced].sort().join('\n')}`
-  )
-
-const internalByFile = new Map<string, string[]>()
-
-for (const entry of internalExports) {
-  const file = `src/${located(entry.file)}`
-  const name = `\`${entry.name}\`${entry.typeOnly ? ' (type)' : ''}`
-
-  internalByFile.set(file, [...(internalByFile.get(file) ?? []), name])
-}
-
-const internalList = [...internalByFile.entries()]
-  .sort(([a], [b]) => a.localeCompare(b))
-  .map(([file, names]) => `- \`${file}\`: ${names.sort((a, b) => a.localeCompare(b)).join(', ')}`)
-  .join('\n')
-
-const document = [
-  '# @santi020k/pawl public API',
-  '',
-  '<!-- Generated by scripts/build-api.ts from the built declarations. Do not edit: run "pnpm run api". -->',
-  '',
-  `${exported.length} exports from \`@santi020k/pawl\`. A change here is a change to what users of the package can rely on: say in the changeset whether it breaks them.`,
-  '',
-  '## Exports',
-  '',
-  sections.join('\n\n'),
-  '',
-  '## `@santi020k/pawl/internal`',
-  '',
-  `${internalExports.length} exports that semantic versioning does not cover: any release may change them. Only their names are listed, so moving a name to or from \`@santi020k/pawl\` shows here.`,
-  '',
-  internalList,
-  ''
-].join('\n')
-
-writeFileSync(join(PACKAGE, 'api.md'), document)
-process.stdout.write(`Wrote api.md: ${exported.length} exports, ${internalExports.length} internal exports\n`)

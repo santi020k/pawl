@@ -51,18 +51,20 @@ export interface CheckOptions {
   /** Opt in to the declared deterministic ESLint cache. Fix runs are always uncached. */
   eslintCache?: boolean
   /**
-   * Only look at files changed against HEAD, plus untracked ones. Outside a git repository, every
-   * file. Ignored when `since` is given.
+   * Check files changed against HEAD and untracked files. When `GIT_INDEX_FILE` is set, as in a
+   * commit hook, select only staged paths, excluding untracked files and files with only unstaged
+   * changes. Outside a git repository, check every file. Ignored when `since` or `files` is given.
    */
   changed?: boolean
   /**
-   * Only look at files changed since the branch left this git ref, such as `origin/main`. It takes the
-   * place of `changed` when both are given; the CLI refuses `--since` with `--changed`.
+   * Check files changed since the branch left this git ref, such as `origin/main`, and check for
+   * baseline growth. This takes precedence over `changed`. The CLI refuses `--since` with `--changed`.
    */
   since?: string
   /**
-   * Only look at these files and folders. Each is relative to the root, or absolute and inside it;
-   * a folder stands for every file in it.
+   * Check these files and folders, including unchanged files, even when `changed` or `since` is
+   * given. The baseline-growth check for `since` still applies. Paths are relative to the root or
+   * absolute and inside it. A folder stands for every file in it.
    */
   files?: readonly string[]
   /** Apply safe fixes and formatting before reporting. */

@@ -102,6 +102,11 @@ const loadEslint = async (root: string, { name: sourceName, legacy: legacyName }
 
   if (!Eslint) throw new Error(`ESLint has to be installed here to read ${sourceName}.${error ? ` ${error}` : ''}`)
 
+  if (legacyName === 'package.json')
+    throw new Error(
+      'The eslintConfig field in package.json uses the legacy ESLint format. Run "npx @eslint/migrate-config package.json", rename package.mjs to eslint.config.mjs, review the result, then run "pawl migrate".'
+    )
+
   const { module: unsupported } = await importFromProject(root, 'eslint/use-at-your-own-risk')
   const core = unsupported?.builtinRules as CoreRules
   const major = Number.parseInt(

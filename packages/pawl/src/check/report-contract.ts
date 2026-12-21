@@ -133,21 +133,20 @@ export const readCheckReport = (
   if (!checkReport(value))
     return { status: 'invalid', message: 'Unsupported report version or malformed check report fields.' }
 
+  // Outside CI, exit 2 means a setup issue blocked the check, even if a later release added its
+  // code. In CI an advisory issue also gives exit 2, so the check may have completed.
+  const unknownBlocked =
+    !ci && processExitCode === EXIT_SETUP && value.setup.some(issue => !Object.hasOwn(SETUP_CODES, issue.code))
+
   if (
     (!value.hasBaseline &&
       (value.baselined > 0 ||
         value.canShrinkBaseline ||
         value.findings.some(entry => entry.overBaseline !== undefined))) ||
     (value.nothingToCheck && (value.findings.length > 0 || value.baselined > 0)) ||
-    (isBlocked(value.setup) && value.canShrinkBaseline)
+    (value.canShrinkBaseline && (isBlocked(value.setup) || unknownBlocked))
   )
     return { status: 'invalid', message: 'The report contains contradictory baseline or completion state.' }
-
-  // A later 1.x release can add a setup code this one does not know, so only its exit code can say
-  // whether the code blocked the check. Exit 2 reads as a setup problem; any other exit code must
-  // match the reading where the code did not block, so an unknown code never hides a failure.
-  const unknownBlocked =
-    processExitCode === EXIT_SETUP && value.setup.some(issue => !Object.hasOwn(SETUP_CODES, issue.code))
 
   if (processExitCode !== exitCode(value, ci) && !unknownBlocked)
     return { status: 'invalid', message: 'The process exit code does not match the check report and CI mode.' }

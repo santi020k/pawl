@@ -109,6 +109,13 @@ Each optional [pack](/guide/packs/) runs one ESLint plugin, with a floor: the ol
 
 `@santi020k/pawl-eslint` is one package whose dependencies are ESLint, `@eslint/js`, `typescript-eslint` and the plugins of the packs for the stacks most projects use: the rule packs (`unicorn`, `regexp`, `node`, `promise`, `sonarjs`, `security`, `perfectionist`, `jsdoc`, `depend`), the formats (`jsonc`, `yaml`, `toml`, `html`, `package-json`, `pnpm`), the test runners (`vitest`, `jest`, `jest-dom`, `testing-library`, `playwright`, `cypress`), the frameworks (`astro`, `vue`, `svelte`, `solid`, `lit`, `angular`, `next`, `preact`, `react-hooks`, `hono`) and the libraries (`zod`, `tailwind`, `tanstack-query`, `tanstack-router`), with the plugins the standard's own rules need under ESLint (`unused-imports`, `no-only-tests`, `import-x`, `react-refresh`).
 
+The toolkit includes TypeScript 6 for the compiler API used by `typescript-eslint`. If your project uses npm, installing TypeScript 7 as `typescript` can make npm give the parser’s dependencies an incompatible compiler. Keep `typescript` on 6 for linting and install the newer compiler under a separate name to build with TypeScript 7.
+
+```sh
+npm install --save-dev typescript@6 typescript7@npm:typescript@7
+node node_modules/typescript7/bin/tsc --noEmit
+```
+
 Pawl looks for ESLint and each plugin in the project first, then in the toolkit, so a version the project installs itself always wins. The toolkit can be a dev dependency of the project, or come with its policy: `@santi020k/pawl-policy` depends on it, so a project that extends that policy installs `@santi020k/pawl` and `@santi020k/pawl-policy` and nothing else. A pack for something the project depends on, such as `astro` or `vitest`, then switches on by itself once an `eslint.config.js` runs ESLint next to Biome.
 
 The plugins that are large or fit few projects are not in it, and a project that wants their packs installs them itself: `markdown`, `mdx`, `graphql`, `cspell`, `stencil`, `storybook`, `nest`, `swagger`, `jsx-a11y`, `compat`, `i18next`, `ai` and `astro-doctor`.

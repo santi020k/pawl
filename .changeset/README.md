@@ -1,8 +1,8 @@
 # Change files
 
-Each Markdown file in this directory describes one change that users of `@santi020k/pawl` or
-`@santi020k/pawl-policy` can notice. Quality reads them to choose the next version and to write the
-changelogs, and the docs site shows them as the next release until then.
+Each change file describes a change users of `@santi020k/pawl`, `@santi020k/pawl-policy` or
+`@santi020k/pawl-eslint` can notice. Quality reads these files to choose the shared version and
+write each package's changelog. Until then the docs site shows the changes under “Next release”.
 
 ```bash
 pnpm changeset            # runs quality release add

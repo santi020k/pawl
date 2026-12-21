@@ -33,7 +33,7 @@ export const pluginVersion = (range: string, versions: Versions): string => {
 }
 
 /**
- * The packages the project installs: ESLint, TypeScript ESLint and every pack's plugin. The peers
+ * The packages the project installs: ESLint and every pack's plugin, including typescript-eslint. The peers
  * the plugins declare come on top, from `peersOf`, as npm would install them.
  */
 export const projectDependencies = (
@@ -43,7 +43,6 @@ export const projectDependencies = (
 ): Record<string, string> => {
   const dependencies: Record<string, string> = {
     eslint: pluginVersion(peers.eslint ?? '>=9.22.0', versions),
-    'typescript-eslint': pluginVersion(peers['typescript-eslint'] ?? '>=8.0.0', versions),
     typescript: versions === 'floor' ? '~5.9.0' : '^6.0.0',
     // What some plugins load at run time without declaring them as required peers.
     svelte: '^5.0.0',

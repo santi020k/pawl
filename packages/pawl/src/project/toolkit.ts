@@ -61,6 +61,7 @@ export const TOOLKIT_BRINGS: readonly string[] = [
   'eslint-plugin-vue',
   'eslint-plugin-yml',
   'eslint-plugin-zod',
+  'typescript',
   'typescript-eslint',
   'vue-eslint-parser'
 ]

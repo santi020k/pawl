@@ -12,6 +12,8 @@
 
 ### Patch Changes
 
+- Pawl now installs Oxlint 1.98.0 and oxlint-tsgolint 7.1.2000 when adding these tools or upgrading an out-of-range version. The rules and peer ranges stay the same.
+
 - ESLint next to Biome no longer fails on a locked rule that Biome enforces. A policy that locks a rule, such as `unused-imports/no-unused-imports`, made ESLint ask for the rule's plugin even where Biome runs the rule; ESLint now leaves it to Biome, and loads the plugin only when the project has it.
 
 - `pawl sync` now removes from `biome.json` a rule the policy no longer sets. It used to merge the new rules over the old ones, so a rule the policy dropped stayed in force and sync said the files were up to date.
@@ -20,9 +22,9 @@
 
 - `pawl init` in a pnpm workspace with a catalog installs what the catalog names from it, as `eslint@catalog:`, and writes `catalog:` in `devDependencies` with `--no-install`. Biome stays pinned to the version pawl takes.
 
-- `pawl init` and `pawl migrate` now send a legacy `.eslintrc` through `npx @eslint/migrate-config` before `pawl migrate`, which reads flat config only; they used to suggest running `pawl migrate` on the `.eslintrc` itself, or installing ESLint 9, and migration then refused it. The "Left out" note for scoped parsers and globals names policy keys that exist, `detect` and an override's `globals`, in place of `technologies`.
+- `pawl init` and `pawl migrate` now explain how to convert a legacy ESLint config. To keep your rules, run `npx @eslint/migrate-config .eslintrc.json` with your own filename, then run `pawl migrate` on the resulting flat config with ESLint 9.35 or later. Neither command runs the converter for you. The "Left out" note for scoped parsers and globals now names the correct policy keys, `detect` and an override's `globals`.
 
-- `readCheckReport` accepts setup codes and engine names that a later 1.x release adds, instead of calling the report invalid. An unknown setup code is read through the process exit code: exit 2 is a setup problem, and any other exit code must still match the report, so an unknown code never turns a failed check into success. Setup codes and engine names must still look like `biome-missing` or `swift-format`.
+- `readCheckReport` accepts setup codes and engine names that a later 1.x release adds. It uses the process exit code to interpret unknown setup codes and rejects reports that claim a blocked check can shrink the baseline. Any other exit code must still match the report, so an unknown code never turns a failed check into success. Setup codes and engine names must still look like `biome-missing` or `swift-format`.
   
   This does not break users: every report that 1.0.0 accepted reads the same. A `switch` on `setup[].code`, `findings[].engine` or `engines` should have a default branch for names this release does not list.
 

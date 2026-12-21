@@ -42,6 +42,7 @@ A new engine is an `Engine` in `engines/<name>/engine.ts`, added to `engines/reg
 - Zero dependencies. Every engine and formatter is an optional peer; ESLint plugins are not peers at all, so a package manager never installs them for a project that runs Biome alone. Use Node built-ins.
 - A pack in `src/catalog/packs.ts` is data only. Never import a plugin from pawl; load it from the project, or from the ESLint toolkit the project has (`src/project/toolkit.ts`), in that order.
 - Source imports use the `.ts` extension. Only erasable TypeScript syntax: no enums, no parameter properties.
+- `tsc` is TypeScript 7 (`typescript` in the default catalog). It has no JavaScript API, so `astro check` in the docs and typescript-eslint in the ESLint fixtures take TypeScript 6 from the `astro-check` catalog. Drop that catalog once those tools support 7.
 - The rule catalog in `src/catalog/rules.ts` is the product. A test checks every Biome mapping against the pinned Biome schema.
 - After changing a rule, the style or the Biome version, run `pnpm --filter @santi020k/pawl run preset` and `pnpm --filter @santi020k/pawl run docs:rules`, and commit the results.
 - A rule for one technology (React, Qwik, Vue, Svelte, Turborepo) gets that technology's tag, so it only applies where the technology is used.

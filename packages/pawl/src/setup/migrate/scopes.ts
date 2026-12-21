@@ -225,17 +225,51 @@ const disjoint = (one: readonly string[], other: readonly string[]): boolean => 
  * earlier override to set it gave every one of its files. A workspace that repeats the root's
  * entries, as `projects` in @santi020k/eslint-config-basic does, keeps only what it changes.
  */
-const withoutRepeats = (overrides: readonly OverrideInput[]): OverrideInput[] =>
-  overrides.flatMap((override, index) => {
+const withoutRepeats = (overrides: readonly OverrideInput[]): OverrideInput[] => {
+  /**
+   * The earlier overrides that share a file with the pattern, latest first. It depends on the
+   * blocks and not on the rule, so it is worked out once per pattern: a config with a block per
+   * workspace package would otherwise compare every block with every earlier one for each rule.
+   */
+  const sharing = new Map<string, number[]>()
+  const earlierSharing = (index: number, pattern: string): number[] => {
+    const key = `${index}\0${pattern}`
+    let found = sharing.get(key)
+
+    if (!found) {
+      found = []
+
+      for (let at = index - 1; at >= 0; at--) {
+        const candidate = overrides[at]
+
+        if (candidate && !disjoint(candidate.files, [pattern])) found.push(at)
+      }
+
+      sharing.set(key, found)
+    }
+
+    return found
+  }
+
+  /** The last override before `index` that sets the rule for any file of the pattern. */
+  const lastBefore = (name: string, index: number, pattern: string): OverrideInput | undefined => {
+    for (const at of earlierSharing(index, pattern)) {
+      const candidate = overrides[at]
+
+      if (candidate?.rules?.[name] !== undefined) return candidate
+    }
+
+    return undefined
+  }
+
+  return overrides.flatMap((override, index) => {
     const rules = { ...override.rules }
     const options = { ...override.options }
 
     for (const [name, level] of Object.entries(override.rules ?? {})) {
       // For each pattern, the last earlier override that sets the rule for any of its files.
       const repeated = override.files.every(pattern => {
-        const earlier = overrides
-          .slice(0, index)
-          .findLast(candidate => candidate.rules?.[name] !== undefined && !disjoint(candidate.files, [pattern]))
+        const earlier = lastBefore(name, index, pattern)
 
         return (
           earlier !== undefined &&
@@ -253,6 +287,7 @@ const withoutRepeats = (overrides: readonly OverrideInput[]): OverrideInput[] =>
 
     return Object.keys(rules).length > 0 ? [{ files: override.files, rules, options }] : []
   })
+}
 
 /** Overrides next to each other with the same files are one: the later entry's settings win, as they did. */
 const mergeAdjacent = (overrides: readonly OverrideInput[]): OverrideInput[] => {
@@ -446,7 +481,7 @@ export const readMigrationScopes = async (
 
   for (const [key, entries] of reading)
     leftOut.push(
-      `${entries.length} file-scoped ${entries.length === 1 ? 'entry' : 'entries'} set ${key} (${some([...new Set(entries)])}). Pawl sets parsers, globals and plugin settings from what it detects and its packs, so these were not carried. Set "runtime", "packs" or "technologies" in the policy if a folder needs something else.`
+      `${entries.length} file-scoped ${entries.length === 1 ? 'entry' : 'entries'} set ${key} (${some([...new Set(entries)])}). Pawl sets parsers, globals and plugin settings from what it detects and its packs, so these were not carried. Set "runtime", "packs" or "detect" in the policy, or "globals" in an override for that folder, if a folder needs something else.`
     )
 
   if (scopedFormatting.size > 0)

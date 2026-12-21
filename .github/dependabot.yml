@@ -14,10 +14,11 @@ updates:
       - "dependencies"
       - "skip-changelog"
     ignore:
-      # Biome and Oxlint are pinned exactly: pawl reads Biome's experimental JSON reporter, and
-      # every Oxlint upgrade needs `pnpm --filter @santi020k/pawl run oxlint-rules`. Upgrade them by hand.
+      # Pawl reads Biome's experimental JSON reporter. Upgrade these exact pins by hand and
+      # run `pnpm --filter @santi020k/pawl run oxlint-rules` whenever either Oxlint tool changes.
       - dependency-name: "@biomejs/biome"
       - dependency-name: "oxlint"
+      - dependency-name: "oxlint-tsgolint"
     groups:
       development-dependencies:
         dependency-type: development

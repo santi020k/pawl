@@ -1,6 +1,7 @@
 import type { Project } from '../../policy/project.ts'
 import { policyListing } from '../../project/files.ts'
 import { ignoreMatcher } from '../../project/ignores.ts'
+import { toolkitDir, toolkitRoots } from '../../project/toolkit.ts'
 import { unbuiltIssue as issueFor, workspaceUnbuilt } from '../../project/unbuilt.ts'
 import type { SetupIssue } from '../../types.ts'
 import { installedVersion } from '../../utils/semver.ts'
@@ -18,7 +19,7 @@ export const typedLinting = (project: Project): boolean =>
   project.tools.eslint &&
   project.detection.typescript &&
   planNeedsTypes(project) &&
-  installedVersion(project.root, 'typescript-eslint') !== undefined
+  installedVersion(project.root, 'typescript-eslint', toolkitDir(project.root)) !== undefined
 
 /**
  * The setup problem for workspace packages whose types are not built yet. Type-aware rules would
@@ -30,7 +31,7 @@ export const unbuiltIssue = (project: Project): SetupIssue | undefined => {
   const { root, policy, detection } = project
   const ignored = ignoreMatcher(root, policy, detection.ignores)
   // The root config files ESLint lints untyped: past the default project's limit, or not placed.
-  const { untyped, undecided } = splitDefaultProject(outsideTsconfigSync(root), ignored)
+  const { untyped, undecided } = splitDefaultProject(outsideTsconfigSync(root, toolkitRoots(root)), ignored)
   const overflow = new Set([...untyped, ...undecided])
 
   return issueFor(
@@ -68,7 +69,7 @@ export const eslint: Engine = {
   missing: {
     code: 'eslint-missing',
     message: 'This project is set up to run ESLint, but ESLint is not installed.',
-    fix: 'Add eslint to devDependencies.'
+    fix: 'Add @santi020k/pawl-eslint, which brings ESLint and the plugins of the packs, to devDependencies, or add eslint itself.'
   },
   inspect,
   run: runEslint

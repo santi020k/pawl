@@ -12,12 +12,13 @@ const workflows = [
     value: 'together',
     label: 'With Quality',
     language: 'yaml',
-    code: `# quality.yml · compatible with Quality 2.1
+    code: `# quality.yml · Quality 3 and later
 version: 1
 tasks:
   pawl:
     command: pnpm
-    args: [exec, pawl, check]
+    args: [--silent, exec, pawl, check, --ci, --format, json]
+    parser: pawl-json
     required: true
   verification:
     command: pnpm

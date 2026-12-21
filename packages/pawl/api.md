@@ -825,7 +825,7 @@ export declare const VERSION: string
 
 ## `@santi020k/pawl/internal`
 
-105 exports that semantic versioning does not cover: any release may change them. Only their names are listed, so moving a name to or from `@santi020k/pawl` shows here.
+108 exports that semantic versioning does not cover: any release may change them. Only their names are listed, so moving a name to or from `@santi020k/pawl` shows here.
 
 - `src/catalog/packs.ts`: `getPack`, `Pack` (type), `PACKS`, `suggestedPacks`
 - `src/catalog/runtimes.ts`: `RUNTIMES`
@@ -847,6 +847,7 @@ export declare const VERSION: string
 - `src/project/languages.ts`: `LANGUAGE_INFO`, `LanguageInfo` (type), `LanguageProject` (type), `LANGUAGES`
 - `src/project/lint-traversal.ts`: `analyzeLintTraversal`, `LintOverlap` (type), `LintTool` (type), `LintTraversal` (type), `LintTraversalReport` (type)
 - `src/project/task-reachability.ts`: `analyzeTaskReachability`, `TaskCache` (type), `TaskConsumer` (type), `TaskFile` (type), `TaskFileReachability` (type), `TaskReachability` (type)
+- `src/project/toolkit.ts`: `TOOLKIT_BRINGS`, `TOOLKIT_PACKAGE`, `toolkitDir`
 - `src/project/toolset.ts`: `toolset`, `Toolset` (type)
 - `src/report/doctor.ts`: `Compatibility` (type), `doctor`, `DoctorReport` (type), `formatDoctor`
 - `src/report/explain.ts`: `explainRule`

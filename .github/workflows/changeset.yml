@@ -17,7 +17,7 @@ concurrency:
 jobs:
   changeset:
     name: Require a changeset
-    # A release branch has consumed its changesets; scripts/release.ts checks that in CI.
+    # A release branch has consumed its change files; scripts/release.ts checks that in CI.
     if: >-
       !contains(github.event.pull_request.labels.*.name, 'skip-changelog') &&
       !startsWith(github.head_ref, 'release/')
@@ -31,11 +31,19 @@ jobs:
           fetch-depth: 0
 
       - name: Set up pnpm workspace
-        uses: santi020k/quality/actions/setup-pnpm@b456ccc07a80cac227cc314be16c8309557ea8e6 # v2.1.0
+        uses: santi020k/quality/actions/setup-pnpm@3705db634bd082c1b08a7ab688730a638ff918d5 # v4.5.0
         with:
+          cache-save: default-branch
           node-version-file: .nvmrc
+          install: false
 
+      - name: Set up Quality
+        uses: santi020k/quality/actions/setup-quality@3705db634bd082c1b08a7ab688730a638ff918d5 # v4.5.0
+
+      # Fails when a package changed without a change file, and shows what merging would release.
       - name: Require a changeset
         env:
           BASE_REF: ${{ github.base_ref }}
-        run: pnpm changeset status --since="origin/${BASE_REF}"
+        run: |
+          quality release status --since "origin/${BASE_REF}"
+          quality release status --since "origin/${BASE_REF}" --format markdown >> "$GITHUB_STEP_SUMMARY"

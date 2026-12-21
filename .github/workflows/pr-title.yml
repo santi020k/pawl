@@ -2,39 +2,36 @@
 name: PR Title
 
 on:
-  pull_request_target:
-    types: [opened, reopened, edited, synchronize, labeled, unlabeled]
+  pull_request:
+    branches: [main, "release/**"]
+    types: [edited, labeled, opened, reopened, synchronize, unlabeled]
+  # `quality release pr` starts this on the branch of its pull request.
+  workflow_dispatch: {}
 
-permissions:
-  pull-requests: read
-  statuses: write
+concurrency:
+  group: pr-title-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
 
 jobs:
-  lint:
+  title:
     name: Lint PR title
+    if: >-
+      !contains(github.event.pull_request.labels.*.name, 'autorelease: pending')
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
-      - uses: amannn/action-semantic-pull-request@v6
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Check the title against base rules
+        uses: santi020k/quality/actions/check-pr-title@3705db634bd082c1b08a7ab688730a638ff918d5 # v4.5.0
         with:
-          types: |
-            feat
-            fix
-            docs
-            style
-            chore
-            refactor
-            perf
-            test
-            ci
-            build
-            revert
-          requireScope: false
-          subjectPattern: ^(?![A-Z]).+$
-          subjectPatternError: >
-            The subject must start with a lowercase letter.
-            Example: "feat: add repository-aware prompts"
-          ignoreLabels: |
-            autorelease: pending
+          installation: npm
+          quality-version: "4.5.0"
+          node-version: ""
+          rules: |
+            /.nvmrc
+            /package.json
+            /.commitlintrc*

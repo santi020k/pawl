@@ -1,4 +1,6 @@
+import { satteri } from '@astrojs/markdown-satteri'
 import starlight from '@astrojs/starlight'
+import { santiSite, scrollableTables } from '@santi020k/site/astro'
 import { defineConfig } from 'astro/config'
 import starlightLinksValidator from 'starlight-links-validator'
 
@@ -6,7 +8,14 @@ const site = 'https://pawl.santi020k.com'
 
 export default defineConfig({
   site,
+  markdown: {
+    processor: satteri({
+      // The Rules page lays out each row as a card and never scrolls sideways.
+      hastPlugins: [({ fileURL }) => (fileURL?.pathname.endsWith('/reference/rules.md') ? [] : scrollableTables())]
+    })
+  },
   integrations: [
+    santiSite(),
     starlight({
       title: 'pawl',
       // The site's description, kept in step with siteDescription in src/metadata.ts. Every doc page has its own.
@@ -19,6 +28,7 @@ export default defineConfig({
         // For browsers without SVG favicons. Chrome and Firefox still pick the SVG, since this one names its size.
         { tag: 'link', attrs: { rel: 'icon', href: '/favicon.ico', sizes: '32x32' } },
         { tag: 'link', attrs: { rel: 'apple-touch-icon', href: '/apple-touch-icon.png' } },
+        { tag: 'link', attrs: { rel: 'mask-icon', href: '/mask-icon.svg', color: '#3D6B00' } },
         { tag: 'link', attrs: { rel: 'manifest', href: '/site.webmanifest' } },
         { tag: 'meta', attrs: { name: 'theme-color', content: '#14231D', media: '(prefers-color-scheme: dark)' } },
         { tag: 'meta', attrs: { name: 'theme-color', content: '#F5F7F2', media: '(prefers-color-scheme: light)' } },
@@ -30,6 +40,7 @@ export default defineConfig({
         Head: './src/components/starlight/Head.astro',
         Hero: './src/components/starlight/Hero.astro',
         MarkdownContent: './src/components/starlight/MarkdownContent.astro',
+        Search: './src/components/starlight/Search.astro',
         ThemeSelect: './src/components/starlight/ThemeSelect.astro'
       },
       editLink: {
@@ -41,6 +52,10 @@ export default defineConfig({
       plugins: [starlightLinksValidator()],
       expressiveCode: {
         themes: ['vitesse-black', 'vitesse-light'],
+        // Expressive Code cannot resolve the --surface CSS variable when choosing token colors.
+        customizeTheme: theme =>
+          theme.ensureMinSyntaxHighlightingColorContrast(5.5, theme.type === 'dark' ? '#1C3129' : '#FFFFFF'),
+        defaultProps: { wrap: true },
         styleOverrides: {
           borderRadius: 'var(--ui-radius-lg)',
           borderColor: 'var(--sl-color-hairline)',

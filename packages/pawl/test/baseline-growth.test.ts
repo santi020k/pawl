@@ -4,6 +4,8 @@ import type { Baseline } from '../src/check/baseline.ts'
 import { BASELINE_GROWTH, baselineGrowth } from '../src/check/baseline-growth.ts'
 import { check } from '../src/check/check.ts'
 import { exitCode } from '../src/check/result.ts'
+import { biomeProjectConfig } from '../src/engines/biome/config.ts'
+import { defaultPolicy } from '../src/policy/merge.ts'
 import { link, project, write } from './helpers.ts'
 
 const baseline = (overrides: Partial<Baseline> = {}): Baseline => ({
@@ -87,11 +89,11 @@ const git = (root: string, ...args: string[]): string => {
 }
 
 /** A repository on `feature`, whose baseline allows one more finding than the one on `main`. */
-const grown = (): string => {
+const grown = (source = 'export const a = 1\n'): string => {
   const root = project({
     'package.json': { name: 'app', type: 'module' },
-    'src/a.js': 'export const a = 1\n',
-    'biome.json': { extends: ['@santi020k/pawl/biome'] },
+    'src/a.js': source,
+    'biome.json': biomeProjectConfig(defaultPolicy(), { vcs: true }),
     '.gitignore': 'node_modules\n',
     '.pawl/baseline.json': baseline({ tests: {} })
   })
@@ -117,6 +119,21 @@ describe('a check since a ref, when the baseline allows more', { timeout: 60_000
     expect(finding?.message).toContain('src/a.js: 1 more no-console finding')
     expect(finding?.message).toContain('Pawl-Baseline: accept')
     expect(exitCode(result)).toBe(1)
+  })
+
+  it('checks the named files even when unchanged and still compares the baseline with the ref', async () => {
+    const root = grown('debugger\n')
+
+    write(root, { 'src/b.js': 'debugger\n' })
+
+    const result = await check({ root, files: ['src/a.js'], since: 'main' })
+
+    expect(result.setup).toEqual([])
+    expect(exitCode(result)).toBe(1)
+    expect(result.findings.map(({ file, rule }) => [file, rule])).toEqual([
+      ['.pawl/baseline.json', BASELINE_GROWTH],
+      ['src/a.js', 'no-debugger']
+    ])
   })
 
   it('passes once a commit on the branch carries the trailer, and without --since', async () => {

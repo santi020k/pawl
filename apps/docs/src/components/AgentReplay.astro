@@ -3,9 +3,8 @@
  * An agent session, replayed: the agent writes a file, pawl's hook fixes what it can and hands back
  * the rest, the agent fixes the code, and the Problems panel ticks each one off.
  *
- * The page renders the finished session, so it reads in full without JavaScript and for screen
- * readers. The script plays it once when it scrolls into view, and again on Replay. With reduced
- * motion it only plays on Replay.
+ * The full transcript is the default, including without JavaScript. Only Replay starts the
+ * sequence, and the same button can show the whole session again at any point.
  */
 import { replay } from '../data/replay.ts'
 
@@ -26,7 +25,7 @@ const fileName = replay.file.split('/').at(-1)
       <span class="replay__label">Agent session in</span>
       <span class="replay__path">{replay.path}</span>
     </span>
-    <button class="replay__again" type="button" data-replay-again>
+    <button class="replay__again" type="button" data-replay-again hidden>
       <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
         <path
           d="M13.5 8a5.5 5.5 0 1 1-1.61-3.89M13.5 2.5v3h-3"
@@ -36,7 +35,7 @@ const fileName = replay.file.split('/').at(-1)
           stroke-linecap="round"
           stroke-linejoin="round"></path>
       </svg>
-      Replay
+      <span>Replay</span>
     </button>
   </figcaption>
 
@@ -65,7 +64,14 @@ const fileName = replay.file.split('/').at(-1)
 
       <li class="replay__tool" data-step>
         <span class="replay__call"><b>Update</b>({replay.file})</span>
-        <pre class="replay__diff"><code>{replay.diff.map(line => <span class={`replay__line replay__line--${KINDS[line.kind]}`} data-line><span class="replay__sign" aria-hidden="true">{line.kind === '…' ? ' ' : line.kind}</span>{line.kind === '…' ? '…' : line.text}</span>)}</code></pre>
+        <pre class="replay__diff"><code>{replay.diff.map(line => (
+          <span class={`replay__line replay__line--${KINDS[line.kind]}`} data-line>
+            <span class="replay__sign" aria-hidden="true">{line.kind === '…' ? ' ' : line.kind}</span>
+            {line.kind === '+' && <span class="replay__status">Added </span>}
+            {line.kind === '-' && <span class="replay__status">Removed </span>}
+            <span class="replay__text">{line.kind === '…' ? '…' : line.text}</span>
+          </span>
+        ))}</code></pre>
       </li>
 
       <li class="replay__tool replay__hook" data-step data-hook="second">
@@ -99,7 +105,9 @@ const fileName = replay.file.split('/').at(-1)
               </span>
               <span class="replay__rule">{problem.rule}</span>
               <span class="replay__message">{problem.message}</span>
-              <span class="replay__status">{problem.severity === 'error' ? 'Error, fixed' : 'Warning, fixed'}</span>
+              <span class="replay__status">
+                {problem.severity === 'error' ? 'Error' : 'Warning'}<span class="replay__fixed">, fixed</span>
+              </span>
             </li>
           ))
         }
@@ -115,7 +123,7 @@ const fileName = replay.file.split('/').at(-1)
 <script>
   const STEP = 750
 
-  const play = (root: HTMLElement): (() => void) => {
+  const play = (root: HTMLElement, onFinish: () => void): (() => void) => {
     const steps = [...root.querySelectorAll<HTMLElement>('[data-step]')]
     const problems = [...root.querySelectorAll<HTMLElement>('[data-problem]')]
     const lines = [...root.querySelectorAll<HTMLElement>('[data-line]')]
@@ -156,7 +164,7 @@ const fileName = replay.file.split('/').at(-1)
       time += wait
     }
 
-    const [prompt, write, firstHook, plan, update, secondHook, done] = steps
+    const [prompt, write, firstHook, plan, update, secondHook] = steps
 
     show(prompt)
     show(write)
@@ -200,39 +208,51 @@ const fileName = replay.file.split('/').at(-1)
     })
     time += problems.length * 160 + 500
 
-    show(done, 0)
-    at(time, () => {
-      root.dataset.phase = 'done'
-    })
-
-    return () => {
+    // Skipping a replay restores the same transcript as letting it finish.
+    const finish = (): void => {
       for (const timer of timers) window.clearTimeout(timer)
+
+      root.dataset.phase = 'done'
+      log?.style.removeProperty('min-height')
+      for (const step of steps) {
+        step.removeAttribute('data-shown')
+        step.removeAttribute('data-state')
+      }
+      for (const line of lines) line.removeAttribute('data-shown')
+
+      for (const problem of problems) problem.dataset.state = 'fixed'
+
+      setCount(0)
+      onFinish()
     }
+    at(time, finish)
+    return finish
   }
 
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
+
   for (const root of document.querySelectorAll<HTMLElement>('[data-replay]')) {
+    const button = root.querySelector<HTMLButtonElement>('[data-replay-again]')
+    const label = button?.querySelector('span')
+    if (!button || !label) continue
+
     let stop: (() => void) | undefined
-    const start = (): void => {
-      stop?.()
-      stop = play(root)
-    }
-    const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    button.hidden = false
+    button.addEventListener('click', () => {
+      if (stop) {
+        stop()
+        return
+      }
 
-    root.querySelector('[data-replay-again]')?.addEventListener('click', start)
-
-    if (calm || !('IntersectionObserver' in window)) continue
-
-    const observer = new IntersectionObserver(
-      entries => {
-        if (entries.some(entry => entry.isIntersecting)) {
-          observer.disconnect()
-          start()
-        }
-      },
-      { threshold: 0.35 }
-    )
-
-    observer.observe(root)
+      label.textContent = 'Show all'
+      stop = play(root, () => {
+        stop = undefined
+        label.textContent = 'Replay'
+      })
+    })
+    reducedMotion.addEventListener('change', event => {
+      if (event.matches) stop?.()
+    })
   }
 </script>
 
@@ -294,10 +314,11 @@ const fileName = replay.file.split('/').at(-1)
     background: hsl(var(--replay-pass));
   }
 
-  .replay__again {
+  .replay__again:not([hidden]) {
     display: inline-flex;
     align-items: center;
     gap: 0.375rem;
+    white-space: nowrap;
     padding: 0.3rem 0.55rem;
     border: 1px solid transparent;
     border-radius: 0.375rem;
@@ -334,14 +355,19 @@ const fileName = replay.file.split('/').at(-1)
     color: hsl(var(--ink-soft));
   }
 
-  [data-shown='false'] {
+  .replay [data-shown='false'] {
     display: none;
   }
 
   .replay__log > li {
     position: relative;
     padding-left: 1.25rem;
-    animation: replay-in 260ms ease-out;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .replay[data-phase='playing'] .replay__log > li {
+      animation: replay-in 260ms ease-out;
+    }
   }
 
   .replay__log > li::before {
@@ -440,7 +466,6 @@ const fileName = replay.file.split('/').at(-1)
   .replay__diff {
     margin: 0.6rem 0 0;
     padding: 0.5rem 0;
-    overflow-x: auto;
     border: 1px solid hsl(var(--line));
     border-radius: 0.5rem;
     background: hsl(var(--surface));
@@ -454,20 +479,22 @@ const fileName = replay.file.split('/').at(-1)
 
   .replay__diff code {
     display: block;
-    min-width: max-content;
     font: inherit;
   }
 
   .replay__line {
-    display: block;
+    display: grid;
+    grid-template-columns: 1.25rem minmax(0, 1fr);
     padding: 0 0.875rem;
-    white-space: pre;
     color: hsl(var(--ink-soft));
   }
 
+  .replay__text {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
   .replay__sign {
-    display: inline-block;
-    width: 1.25rem;
     color: hsl(var(--ink-muted));
   }
 
@@ -563,9 +590,7 @@ const fileName = replay.file.split('/').at(-1)
   }
 
   .replay__rule {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
 
   .replay__status {
@@ -591,6 +616,7 @@ const fileName = replay.file.split('/').at(-1)
   }
 
   .replay__problem:not([data-state='open']) .replay__cross,
+  .replay__problem[data-state='open'] .replay__fixed,
   .replay__problem[data-state='open'] .replay__tick {
     display: none;
   }
@@ -668,7 +694,6 @@ const fileName = replay.file.split('/').at(-1)
 
   @media (prefers-reduced-motion: reduce) {
     .replay,
-    .replay__log > li,
     .replay__problem,
     .replay__count {
       animation: none;

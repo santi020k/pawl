@@ -1,5 +1,5 @@
-import { chmodSync, existsSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { chmodSync, existsSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { isLanguageRule } from '../src/catalog/rules.ts'
 import { check } from '../src/check/check.ts'
@@ -612,20 +612,25 @@ describe('other languages: the real Clippy and rustfmt', () => {
           'pub fn add(a: i32, b: i32) -> i32 {\n    let unused = 3;\n    return a+b;\n}\n\npub fn first(v: &Vec<i32>) -> i32 { v[0] }\n'
       })
       const policy = mergeLayers([{ source: 'repo', input: { languages: ['rust'] } }])
-      const result = await checkLanguages({
-        root,
-        policy,
-        detection: detect(root, policy),
-        ignored: () => false,
-        write: true
-      })
+      const options = { root, policy, detection: detect(root, policy), ignored: () => false }
+      // Rust 1.85 only suggests the rename. Newer compilers mark it as machine-applicable.
+      const before = await checkLanguages(options)
+      const rename = before.findings.find(finding => finding.rule === 'rustc:unused_variables')?.fixable
+
+      expect(before.setup).toEqual([])
+      expect(rename).toBeTypeOf('boolean')
+
+      const result = await checkLanguages({ ...options, write: true })
 
       expect(result.setup).toEqual([])
       expect(readFileSync(join(root, 'src/lib.rs'), 'utf8')).toBe(
-        'pub fn add(a: i32, b: i32) -> i32 {\n    let _unused = 3;\n    a + b\n}\n\npub fn first(v: &Vec<i32>) -> i32 {\n    v[0]\n}\n'
+        `pub fn add(a: i32, b: i32) -> i32 {\n    let ${rename ? '_unused' : 'unused'} = 3;\n    a + b\n}\n\npub fn first(v: &Vec<i32>) -> i32 {\n    v[0]\n}\n`
       )
       // Changing a public signature is not a fix Clippy is sure of, so it is left to report.
-      expect(result.findings.map(finding => finding.rule)).toEqual(['clippy:ptr_arg'])
+      expect(result.findings.map(finding => finding.rule)).toEqual([
+        ...(rename ? [] : ['rustc:unused_variables']),
+        'clippy:ptr_arg'
+      ])
     },
     120_000
   )
@@ -893,15 +898,14 @@ describe('other languages: the real ktlint', () => {
       const result = await runKtlint({ root, dir: '', files: [KOTLIN_FILE, '-Dash.kt'] })
       const rules = (file: string): string[] =>
         result.findings.filter(finding => finding.file === file).map(finding => finding.rule)
+      // ktlint 2 renamed no-semi to semicolon. Both files must report the same rule.
+      const semicolon = rules(KOTLIN_FILE).find(rule => /^ktlint:standard:(no-semi|semicolon)$/.test(rule))
 
+      expect(semicolon).toBeDefined()
       expect(rules(KOTLIN_FILE)).toEqual(
-        expect.arrayContaining([
-          'ktlint:standard:no-wildcard-imports',
-          'ktlint:standard:no-semi',
-          'ktlint:standard:indent'
-        ])
+        expect.arrayContaining(['ktlint:standard:no-wildcard-imports', 'ktlint:standard:indent'])
       )
-      expect(rules('-Dash.kt')).toContain('ktlint:standard:no-semi')
+      expect(rules('-Dash.kt')).toContain(semicolon)
     },
     120_000
   )
@@ -910,7 +914,9 @@ describe('other languages: the real ktlint', () => {
     'formats with fixes on, and reports what is left once, in the words a check uses',
     async () => {
       const root = kotlinProject()
-      const result = await runKtlint({ root, dir: '', files: [KOTLIN_FILE], write: true })
+      const options = { root, dir: '', files: [KOTLIN_FILE] }
+      const result = await runKtlint({ ...options, write: true })
+      const checked = await runKtlint(options)
 
       const formatted = readFileSync(join(root, KOTLIN_FILE), 'utf8')
       const left = result.findings.map(({ line, rule }) => `${line} ${rule}`)
@@ -920,7 +926,7 @@ describe('other languages: the real ktlint', () => {
       // The wildcard import is one ktlint cannot fix.
       expect(left).toContain('1 ktlint:standard:no-wildcard-imports')
       expect(new Set(left).size).toBe(left.length)
-      expect(result.findings.every(finding => !finding.message.includes('cannot be auto-corrected'))).toBe(true)
+      expect(result.findings).toEqual(checked.findings)
       expect(result.commands).toEqual(['ktlint --format', 'ktlint'])
     },
     120_000
@@ -930,10 +936,23 @@ describe('other languages: the real ktlint', () => {
     'fails a fix when ktlint cannot write a file it formats',
     async () => {
       const root = kotlinProject()
+      const file = join(root, KOTLIN_FILE)
+      const dir = dirname(file)
+      const fileMode = statSync(file).mode
+      const dirMode = statSync(dir).mode
 
-      chmodSync(join(root, KOTLIN_FILE), 0o444)
+      try {
+        // ktlint 1 writes in place. ktlint 2 creates a replacement in the same folder.
+        chmodSync(file, 0o444)
+        chmodSync(dir, 0o555)
 
-      await expect(runKtlint({ root, dir: '', files: [KOTLIN_FILE], write: true })).rejects.toBeInstanceOf(EngineError)
+        await expect(runKtlint({ root, dir: '', files: [KOTLIN_FILE], write: true })).rejects.toBeInstanceOf(
+          EngineError
+        )
+      } finally {
+        chmodSync(dir, dirMode)
+        chmodSync(file, fileMode)
+      }
     },
     120_000
   )

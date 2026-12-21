@@ -1,7 +1,7 @@
 {
   "name": "@santi020k/pawl-policy",
-  "version": "1.0.0",
-  "description": "Santiago Molina's strict pawl policy: the default standard, made stricter, with the rules that matter locked.",
+  "version": "1.1.0",
+  "description": "Santiago Molina's strict pawl policy: the default standard, made stricter, with the rules that matter locked, and the ESLint plugins it needs.",
   "keywords": [
     "pawl",
     "pawl-policy",
@@ -34,11 +34,17 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
+  "dependencies": {
+    "@santi020k/pawl-eslint": "workspace:^"
+  },
   "devDependencies": {
     "@santi020k/pawl": "workspace:*",
     "@types/node": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
+  },
+  "peerDependencies": {
+    "@santi020k/pawl": "workspace:^"
   },
   "engines": {
     "node": ">=22.18.0"

@@ -10,6 +10,7 @@ import { loadProject } from '../policy/project.ts'
 import { ESLINT_CONFIG_FILES, hasAny } from '../project/config-files.ts'
 import { type Detection, describe, filePacks, needsEslint } from '../project/detect.ts'
 import { LANGUAGE_INFO, type Language, languagesOf } from '../project/languages.ts'
+import { TOOLKIT_BRINGS, TOOLKIT_PACKAGE, toolkitPackages } from '../project/toolkit.ts'
 import { idlePacksIssue } from '../project/toolset.ts'
 import type { EngineName, Finding, FormatterName, Policy, PolicyInput } from '../types.ts'
 import { writeText } from '../utils/fs.ts'
@@ -195,6 +196,22 @@ const missingPackages = (
   return [...new Set(wanted)].filter(name => !present.has(name))
 }
 
+/** What the project keeps as its own dependencies: editors and scripts look for ESLint there. */
+const ESLINT_ITSELF = new Set(['eslint', '@eslint/js', 'typescript-eslint'])
+
+/**
+ * The packages to install, with the ESLint toolkit in place of the ESLint plugins it brings when
+ * there are any: one package instead of one per pack. ESLint, @eslint/js and typescript-eslint stay
+ * the project's own. A migration keeps the plugins it compared, at their versions.
+ */
+const withToolkit = (packages: readonly string[], migrated: boolean): string[] => {
+  const plugins = packages.filter(name => TOOLKIT_BRINGS.includes(name) && !ESLINT_ITSELF.has(name))
+
+  if (migrated || plugins.length === 0) return [...packages]
+
+  return [...packages.filter(name => !plugins.includes(name)), TOOLKIT_PACKAGE]
+}
+
 /** The optional packs that fit what the project depends on and the files it has, and that it does not use yet. */
 const packSuggestions = (
   detection: Detection,
@@ -217,7 +234,7 @@ const packSuggestions = (
 
   const names = fit.map(pack => pack.name).join(' ')
 
-  return `Optional packs that fit this project: ${names}. Each needs an ESLint plugin. Add them with "pawl add ${names}".`
+  return `Optional packs that fit this project: ${names}. Each needs an ESLint plugin, which ${TOOLKIT_PACKAGE} brings for most of them. Add them with "pawl add ${names}".`
 }
 
 /** What init says about code in other languages, which is left alone until the policy names the language. */
@@ -294,13 +311,14 @@ export const planInit = async (options: InitOptions, migratedPolicy?: Policy): P
     )
   }
 
-  const present = listed(root)
+  // What the project's ESLint toolkit brings, as through its policy, counts as installed.
+  const present = new Set([...listed(root), ...toolkitPackages(root)])
   const needed = missingPackages(root, choice, detection, requested, present, options.packages)
   // The plugins ESLint needs besides: with ESLint as the linter, the standard's own rules take some, as unicorn's.
   const plugins = (
     choice.eslint && existsSync(join(root, 'package.json')) ? await missingPlugins(root, policy, options.migrated) : []
   ).filter(name => !needed.includes(name) && !present.has(name))
-  const packages = [...needed, ...plugins]
+  const packages = withToolkit([...needed, ...plugins], options.migrated === true)
   const versions = options.migrated ? migratedPackVersions(packages, [root, ...sharedConfigRoots(root)]) : {}
   const installSpec = (name: string): string => (versions[name] ? `${name}@${versions[name]}` : name)
   const suggestion = packSuggestions(detection, policy, requested, present)
@@ -339,7 +357,12 @@ export const planInit = async (options: InitOptions, migratedPolicy?: Policy): P
     notes,
     install:
       install && packages.length > 0
-        ? installCommand(detection, needed.map(installSpec), plugins.map(installSpec))
+        ? installCommand(
+            detection,
+            packages.filter(name => needed.includes(name)).map(installSpec),
+            // The plugins, or the toolkit in their place, go last: under npm a plugin's peer range can refuse the install.
+            packages.filter(name => !needed.includes(name)).map(installSpec)
+          )
         : undefined,
     packages,
     policy

@@ -1,51 +1,147 @@
 # yaml-language-server: $schema=https://quality.santi020k.com/quality.schema.json
 # quality.yml — one code-quality workflow for this repository
 # This repository is pawl, so Quality treats it as Pawl-managed and leaves Biome,
-# Oxlint, ESLint and Prettier to pawl and its baseline. `pnpm ok`, which runs pawl
-# on its own code, is the canonical check. Biome stays enabled for
-# `quality format` and `quality fix` only, so its checks never run twice.
+# Oxlint, ESLint and Prettier to pawl and its baseline. `quality check` runs the
+# same gate as `pnpm ok`, split into tasks so independent checks run side by side
+# and report their findings. Biome stays enabled for `quality format` and
+# `quality fix` only, so its checks never run twice.
 version: 1
+stack:
+  required: [quality, pawl, commitprompt, tilde, og, lumen, astro-doctor]
 output: pretty
 tools:
-  biome:
+  actionlint:
     enabled: true
-    check: false
     required: true
   astro-check:
+    # `astro check` runs as the docs app's typecheck task in the build step.
     enabled: true
     check: false
     required: true
-  cspell:
+  biome:
     enabled: true
     check: false
     required: true
   knip:
     enabled: true
+    required: true
+  santi-og:
+    # The social cards are build output (apps/docs/public/og is ignored), so a fresh
+    # checkout has none to check. The og-audit task checks them in the built site.
+    enabled: true
     check: false
     required: true
+  tilde:
+    enabled: true
+    required: true
 tasks:
-  repository-check:
-    name: Repository check (ok)
+  build:
+    name: Build, type-check and test
     command: pnpm
-    args:
-      - run
-      - ok
+    args: [run, ok:build]
     required: true
     parser: generic
+  pawl:
+    name: Pawl on its own code
+    command: node
+    args: [packages/pawl/dist/cli.js, check, --ci, --format, json]
+    required: true
+    parser: pawl-json
+    depends_on: [build]
+  generated:
+    name: Generated files are up to date
+    command: pnpm
+    args: [run, check:generated]
+    required: true
+    parser: generic
+    # It rewrites the generated files before comparing them, so it waits for the check that reads them.
+    depends_on: [pawl]
+  astro-doctor:
+    name: Astro Doctor
+    command: pnpm
+    args: [--silent, exec, astro-doctor, --require-files, --format, github, --no-telemetry, --fail-on, warning]
+    working_directory: apps/docs
+    required: true
+    parser: github-annotations
+    inputs:
+      - apps/docs/src
+      - apps/docs/astro.config.mjs
+      - apps/docs/doctor.config.jsonc
+  og-audit:
+    name: Social image and metadata audit
+    command: pnpm
+    args: [--silent, exec, santi-og, audit, --json]
+    working_directory: apps/docs
+    required: true
+    parser: santi-og-json
+    # It reads the site that the build step writes to apps/docs/dist.
+    depends_on: [build]
 hooks:
   commit-msg:
     steps:
-      - name: Validate commit message with Commitprompt
-        command: pnpm
-        args: [exec, commitprompt, validate, --input]
+      # The Conventional Commits rules that Commitprompt also follows, checked without starting Node.js.
+      - name: Validate commit message
+        command: quality
+        args: [commit, check]
         pass_hook_args: true
   pre-commit:
     steps:
-      - name: Check with pawl and cspell
+      - name: Check with pawl and Tilde
         command: pnpm
         args: [run, pre-commit]
+  pre-pull:
+    steps:
+      - name: Check local changes for whitespace errors
+        command: git
+        args: [diff, --check, HEAD, --]
   pre-push:
     steps:
       - name: Run the full gate
         command: pnpm
         args: [run, pre-push]
+# A release is prepared by hand on a release/v<version> branch with `quality release version`, and
+# merged into main through a pull request. .github/workflows/release.yml then runs
+# `quality release publish`, which publishes the versions npm does not have yet, waits until npm
+# serves them, and creates the v<version> tag and its GitHub Release.
+release:
+  repository: santi020k/pawl
+  workspace:
+    tag: v{version}
+  fixed:
+    - ["@santi020k/pawl", "@santi020k/pawl-policy", "@santi020k/pawl-eslint"]
+  before_publish:
+    # Only the published packages: the root build also builds the docs site.
+    - command: pnpm
+      args: [exec, turbo, run, build, --filter=@santi020k/pawl, --filter=@santi020k/pawl-policy]
+    # Refuses a version that raises a rule's level, or renames one, within its major line.
+    - command: node
+      args: [scripts/release.ts, standard]
+# .github/workflows/deploy-docs.yml deploys the docs when they changed since their last recorded
+# deployment. It builds the site itself, so Quality writes the revision, deploys and checks it.
+deploy:
+  # Tests never reach the site.
+  ignore:
+    - "**/*.test.ts"
+  targets:
+    docs:
+      package: "@santi020k/pawl-docs"
+      build: false
+      steps:
+        # Written at deploy time, so the live check proves this commit is served.
+        - name: Write the deployed revision
+          command: sh
+          args: [-c, 'printf ''{"revision":"%s"}\n'' "$QUALITY_DEPLOY_REVISION" > apps/docs/dist/release.json']
+        - name: Deploy to Cloudflare Pages
+          command: sh
+          args:
+            - -c
+            - >-
+              pnpm exec wrangler pages deploy dist --project-name=pawl-docs --branch=main
+              --commit-hash="$QUALITY_DEPLOY_REVISION"
+          working_directory: apps/docs
+      check:
+        urls:
+          - https://pawl.santi020k.com/
+          - https://pawl.santi020k.com/guide/getting-started/
+          - https://pawl.santi020k.com/changelog/
+        revision_url: https://pawl.santi020k.com/release.json

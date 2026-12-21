@@ -40,7 +40,7 @@ The files pawl generates, such as `biome.json`, `.oxlintrc.json` and `.pawl/rule
 
 ### The reports
 
-- The [JSON report](/reference/report/) of `--format json`, identified by `reportVersion: 1`. Fields can be added; none is removed or changes meaning.
+- The [JSON report](/reference/report/) of `--format json`, identified by `reportVersion: 1`. Fields can be added; none is removed or changes meaning. A release can add a setup code or an engine name, and `readCheckReport` accepts them from 1.1.0.
 - `--format sarif` stays SARIF 2.1.0, and `--format github` stays GitHub Actions workflow commands.
 - `--format editor` keeps its one-line-per-finding shape, so the problem matchers of editors keep working.
 
@@ -68,7 +68,7 @@ The standard is the set of rules the default policy turns on, at their levels, t
 
 Pawl runs the engines and plugins the project installs, so the project's lockfile decides when their results change.
 
-- Biome has an exact peer version because pawl reads its experimental JSON report. A minor release may update that pin. [`pawl upgrade`](/guide/upgrade/) installs the required version and syncs generated files.
+- Biome has an exact peer version because pawl reads its experimental JSON report. A minor release may update that pin. [`pawl upgrade`](/guide/upgrade/) installs the required version and syncs generated files. Until it runs, the check stops with exit code 2, because the installed Biome is older than pawl works with, and the newer Biome's formatter can then ask for a `pawl fix`. An update that changes only pawl's version, such as one from Dependabot or Renovate, needs the same step.
 - Oxlint and `oxlint-tsgolint` have minimum supported versions. Pawl selects exact versions when it installs them. An existing installation that satisfies the peer range can stay in place. ESLint, `typescript-eslint`, Prettier and each pack's plugin also take a range. A minor release does not raise the oldest version pawl works with, unless that version never worked with the standard: a floor that was wrong is a bug, and its fix says so.
 - A pack runs its plugin's own presets, which change on the plugin's schedule. Read the plugin's notes when you upgrade it.
 

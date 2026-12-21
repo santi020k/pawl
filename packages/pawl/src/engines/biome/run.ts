@@ -1,11 +1,12 @@
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { readFileSync, realpathSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
 import { guardOfMessage } from '../../catalog/guards.ts'
 import { getRuleByBiome, scopedName } from '../../catalog/rules.ts'
 import { projectPath } from '../../project/files.ts'
 import type { Finding } from '../../types.ts'
 import { toPosix } from '../../utils/fs.ts'
-import { isRecord } from '../../utils/json.ts'
+import { isRecord, readJson } from '../../utils/json.ts'
 import {
   binVersion,
   EngineError,
@@ -14,7 +15,7 @@ import {
   type RunOptions,
   resolveBin,
   runChunked,
-  runNode
+  runProgram
 } from '../engine.ts'
 import { EARLY_FRONTMATTER_ADVICE, type EarlyFrontmatterEnd, earlyFrontmatterEnd } from './astro.ts'
 import { BIOME_VERSION } from './config.ts'
@@ -27,6 +28,80 @@ export const biomeInstalled = (root: string): boolean => resolveBin(root, BIOME_
 
 /** The version of the Biome that would run. */
 export const biomeVersion = (root: string): string | undefined => binVersion(root, BIOME_BIN)
+
+/** A program, the arguments that come before Biome's own, and what it adds to the environment. */
+export interface BiomeProgram {
+  file: string
+  args: string[]
+  env?: Record<string, string>
+}
+
+let musl: boolean | undefined
+
+/** True on Linux with musl instead of glibc, where Biome ships a separate binary. Asked once per process. */
+const isMusl = (): boolean => {
+  if (process.platform !== 'linux') return false
+
+  if (musl === undefined) {
+    const report: unknown = process.report.getReport()
+    const header = isRecord(report) ? report.header : undefined
+
+    musl = !(isRecord(header) && typeof header.glibcVersionRuntime === 'string')
+  }
+
+  return musl
+}
+
+/** What Biome's own launcher adds to the environment of the binary it starts. */
+const launcherEnv = (): Record<string, string> => {
+  const manager = process.env.npm_config_user_agent?.split(' ')[0]
+
+  return {
+    BIOME_DISTRIBUTION: 'npm',
+    JS_RUNTIME_VERSION: process.version,
+    JS_RUNTIME_NAME: process.release.name,
+    ...(manager ? { NODE_PACKAGE_MANAGER: manager } : {})
+  }
+}
+
+/** The version in a package's manifest, or undefined when it has none to read. */
+const manifestVersion = (file: string): string | undefined => {
+  const version = readJson<Record<string, unknown>>(file)?.version
+
+  return typeof version === 'string' ? version : undefined
+}
+
+/**
+ * How to start the Biome a launcher belongs to: the native binary beside it, which saves starting
+ * Node for every run. It is found as the launcher finds it, from the launcher's real path, and only
+ * a binary of the launcher's own version counts: the search also reaches folders such as those on
+ * NODE_PATH, where another Biome may be. The launcher itself where there is no such binary, and
+ * where BIOME_BINARY names another, since the launcher is what reads that variable.
+ */
+export const biomeProgram = (launcher: string): BiomeProgram => {
+  const viaLauncher: BiomeProgram = { file: process.execPath, args: [launcher] }
+
+  if (process.env.BIOME_BINARY) return viaLauncher
+
+  const native = `@biomejs/cli-${process.platform}-${process.arch}${isMusl() ? '-musl' : ''}`
+
+  try {
+    const real = realpathSync(launcher)
+    const from = createRequire(real)
+    // Biome's launcher is bin/biome in its package.
+    const wanted = manifestVersion(join(dirname(real), '..', 'package.json'))
+
+    if (wanted === undefined || manifestVersion(from.resolve(`${native}/package.json`)) !== wanted) return viaLauncher
+
+    return {
+      file: from.resolve(`${native}/biome${process.platform === 'win32' ? '.exe' : ''}`),
+      args: [],
+      env: launcherEnv()
+    }
+  } catch {
+    return viaLauncher
+  }
+}
 
 interface BiomeDiagnostic {
   severity: string
@@ -163,14 +238,18 @@ export const runBiome = async ({ root, files, write = false }: RunOptions): Prom
     )
   }
 
+  const program = biomeProgram(bin)
   const shown = ['check', ...(write ? ['--write'] : [])]
   const quiet = ['--reporter=json', '--max-diagnostics=none', '--no-errors-on-unmatched', '--colors=off']
 
   return runChunked(files, ['biome', ...shown].join(' '), async targets => {
-    const result = await runNode(bin, ['check', ...quiet, ...shown.slice(1), ...targets], root, 'biome', [
-      ...shown,
-      ...targets
-    ])
+    const result = await runProgram(
+      program.file,
+      [...program.args, 'check', ...quiet, ...shown.slice(1), ...targets],
+      root,
+      ['biome', ...shown, ...targets].join(' '),
+      program.env
+    )
 
     if (result.code > 1) {
       throw new EngineError(result.stderr.trim() || result.stdout.trim() || `Biome exited with code ${result.code}.`, {

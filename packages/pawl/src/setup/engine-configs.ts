@@ -9,9 +9,14 @@ import {
   BIOME_OWNERSHIP_FILE,
   biomeOwnership,
   biomeOwnershipRecord,
+  biomeRuleKeys,
+  biomeRulesHash,
+  droppedBiomeRules,
   isBiomeOwnershipFor,
   ownsBiomeOverrides,
-  recordedBiomeGlobals
+  recordedBiomeGlobals,
+  recordedBiomeRules,
+  withoutBiomeRules
 } from '../engines/biome/ownership.ts'
 import {
   biomeContextFor,
@@ -115,14 +120,22 @@ const biomeWrite = (
       throw new Error(`${BIOME_OWNERSHIP_FILE} is not verified ownership metadata. Pawl left it unchanged.`)
   }
 
-  // The intent keeps every name recorded so far; the old file's own globals count only when verified.
+  // Keep both rule lists until the write succeeds. Only a change to the file's rules can
+  // establish that pawl wrote the new ones before an interruption.
+  const policyRules = own ? biomeRuleKeys(biomeProjectConfig(policy, context)) : []
+  const rulesHash = biomeRulesHash(value, policyRules)
   const intent = own
-    ? biomeOwnership(
-        file,
-        value,
-        [...policyGlobals, ...(oldConfig ? recordedBiomeGlobals(root, file, oldConfig) : [])],
-        oldConfig
-      )
+    ? {
+        ...biomeOwnership(
+          file,
+          value,
+          [...policyGlobals, ...(oldConfig ? recordedBiomeGlobals(root, file, oldConfig) : [])],
+          oldConfig
+        ),
+        rules: policyRules,
+        previousRules: oldConfig ? recordedBiomeRules(root, file, oldConfig) : [],
+        pendingRulesHash: oldConfig && biomeRulesHash(oldConfig, policyRules) === rulesHash ? null : rulesHash
+      }
     : undefined
   // The record as the last step left it: the planned one, then the intent once it is written.
   let recorded = metadata
@@ -186,6 +199,8 @@ const biomeWrite = (
         writeJson(join(root, BIOME_OWNERSHIP_FILE), {
           ...biomeOwnership(file, value, policyGlobals),
           generation: configGeneration(engineInputs(policy, context), value),
+          // The rules the policy sets, so a later sync can remove one the policy drops.
+          rules: policyRules,
           ...biomeRulesGeneration(policy, context)
         })
       }
@@ -249,7 +264,10 @@ export const planBiomeConfig = (
     }
 
     const merged = syncBiomeGlobals(
-      { ...mergeDeep(value, expected), extends: mergeExtends(expected.extends, value.extends) },
+      withoutBiomeRules(
+        { ...mergeDeep(value, expected), extends: mergeExtends(expected.extends, value.extends) },
+        droppedBiomeRules(root, file, value, expected)
+      ),
       expected,
       ownedGlobals,
       value

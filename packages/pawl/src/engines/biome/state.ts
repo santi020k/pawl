@@ -15,7 +15,13 @@ import { toList } from '../../utils/list.ts'
 import { PACKAGE_NAME } from '../../version.ts'
 import { engineInputs, matchesPreviousGeneration } from '../generation.ts'
 import { BIOME_PRESET, type BiomeContext, biomeProjectConfig, isRuleValue } from './config.ts'
-import { biomeOwnershipRecord, biomeRecordCurrent, ownsBiomeOverrides, recordedBiomeGlobals } from './ownership.ts'
+import {
+  biomeOwnershipRecord,
+  biomeRecordCurrent,
+  droppedBiomeRules,
+  ownsBiomeOverrides,
+  recordedBiomeGlobals
+} from './ownership.ts'
 
 /** Biome reads the .gitignore when the policy wants it and there is a .gitignore or a git repo to read. */
 export const biomeVcs = (root: string, policy: Pick<Policy, 'gitignore'>): boolean =>
@@ -281,14 +287,18 @@ export const checkBiomeConfig = (
   // name exactly the policy's globals, even when the file itself is current.
   const policyGlobals = Object.keys(policy.globals)
   const recordOk = ownedOverrides
-    ? biomeRecordCurrent(root, file, value, policyGlobals)
+    ? biomeRecordCurrent(root, file, value, policyGlobals, forSync)
     : policyGlobals.length === 0 || (Array.isArray(value.overrides) && value.overrides.length > 0)
+
+  // A rule pawl wrote for the policy, which the policy no longer sets, still overrides the standard.
+  const rulesOk = droppedBiomeRules(root, file, value, { ...expected, extends: expectedExtends }).length === 0
 
   if (
     !extendsOk ||
     !globalsOk ||
     !overridesOk ||
     !recordOk ||
+    !rulesOk ||
     switchedOff(value, context).length > 0 ||
     !contains(withoutGlobals(value), withoutGlobals(expected))
   ) {

@@ -156,6 +156,12 @@ const describe = (code: number): string => {
   return `${hex(code)} ${NAMES.get(code) ?? 'INVISIBLE CHARACTER'}`
 }
 
+/**
+ * A character past ASCII. Every character the scan looks for is far past it, so text with none of
+ * them, as most code is, hides nothing and is not looked at one character at a time.
+ */
+const NOT_ASCII = /[^\p{ASCII}]/u
+
 /** What a line hides: where the first hidden character is, and each one, as code points. */
 export interface Hidden {
   column: number
@@ -168,6 +174,8 @@ export interface Hidden {
  * use next to their letters, and a byte order mark that starts the file.
  */
 export const findHidden = (line: string, firstLine = false): Hidden | undefined => {
+  if (!NOT_ASCII.test(line)) return undefined
+
   const chars = [...line]
   const codes: number[] = []
   let column = 0
@@ -235,7 +243,7 @@ export const hiddenScan: Scan = {
   readsIgnored: isAgentFile,
   alsoLists: agentFolderFiles,
   scan: (_file, text, report) => {
-    if (isBinary(text)) return
+    if (isBinary(text) || !NOT_ASCII.test(text)) return
 
     text.split(/\r?\n/).forEach((line, index) => {
       const hidden = findHidden(line, index === 0)

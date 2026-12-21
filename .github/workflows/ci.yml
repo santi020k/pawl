@@ -37,11 +37,16 @@ jobs:
           fetch-depth: 0
 
       - name: Set up pnpm workspace
-        uses: santi020k/quality/actions/setup-pnpm@b456ccc07a80cac227cc314be16c8309557ea8e6 # v2.1.0
+        uses: santi020k/quality/actions/setup-pnpm@3705db634bd082c1b08a7ab688730a638ff918d5 # v4.5.0
         with:
+          cache-save: default-branch
           node-version: ${{ matrix.node }}
           task-cache-path: .turbo/cache
           task-cache-key: node-${{ matrix.node }}
+
+      - name: Set up Quality
+        if: matrix.node == 22
+        uses: santi020k/quality/actions/setup-quality@3705db634bd082c1b08a7ab688730a638ff918d5 # v4.5.0
 
       # Versions, changelogs and the branch name must agree before a release merges.
       - name: Check the release branch
@@ -51,7 +56,9 @@ jobs:
           startsWith(github.head_ref, 'release/')
         env:
           HEAD_REF: ${{ github.head_ref }}
-        run: node scripts/release.ts check "$HEAD_REF"
+        run: |
+          node scripts/release.ts check "$HEAD_REF"
+          quality release check
 
       - name: Keep versions for release branches
         if: >-
@@ -62,10 +69,18 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: node scripts/release.ts guard "origin/${BASE_REF}"
 
-      # Build, typecheck, test, pawl on its own code, spelling, unused code, generated files.
+      # Build, typecheck, test, pawl on its own code, spelling, unused code, Astro Doctor, the OG audit
+      # of the built site and the generated files.
       - name: Validate repository
         if: matrix.node == 22
         run: pnpm ok
+
+      - name: Check accessibility on the built site
+        if: matrix.node == 22
+        working-directory: apps/docs
+        run: |
+          pnpm exec playwright-core install chromium --only-shell --with-deps
+          pnpm run test:a11y
 
       # What depends on the Node version: the packages' build and tests, the scripts' tests and pawl
       # on its own code. Types, spelling, unused code, generated files and the docs site do not
@@ -73,18 +88,24 @@ jobs:
       - name: Build, test and run pawl on this Node version
         if: matrix.node != 22
         run: |
-          pnpm exec turbo run build test --filter=@santi020k/pawl --filter=@santi020k/pawl-policy
+          pnpm exec turbo run build test --filter=@santi020k/pawl --filter=@santi020k/pawl-policy --filter=@santi020k/pawl-eslint
           pnpm run test:scripts
           node packages/pawl/dist/cli.js check
 
-      - name: Diagnose the docs site with Astro Doctor
+      - name: Install actionlint
         if: matrix.node == 22
-        run: pnpm --filter @santi020k/pawl-docs run doctor
+        run: |
+          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
-      # Reads the site that `pnpm ok` built: meta tags, social cards, JSON-LD, sitemap and robots.txt.
-      - name: Audit the docs site's SEO and social metadata
+      - name: Lint the workflows
         if: matrix.node == 22
-        run: pnpm --filter @santi020k/pawl-docs run audit
+        run: quality check --only actionlint --format github
+
+      # Offline: fails on an outdated, incompatible or deprecated santi020k tool, or on missing setup.
+      - name: Check the santi020k tool stack
+        if: matrix.node == 22
+        run: quality stack check
 
       - name: Install the packed package like a consumer
         run: pnpm run check:packed-install
@@ -101,8 +122,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up pnpm workspace
-        uses: santi020k/quality/actions/setup-pnpm@b456ccc07a80cac227cc314be16c8309557ea8e6 # v2.1.0
+        uses: santi020k/quality/actions/setup-pnpm@3705db634bd082c1b08a7ab688730a638ff918d5 # v4.5.0
         with:
+          cache-save: default-branch
           node-version: 22
 
       - name: Install SwiftLint, SwiftFormat and ktlint

@@ -19,6 +19,7 @@ import { mergeLayers } from '../src/index.ts'
 import { loadPolicy } from '../src/policy/load.ts'
 import { loadProject } from '../src/policy/project.ts'
 import { detect } from '../src/project/detect.ts'
+import { TOOLKIT_PACKAGE } from '../src/project/toolkit.ts'
 import { canonicalPath, declaredTypes, importedBy, repoFile, unbuiltWorkspacePackages } from '../src/project/unbuilt.ts'
 import { doctor } from '../src/report/doctor.ts'
 import { planOxlintConfig } from '../src/setup/engine-configs.ts'
@@ -26,7 +27,7 @@ import { applyPlan } from '../src/setup/plan.ts'
 import { isRecord } from '../src/utils/json.ts'
 import { installedVersion } from '../src/utils/semver.ts'
 import { pluginRoot } from './fixtures/eslint/plugins.ts'
-import { link, linkTypescript, project, write } from './helpers.ts'
+import { link, linkTypescript, PACKAGE_ROOT, project, write } from './helpers.ts'
 
 const CRASHING = '@typescript-eslint/no-unsafe-class-instance-assignment'
 const FLOATING = 'export const later = Promise.resolve(1)\nPromise.resolve(2)\n'
@@ -122,6 +123,20 @@ describe('the rule that overflows the stack in typescript-eslint 8.73 and later'
 
     expect(warnings).toHaveLength(warned ? 1 : 0)
     if (warned) expect(warnings[0]).toContain(`pin typescript-eslint to 8.72.1`)
+  })
+
+  it('checks the toolkit version unless the project has its own typescript-eslint', () => {
+    const root = project({
+      [`node_modules/${TOOLKIT_PACKAGE}/package.json`]: { name: TOOLKIT_PACKAGE },
+      [`node_modules/${TOOLKIT_PACKAGE}/node_modules/typescript-eslint/package.json`]: {
+        name: 'typescript-eslint',
+        version: '8.76.0'
+      }
+    })
+
+    expect(crashingRuleWarnings(root, new Set([CRASHING]))[0]).toContain('typescript-eslint 8.76.0')
+    write(root, { 'node_modules/typescript-eslint/package.json': { name: 'typescript-eslint', version: '8.72.1' } })
+    expect(crashingRuleWarnings(root, new Set([CRASHING]))).toEqual([])
   })
 
   it('is no warning while it is off, or without typescript-eslint', () => {
@@ -1462,6 +1477,15 @@ describe('root config files that no tsconfig includes', () => {
 
   it('are none when TypeScript cannot be found to tell', async () => {
     expect(await outsideTsconfig(rootConfigs(['src']))).toEqual({ outside: [], undecided: [] })
+  })
+
+  it('uses the TypeScript 6 API from a plugin root when the project has TypeScript 7', async () => {
+    const root = rootConfigs(['src'], ['vitest.config.ts'])
+    mkdirSync(join(root, 'node_modules'))
+    symlinkSync(join(PACKAGE_ROOT, 'node_modules/typescript'), join(root, 'node_modules/typescript'))
+
+    expect(await outsideTsconfig(root, [pluginRoot])).toEqual(VITEST_OUTSIDE)
+    expect(outsideTsconfigSync(root, [pluginRoot])).toEqual(VITEST_OUTSIDE)
   })
 
   it.each([

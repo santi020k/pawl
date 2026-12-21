@@ -8,6 +8,7 @@ import { isUntypedToolConfig } from '../src/engines/eslint/plan.ts'
 import { loadProject } from '../src/policy/project.ts'
 import { listFiles, policyListing } from '../src/project/files.ts'
 import { ignoreMatcher, makeIgnore } from '../src/project/ignores.ts'
+import { TOOLKIT_PACKAGE } from '../src/project/toolkit.ts'
 import {
   IMPORT_SCAN_BYTES,
   IMPORT_SCAN_FILES,
@@ -2401,6 +2402,15 @@ describe('root config files past the default project limit', () => {
 
     expect(result.setup.map(issue => issue.code)).not.toContain('workspace-unbuilt')
   }, 60_000)
+
+  it('also treats the ninth config as untyped when TypeScript comes from the toolkit', async () => {
+    const root = repo()
+    const toolkit = join(root, 'node_modules', TOOLKIT_PACKAGE)
+    write(toolkit, { 'package.json': { name: TOOLKIT_PACKAGE } })
+    linkTypescript(toolkit)
+
+    expect(await unbuiltCodes(root)).toEqual([])
+  })
 
   it('still stop it when a typed file imports one', async () => {
     const root = repo({ 'packages/app/src/a.ts': "export type { Y } from '../../../i.config.ts'\n" })

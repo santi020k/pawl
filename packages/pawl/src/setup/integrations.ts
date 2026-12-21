@@ -9,7 +9,7 @@ import { writeText } from '../utils/fs.ts'
 import { isRecord, type JsonRecord, readJson, readJsonc, writeJson } from '../utils/json.ts'
 import { toList } from '../utils/list.ts'
 import { PACKAGE_NAME } from '../version.ts'
-import { rangeFor } from './install.ts'
+import { pnpmCatalog, rangeFor } from './install.ts'
 import { planJsonMerge, type SetupAction } from './plan.ts'
 import {
   AGENT_HOOK_COMMAND,
@@ -65,7 +65,12 @@ export const planScripts = (
 
   const devDependencies = isRecord(manifest.devDependencies) ? { ...manifest.devDependencies } : {}
 
-  for (const name of packages) devDependencies[name] = versions[name] ?? rangeFor(name, root)
+  // A package the pnpm catalog names takes the catalog's version, as `pnpm add` would write it. Biome stays pinned.
+  const catalog = pnpmCatalog(root)
+
+  for (const name of packages)
+    devDependencies[name] =
+      versions[name] ?? (catalog.has(name) && name !== '@biomejs/biome' ? 'catalog:' : rangeFor(name, root))
 
   // Under Nx, the root becomes a project whose check and fix scripts are targets, never cached:
   // pawl checks the whole repo in one run, and a cached result would hide new findings.

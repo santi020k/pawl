@@ -12,7 +12,7 @@ import { canonicalPath, enumValue, fileImports, importIsEsm, typeDirectiveNames 
 import { codeOf } from '../../utils/code.ts'
 import { ancestors, toPosix } from '../../utils/fs.ts'
 import { isRecord } from '../../utils/json.ts'
-import { importVia } from './load.ts'
+import { importFromProject } from './load.ts'
 
 /**
  * How many files typescript-eslint lets its default project match before it stops the run
@@ -364,20 +364,25 @@ const NONE: RootConfigs = { outside: [], undecided: [] }
  * there is none (see `rootProjectConfig`), and the projects that one references.
  * None when the project's TypeScript cannot answer, so no file is handed to the default project that
  * a tsconfig also includes, which typescript-eslint refuses. TypeScript is looked up from the root,
- * then from each of `others`.
+ * then from each of `others` until one provides the compiler API. A project on TypeScript 7
+ * can use the TypeScript 6 API that the ESLint toolkit brings for typescript-eslint.
  */
 export const outsideTsconfig = async (root: string, others: readonly string[] = []): Promise<RootConfigs> => {
-  if (rootConfigFiles(root).length === 0) return NONE
+  const candidates = rootConfigFiles(root)
 
-  return outsideWith(root, (await importVia(root, others, 'typescript')).module)
+  if (candidates.length === 0) return NONE
+
+  for (const dir of [root, ...others]) {
+    const { module } = await importFromProject(dir, 'typescript')
+
+    if (isTypeScriptApi(module)) return outsideWith(root, candidates, module)
+  }
+
+  return NONE
 }
 
 /** The root config files outside every TypeScript project, as `outsideTsconfig` finds them with a loaded TypeScript. */
-const outsideWith = (root: string, typescript: unknown): RootConfigs => {
-  const candidates = rootConfigFiles(root)
-
-  if (candidates.length === 0 || !isTypeScriptApi(typescript)) return NONE
-
+const outsideWith = (root: string, candidates: readonly string[], typescript: TypeScriptApi): RootConfigs => {
   const walk = projectFiles(typescript, rootProjectConfig(root), root)
 
   if (!walk) return NONE
@@ -388,18 +393,23 @@ const outsideWith = (root: string, typescript: unknown): RootConfigs => {
   return walk.complete ? { outside: missing, undecided: [] } : { outside: [], undecided: missing }
 }
 
-/**
- * `outsideTsconfig` without waiting, for an engine's inspection: the project's TypeScript is
- * required from the root, as Node would load it there. None when it cannot be loaded.
- */
-export const outsideTsconfigSync = (root: string): RootConfigs => {
-  if (rootConfigFiles(root).length === 0) return NONE
+/** Synchronous engine inspection looks for the same compiler API in the same order. */
+export const outsideTsconfigSync = (root: string, others: readonly string[] = []): RootConfigs => {
+  const candidates = rootConfigFiles(root)
 
-  try {
-    return outsideWith(root, createRequire(join(root, 'package.json'))('typescript'))
-  } catch {
-    return NONE
+  if (candidates.length === 0) return NONE
+
+  for (const dir of [root, ...others]) {
+    try {
+      const ts: unknown = createRequire(join(dir, 'package.json'))('typescript')
+
+      if (isTypeScriptApi(ts)) return outsideWith(root, candidates, ts)
+    } catch {
+      // TypeScript could not be loaded here. Try the next folder.
+    }
   }
+
+  return NONE
 }
 
 /** How ESLint reads the root config files no TypeScript project is known to include. */

@@ -311,7 +311,7 @@ describe('pawl init', () => {
     const plan = await planInit({ root, install: false, editor: false })
 
     expect(plan.notes).toContain(
-      'Optional packs that fit this project: zod markdown. Each needs an ESLint plugin. Add them with "pawl add zod markdown".'
+      'Optional packs that fit this project: zod markdown. Each needs an ESLint plugin, which @santi020k/pawl-eslint brings for most of them. Add them with "pawl add zod markdown".'
     )
   })
 })

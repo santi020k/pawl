@@ -110,16 +110,17 @@ export const planJsonMerge = (
 }
 
 /**
- * What to say about an .eslintrc file. ESLint 9 and later read flat config only, so the file's
- * rules reach pawl through `pawl migrate` or not at all.
+ * What to say about an .eslintrc file. ESLint 9 and later read flat config only, and `pawl migrate`
+ * reads flat config only, so the file's rules reach pawl through @eslint/migrate-config and then
+ * `pawl migrate`, or not at all.
  */
 export const legacyNote = (file: string, replaced: boolean, migrated: boolean): string => {
   if (migrated)
     return `${file} is a legacy ESLint config. Its rules are in the policy now, so you can remove the file when you are ready.`
 
   return replaced
-    ? `${file} is a legacy ESLint config, which ESLint no longer reads now that eslint.config.js is there. Its rules were not carried over: "pawl migrate" does that, before "pawl init" has run.`
-    : `${file} is a legacy ESLint config, which pawl does not run. Run "pawl migrate" in place of "pawl init" to carry its rules into the policy, or remove ESLint and the file when you are ready.`
+    ? `${file} is a legacy ESLint config, which ESLint no longer reads now that eslint.config.js is there. Its rules were not carried over. To keep them, move the generated eslint.config.js and any generated pawl.config.ts aside. Run "npx @eslint/migrate-config ${file}", review the flat config, then run "pawl migrate".`
+    : `${file} is a legacy ESLint config, which pawl does not run. To carry its rules into the policy, convert it with "npx @eslint/migrate-config ${file}" and run "pawl migrate" in place of "pawl init", or remove ESLint and the file when you are ready.`
 }
 
 /**

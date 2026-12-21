@@ -333,9 +333,7 @@ export const STOP_ROUNDS = 3
 
 /** What the stop hook decides. */
 export type StopVerdict =
-  | { kind: 'done' }
-  | { kind: 'back'; message: string; state: StopState }
-  | { kind: 'hand-off'; count: number }
+  { kind: 'done' } | { kind: 'back'; message: string; state: StopState } | { kind: 'hand-off'; count: number }
 
 /** The findings that fail the check: the errors, or every finding when there are more warnings than the limit allows. */
 const failing = (result: CheckResult): CheckResult['findings'] =>

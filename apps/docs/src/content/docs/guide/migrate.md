@@ -13,6 +13,22 @@ npx @santi020k/pawl migrate
 
 Print the complete proposed report without writing files with `pawl migrate --dry-run --format markdown`. You can redirect it to a file for review.
 
+## Before you start
+
+- Run it at the root of the repo, where the ESLint config is.
+- Install or upgrade to **ESLint 9.35 or later** in the project before migrating. Install the plugins the config imports too. Pawl uses the project's own ESLint to resolve the rules.
+- Use a flat config. If you have a legacy config, convert it first.
+- The repo has no pawl config yet. `migrate` writes one, so it stops when one is already there.
+
+### Convert a legacy config
+
+Run the converter yourself before `pawl migrate`. This keeps file-specific rules that sampling a legacy config could miss. If `pawl init` already created `eslint.config.js` or `pawl.config.ts`, move those generated files aside first.
+
+- For an `.eslintrc` file, run `npx @eslint/migrate-config .eslintrc.json` with your actual filename.
+- For `eslintConfig` in `package.json`, run `npx @eslint/migrate-config package.json` and rename the generated `package.mjs` to `eslint.config.mjs` so ESLint and pawl can find it.
+
+Review the flat config and install any packages the converter lists. Then run `npx @santi020k/pawl migrate`. It runs `init` for you.
+
 ## File-specific rules
 
 For flat configs, migration also reads the ordered config entries, including entries imported from shared configs. It carries supported file patterns, rule levels and ESLint options into the policy's `overrides`. Test exceptions stay in tests, workspace rules stay in their workspace, and later matching entries still win. These patterns apply to future files too; migration does not replace them with a list of today's files.
@@ -64,7 +80,7 @@ Nothing the old config enforced is dropped on a file pawl runs the rule on. As i
 
 Some parts of an ESLint config have no place in the policy. Migration carries everything else, lists each part it left out under "Left out" in `.pawl/migration.md`, and says what to do about it:
 
-- Parser, globals, plugin settings, `language` and processors set for some files only. Pawl sets these from what it detects and from its packs. Set `runtime`, `packs` or `technologies` if a folder needs something else.
+- Parser, globals, plugin settings, `language` and processors set for some files only. Pawl sets these from what it detects and from its packs. Set `runtime`, `packs` or `detect` in the policy, or `globals` in an override for that folder, if a folder needs something else.
 - Local `ignores` that have no plain glob form, such as a `!` re-inclusion. Other local ignores become exclusions after the override's files, as in `['/apps/web/**/*.js', '!/apps/web/legacy/**']`, so the skipped files keep what they had. Where that can't be written, the entry's stricter levels cover the skipped files too, and its looser levels, and options that differ from what those files had, are left out. No file ends up looser than before. Add an override for the files that should be looser. Ignores that only name code blocks inside other files, such as `**/*.md/*.ts`, need nothing: pawl lints those blocks with its own packs.
 - Formatting and import-ordering rules set for some files only. The formatter and import sorting apply one style everywhere; set `style` if the code follows another.
 - A rule set under two names in one entry, such as `no-unused-vars` and `@typescript-eslint/no-unused-vars`. Pawl has one rule for both and keeps the stricter level.
@@ -130,10 +146,6 @@ Parent file overrides are supported with the precedence described below. Unsuppo
 | `--existing-files-only` | Compare rules on existing files. Skip stand-ins for scopes with no sample. Incompatible with `--extends`. |
 | `--adopt-standard`      | Take pawl's levels where it runs the rule too; keep only what pawl would not enforce                      |
 | `--yes`                 | Do not ask before writing                                                                                 |
-
-`pawl init` does not read an ESLint config: with an `.eslintrc` it says so and points here, because migrating is the only way that file's rules reach the policy. Run `pawl migrate` first, in place of `init`.
-
-Convert a legacy `.eslintrc` to flat config with `npx @eslint/migrate-config <config-file>` first, then review the converted config and run `pawl migrate`. Migration no longer flattens legacy configurations from sampled files, because that could lose inherited file-specific rules.
 
 ## Extending a policy with file overrides
 

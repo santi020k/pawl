@@ -100,10 +100,13 @@ describe('the JSON check report contract', () => {
     { findings: [{ ...finding, column: 1.5 }] },
     { findings: [{ ...finding, fixable: 'yes' }] },
     { findings: [{ ...finding, overBaseline: { allowed: 2, found: 1 } }] },
-    { setup: [{ code: 'future-setup-code', message: 'Cannot run.' }] },
+    { findings: [{ ...finding, engine: '' }] },
+    { findings: [{ ...finding, engine: 'Not An Engine' }] },
+    { setup: [{ code: 'Future Setup Code', message: 'Cannot run.' }] },
     { setup: [{ code: 'engine-failed', message: 1 }] },
     { setup: [{ code: 'engine-failed', message: 'Cannot run.', fix: 1 }] },
-    { engines: ['not-an-engine'] },
+    { engines: ['not an engine'] },
+    { engines: ['pawl'] },
     { commands: [1] },
     { baselined: -1 },
     { baselined: 1.5 },
@@ -114,6 +117,43 @@ describe('the JSON check report contract', () => {
     { maxWarnings: -1 }
   ])('refuses invalid field shapes %j', fields => {
     expect(readCheckReport(report(fields), 0).status).toBe('invalid')
+  })
+
+  it('accepts setup codes and engines that a later 1.x release adds, without hiding a failure', () => {
+    const future = { setup: [{ code: 'future-setup-code', message: 'A later release noticed this.' }] }
+
+    // The code blocked the check: only the exit code can say so.
+    expect(readCheckReport(report(future), 2)).toMatchObject({ status: 'setup', exitCode: 2 })
+    expect(readCheckReport(report(future), 2, { ci: true }).status).toBe('setup')
+    // The code was advisory: the exit code still has to match the rest of the report.
+    expect(readCheckReport(report(future), 0)).toMatchObject({ status: 'ok', exitCode: 0 })
+    expect(readCheckReport(report(future), 1).status).toBe('invalid')
+    expect(readCheckReport(report({ ...future, findings: [finding] }), 1).status).toBe('findings')
+    expect(readCheckReport(report({ ...future, findings: [finding] }), 0).status).toBe('invalid')
+    // In CI every setup issue fails the check, so a clean exit contradicts the report.
+    expect(readCheckReport(report(future), 0, { ci: true }).status).toBe('invalid')
+
+    const engine = { engines: ['future-linter'], findings: [{ ...finding, engine: 'future-linter' }] }
+
+    expect(readCheckReport(report(engine), 1)).toMatchObject({
+      status: 'findings',
+      report: { findings: [expect.objectContaining({ engine: 'future-linter' })] }
+    })
+  })
+
+  it('rejects a shrink suggestion when an unknown setup issue must have blocked the check', () => {
+    const future = { code: 'future-setup-code', message: 'A later release noticed this.' }
+    const shrink = { hasBaseline: true, canShrinkBaseline: true }
+    const source = report({ ...shrink, setup: [future] })
+
+    expect(readCheckReport(source, 2).status).toBe('invalid')
+    expect(readCheckReport(source, 0).status).toBe('ok')
+    // In CI even an advisory issue gives exit 2, so the check may have completed.
+    expect(readCheckReport(source, 2, { ci: true }).status).toBe('setup')
+
+    const blocked = report({ ...shrink, setup: [future, { code: 'engine-failed', message: 'Failed.' }] })
+
+    expect(readCheckReport(blocked, 2, { ci: true }).status).toBe('invalid')
   })
 
   it('rejects contradictory baseline and completion metadata', () => {

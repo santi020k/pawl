@@ -28,6 +28,7 @@ import { ALWAYS_IGNORED, ignoreMatcher, makeIgnore } from '../project/ignores.ts
 import { LANGUAGE_INFO, type Language } from '../project/languages.ts'
 import { analyzeLintTraversal, type LintTraversalReport } from '../project/lint-traversal.ts'
 import { analyzeTaskReachability, type TaskReachability } from '../project/task-reachability.ts'
+import { toolkitDir, toolkitRoots } from '../project/toolkit.ts'
 import { idlePacks, idlePacksIssue } from '../project/toolset.ts'
 import type { EngineName, FormatterName, Policy, Runtime, SetupIssue } from '../types.ts'
 import { toPosix } from '../utils/fs.ts'
@@ -118,11 +119,11 @@ const compatibility = (
   root: string,
   name: string,
   wanted: string | undefined,
-  besidePawl = false
+  fallback?: string
 ): Compatibility | undefined => {
   if (!wanted) return undefined
 
-  const installed = installedVersion(root, name, besidePawl ? PACKAGE_ROOT : undefined)
+  const installed = installedVersion(root, name, fallback)
 
   return { name, wanted, installed, ok: installed !== undefined && satisfies(installed, wanted) }
 }
@@ -229,7 +230,7 @@ const defaultProjectHints = async (project: Project, typed: boolean): Promise<st
 
   const { root, policy, detection } = project
   const { allow, untyped, undecided } = splitDefaultProject(
-    await outsideTsconfig(root),
+    await outsideTsconfig(root, toolkitRoots(root)),
     ignoreMatcher(root, policy, detection.ignores)
   )
   const hints: string[] = []
@@ -291,11 +292,16 @@ export const doctor = async (root: string): Promise<DoctorReport> => {
   const hints: string[] = []
   let ruleOwners: { enforced: Set<string>; failed: Set<string> } = { enforced: new Set(), failed: new Set() }
 
+  const fallback: Partial<Record<EngineName | FormatterName, string | undefined>> = {
+    biome: PACKAGE_ROOT,
+    eslint: tools.eslint ? toolkitDir(root) : undefined
+  }
+
   for (const engine of activeEngines(tools)) {
     const state = engine.inspect(project)
     const installed = engine.installed(root)
 
-    if (installed) push(compatibility(root, engine.packageName, engine.range, engine.name === 'biome'))
+    if (installed) push(compatibility(root, engine.packageName, engine.range, fallback[engine.name]))
     else problems.push(problem(engine.missing))
 
     problems.push(...state.issues.map(issue => doctorWording(issue, state.config) ?? problem(issue)))
@@ -332,7 +338,8 @@ export const doctor = async (root: string): Promise<DoctorReport> => {
     for (const name of plan.activePacks) {
       const pack = getPack(name)
 
-      if (pack && pack.plugin !== 'eslint') push(compatibility(root, pack.plugin, pack.range))
+      // A plugin the project does not have comes from its ESLint toolkit.
+      if (pack && pack.plugin !== 'eslint') push(compatibility(root, pack.plugin, pack.range, fallback.eslint))
     }
 
     problems.push(...notEnforcedProblems(plan.notEnforced))

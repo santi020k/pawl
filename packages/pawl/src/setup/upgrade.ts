@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { getPack } from '../catalog/packs.ts'
 import { loadProject } from '../policy/project.ts'
 import type { Detection } from '../project/detect.ts'
+import { toolkitDir } from '../project/toolkit.ts'
 import { doctor } from '../report/doctor.ts'
 import { readJson } from '../utils/json.ts'
 import { installedVersion, satisfies } from '../utils/semver.ts'
@@ -215,11 +216,12 @@ export const planUpgrade = async (root: string): Promise<UpgradePlan> => {
   // is one an upgrade is for, so every pack the policy names is looked at.
   for (const entry of policy.packs) {
     const pack = getPack(entry.split('/')[0] ?? entry)
-    const installed = pack && pack.plugin !== 'eslint' ? installedVersion(root, pack.plugin) : undefined
 
-    if (!pack || installed === undefined || seen.has(pack.plugin)) continue
+    if (!pack || pack.plugin === 'eslint' || seen.has(pack.plugin)) continue
 
-    add(pack.plugin, installed, pack.range)
+    const installed = installedVersion(root, pack.plugin, toolkitDir(root))
+
+    if (installed !== undefined) add(pack.plugin, installed, pack.range)
   }
 
   for (const upgrade of upgrades.filter(item => item.major)) {

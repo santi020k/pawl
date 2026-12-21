@@ -4,7 +4,9 @@ import { describe, expect, it } from 'vitest'
 import { eslintPlanFor } from '../src/engines/eslint/plan.ts'
 import { eslintInstalled, eslintVersion } from '../src/engines/eslint/run.ts'
 import { TOOLKIT_PACKAGE, toolkitDir, toolkitPackages } from '../src/project/toolkit.ts'
+import { doctor } from '../src/report/doctor.ts'
 import { planInit } from '../src/setup/init.ts'
+import { planUpgrade } from '../src/setup/upgrade.ts'
 import { pluginRoot } from './fixtures/eslint/plugins.ts'
 import { link, PACKAGE_ROOT, project, write } from './helpers.ts'
 
@@ -71,6 +73,43 @@ describe('the ESLint toolkit', () => {
 
     expect(toolkitDir(root)).toBeUndefined()
     expect([...toolkitPackages(root)]).toEqual([])
+  })
+
+  it('checks the version of the ESLint executable selected through the toolkit', async () => {
+    const root = throughPolicy()
+    const report = await doctor(root)
+
+    expect(report.engines.eslint?.installed).toBe(true)
+    expect(report.compatibility.find(entry => entry.name === 'eslint')).toMatchObject({
+      installed: eslintVersion(root),
+      ok: true
+    })
+  })
+
+  it('reports an outdated toolkit ESLint until the project installs a compatible version', async () => {
+    const root = project({
+      'package.json': { name: 'consumer' },
+      'pawl.config.json': { engine: 'eslint' },
+      [`node_modules/${TOOLKIT_PACKAGE}/package.json`]: { name: TOOLKIT_PACKAGE, dependencies: { eslint: '*' } },
+      [`node_modules/${TOOLKIT_PACKAGE}/node_modules/eslint/package.json`]: {
+        name: 'eslint',
+        version: '8.57.0',
+        bin: 'bin.js'
+      },
+      [`node_modules/${TOOLKIT_PACKAGE}/node_modules/eslint/bin.js`]: ''
+    })
+
+    expect((await doctor(root)).problems.join('\n')).toContain('eslint 8.57.0 is not a version pawl works with')
+    expect((await planUpgrade(root)).upgrades).toContainEqual(
+      expect.objectContaining({ name: 'eslint', installed: '8.57.0', spec: 'eslint@9' })
+    )
+
+    link(root, { eslint: true })
+    expect((await doctor(root)).compatibility.find(entry => entry.name === 'eslint')).toMatchObject({
+      installed: eslintVersion(root),
+      ok: true
+    })
+    expect((await planUpgrade(root)).upgrades.some(entry => entry.name === 'eslint')).toBe(false)
   })
 
   it('is what init installs in place of the plugins of the packs, once', async () => {

@@ -1,4 +1,5 @@
 /** Plugin versions with a known problem that stops ESLint, for the doctor to warn about. */
+import { toolkitDir } from '../../project/toolkit.ts'
 import { installedVersion, satisfies } from '../../utils/semver.ts'
 
 /** A rule that crashes ESLint in some versions of its plugin. */
@@ -34,7 +35,7 @@ export const crashingRuleWarnings = (root: string, enforced: ReadonlySet<string>
   CRASHING_RULES.flatMap(({ rule, packageName, range, safe }) => {
     if (!enforced.has(rule)) return []
 
-    const installed = installedVersion(root, packageName)
+    const installed = installedVersion(root, packageName, toolkitDir(root))
 
     if (installed === undefined || !satisfies(installed, range)) return []
 

@@ -4,6 +4,7 @@ import { delimiter, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { getPack } from '../src/catalog/packs.ts'
 import { BIOME_VERSION } from '../src/engines/biome/config.ts'
+import { TOOLKIT_PACKAGE } from '../src/project/toolkit.ts'
 import { PLUGIN_PEERS } from '../src/setup/install.ts'
 import { planUpgrade, upgradeSpec } from '../src/setup/upgrade.ts'
 import { link, PACKAGE_ROOT, project, write } from './helpers.ts'
@@ -56,6 +57,25 @@ describe('pawl upgrade', () => {
     expect(plan.notes).toContain(
       'No eslint 8.x is in >=9.35.0, so it moves to 9, a new major version. Read its release notes before you commit the upgrade.'
     )
+  })
+
+  it('upgrades a toolkit plugin too old to provide the requested preset', async () => {
+    const plugin = `node_modules/${TOOLKIT_PACKAGE}/node_modules/eslint-plugin-promise`
+    const root = project({
+      'package.json': { name: 'app', devDependencies: { [TOOLKIT_PACKAGE]: '1.0.0' } },
+      'pawl.config.json': { engine: 'eslint', packs: ['promise/recommended'] },
+      [`node_modules/${TOOLKIT_PACKAGE}/package.json`]: { name: TOOLKIT_PACKAGE },
+      [`${plugin}/package.json`]: { name: 'eslint-plugin-promise', version: '6.0.0', main: 'index.js' },
+      [`${plugin}/index.js`]: 'module.exports = { rules: {}, configs: {} }\n'
+    })
+    link(root, { eslint: true })
+
+    const plan = await planUpgrade(root)
+
+    expect(plan.upgrades).toEqual([
+      expect.objectContaining({ name: 'eslint-plugin-promise', installed: '6.0.0', spec: 'eslint-plugin-promise@7' })
+    ])
+    expect(plan.install).toBe('npm install -D eslint-plugin-promise@7')
   })
 
   it('keeps a tool on its major version when a newer version of it is in range', async () => {

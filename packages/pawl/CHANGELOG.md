@@ -18,6 +18,8 @@
 
 - Pawl checks for competing import sorters even when the ESLint toolkit provides the project's only copy of ESLint. This prevents ESLint and Biome from rewriting the same imports during a fix.
 
+- `pawl doctor` and `pawl upgrade` check the versions of ESLint and plugins supplied by the toolkit. A version installed directly in the project still takes precedence. When TypeScript 7 is installed, Pawl can use the toolkit's TypeScript 6 API to check which config files belong to a TypeScript project.
+
 - `pawl sync` now removes rules from `biome.json` when the policy drops them. It keeps track of which rules it wrote even if setup stopped partway through a config update.
 
 - `pawl migrate` no longer seems to hang on a config with a block per workspace package, such as the one `projects` in `@santi020k/eslint-config-basic` writes: it compared every block with every earlier one for each rule. It now works out once which blocks share files, and reads such a config in under a second where it took minutes.

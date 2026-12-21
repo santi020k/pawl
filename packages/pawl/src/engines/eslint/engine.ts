@@ -1,7 +1,7 @@
 import type { Project } from '../../policy/project.ts'
 import { policyListing } from '../../project/files.ts'
 import { ignoreMatcher } from '../../project/ignores.ts'
-import { toolkitDir } from '../../project/toolkit.ts'
+import { toolkitDir, toolkitRoots } from '../../project/toolkit.ts'
 import { unbuiltIssue as issueFor, workspaceUnbuilt } from '../../project/unbuilt.ts'
 import type { SetupIssue } from '../../types.ts'
 import { installedVersion } from '../../utils/semver.ts'
@@ -31,7 +31,7 @@ export const unbuiltIssue = (project: Project): SetupIssue | undefined => {
   const { root, policy, detection } = project
   const ignored = ignoreMatcher(root, policy, detection.ignores)
   // The root config files ESLint lints untyped: past the default project's limit, or not placed.
-  const { untyped, undecided } = splitDefaultProject(outsideTsconfigSync(root), ignored)
+  const { untyped, undecided } = splitDefaultProject(outsideTsconfigSync(root, toolkitRoots(root)), ignored)
   const overflow = new Set([...untyped, ...undecided])
 
   return issueFor(

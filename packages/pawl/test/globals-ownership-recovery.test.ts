@@ -46,6 +46,93 @@ const json = (root: string, file: string): Record<string, unknown> =>
 const recorded = (root: string, file: string): unknown => json(root, file).globals
 const setupCodes = async (root: string): Promise<string[]> => (await check({ root })).setup.map(issue => issue.code)
 
+describe('Biome rule ownership after an interrupted sync', () => {
+  const ready = (rules: Record<string, string>): string => {
+    const root = project({
+      'package.json': { name: 'fixture' },
+      'pawl.config.json': { rules }
+    })
+    link(root)
+    return root
+  }
+
+  it('repairs an unfinished record even when the file already matches, then removes a dropped exception', async () => {
+    const root = ready({ eqeqeq: 'off' })
+    const plan = await planSync(root)
+    failWrite(BIOME_OWNERSHIP_FILE, 1)
+    expect(() => applyPlan(plan)).toThrow('interrupted write')
+    expect(json(root, 'biome.json')).toHaveProperty('linter.rules.suspicious.noDoubleEquals', 'off')
+    expect(json(root, BIOME_OWNERSHIP_FILE).rules).toEqual(['suspicious/noDoubleEquals'])
+    expect(await setupCodes(root)).toContain('biome-config-stale')
+
+    applyPlan(await planSync(root))
+    expect(json(root, BIOME_OWNERSHIP_FILE)).toHaveProperty('generation')
+    expect((await planSync(root)).actions).toEqual([])
+    write(root, { 'pawl.config.json': {} })
+    applyPlan(await planSync(root))
+    expect(json(root, 'biome.json')).not.toHaveProperty('linter.rules.suspicious.noDoubleEquals')
+  })
+
+  it('removes the generated exception if the policy changes before the retry', async () => {
+    const root = ready({ eqeqeq: 'off' })
+    const plan = await planSync(root)
+    failWrite(BIOME_OWNERSHIP_FILE, 1)
+    expect(() => applyPlan(plan)).toThrow('interrupted write')
+    write(root, {
+      'biome.json': {
+        ...json(root, 'biome.json'),
+        linter: { rules: { suspicious: { noDoubleEquals: 'off', noDebugger: 'warn' } } }
+      },
+      'pawl.config.json': {}
+    })
+    applyPlan(await planSync(root))
+    expect(json(root, 'biome.json')).toHaveProperty('linter.rules.suspicious', { noDebugger: 'warn' })
+  })
+
+  it('keeps the previous ownership if a write would have changed a project rule but failed', async () => {
+    const root = ready({ 'no-console': 'off' })
+    applyPlan(await planSync(root))
+    write(root, {
+      'biome.json': {
+        ...json(root, 'biome.json'),
+        linter: { rules: { suspicious: { noConsole: 'off', noDoubleEquals: 'warn' } } }
+      },
+      'pawl.config.json': { rules: { eqeqeq: 'off' } }
+    })
+    const plan = await planSync(root)
+    failWrite('/biome.json', 0)
+    expect(() => applyPlan(plan)).toThrow('interrupted write')
+
+    write(root, { 'pawl.config.json': {} })
+    applyPlan(await planSync(root))
+    expect(json(root, 'biome.json')).toHaveProperty('linter.rules.suspicious', { noDoubleEquals: 'warn' })
+    expect((await planSync(root)).actions).toEqual([])
+  })
+
+  it('repairs an older intent without rule names', async () => {
+    const root = ready({ eqeqeq: 'off' })
+    applyPlan(await planSync(root))
+    const { rules: _rules, generation: _generation, ...intent } = json(root, BIOME_OWNERSHIP_FILE)
+    write(root, { [BIOME_OWNERSHIP_FILE]: intent })
+    expect(await setupCodes(root)).toContain('biome-config-stale')
+    applyPlan(await planSync(root))
+    expect(json(root, BIOME_OWNERSHIP_FILE).rules).toEqual(['suspicious/noDoubleEquals'])
+    expect((await planSync(root)).actions).toEqual([])
+  })
+
+  it('accepts completed 1.0 metadata until sync records the policy rules', async () => {
+    const root = ready({ eqeqeq: 'off' })
+    applyPlan(await planSync(root))
+    const { rules: _rules, ...record } = json(root, BIOME_OWNERSHIP_FILE)
+    const generation = { ...(record.generation as Record<string, unknown>), version: '1.0.0' }
+    write(root, { [BIOME_OWNERSHIP_FILE]: { ...record, generation } })
+    expect(await setupCodes(root)).not.toContain('biome-config-stale')
+    applyPlan(await planSync(root))
+    expect(json(root, BIOME_OWNERSHIP_FILE).rules).toEqual(['suspicious/noDoubleEquals'])
+    expect((await planSync(root)).actions).toEqual([])
+  })
+})
+
 describe('oxlint globals ownership after an interrupted sync', { timeout: 60_000 }, () => {
   // Prettier formats, so the Oxlint record is the only thing pawl writes into .pawl.
   const ready = async (globals: string[]): Promise<string> => {

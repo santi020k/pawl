@@ -287,7 +287,7 @@ export const checkBiomeConfig = (
   // name exactly the policy's globals, even when the file itself is current.
   const policyGlobals = Object.keys(policy.globals)
   const recordOk = ownedOverrides
-    ? biomeRecordCurrent(root, file, value, policyGlobals)
+    ? biomeRecordCurrent(root, file, value, policyGlobals, forSync)
     : policyGlobals.length === 0 || (Array.isArray(value.overrides) && value.overrides.length > 0)
 
   // A rule pawl wrote for the policy, which the policy no longer sets, still overrides the standard.

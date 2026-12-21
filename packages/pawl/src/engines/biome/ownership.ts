@@ -93,7 +93,8 @@ export const biomeRecordCurrent = (
   root: string,
   file: string,
   config: JsonRecord,
-  globals: readonly string[]
+  globals: readonly string[],
+  forSync: boolean
 ): boolean => {
   const record = biomeOwnershipRecord(root)
 
@@ -101,29 +102,50 @@ export const biomeRecordCurrent = (
     record?.config === file &&
     record.overridesHash === overridesHash(config) &&
     record.previousOverridesHash === undefined &&
+    record.previousRules === undefined &&
+    // Pawl 1.0 completed writes with a generation but no rule list. Upgrade those on sync.
+    (Array.isArray(record.rules) || (!forSync && isRecord(record.generation))) &&
     sameJson([...new Set(recordGlobals(record))].sort(), [...new Set(globals)].sort())
   )
 }
 
-/** The rules a biome.json sets under `linter.rules`, as `group/rule`. */
-export const biomeRuleKeys = (config: JsonRecord): string[] => {
+/** The rules a biome.json sets under `linter.rules`, keyed by `group/rule`. */
+const biomeRules = (config: JsonRecord): JsonRecord => {
   const linter = isRecord(config.linter) ? config.linter : {}
   const rules = isRecord(linter.rules) ? linter.rules : {}
-
-  return Object.entries(rules).flatMap(([group, entries]) =>
-    isRecord(entries) ? Object.keys(entries).map(rule => `${group}/${rule}`) : []
+  return Object.fromEntries(
+    Object.entries(rules).flatMap(([group, entries]) =>
+      isRecord(entries) ? Object.entries(entries).map(([rule, value]) => [`${group}/${rule}`, value]) : []
+    )
   )
 }
+
+export const biomeRuleKeys = (config: JsonRecord): string[] => Object.keys(biomeRules(config))
+
+/** Unrelated project edits do not change the fingerprint of a pending write. */
+export const biomeRulesHash = (config: JsonRecord, keys: readonly string[]): string => {
+  const rules = biomeRules(config)
+  return createHash('sha256')
+    .update(JSON.stringify(keys.map(key => [key, rules[key]])))
+    .digest('hex')
+}
+
+const ruleNames = (rules: unknown): string[] =>
+  Array.isArray(rules) ? rules.filter((rule): rule is string => typeof rule === 'string') : []
 
 /**
  * The rules pawl last wrote into this biome.json for the policy, from its record. A later sync
  * removes the ones the policy no longer sets; a rule the project added itself is not in the list.
  */
-export const recordedBiomeRules = (root: string, file: string): string[] => {
+export const recordedBiomeRules = (root: string, file: string, value: JsonRecord): string[] => {
   const record = biomeOwnershipRecord(root)
-  const rules = record?.config === file ? record.rules : undefined
-
-  return Array.isArray(rules) ? rules.filter((rule): rule is string => typeof rule === 'string') : []
+  if (record?.config !== file) return []
+  // An intent may be the last successful write. Never adopt a project rule the failed write
+  // would have replaced, even if the old and new override arrays are identical.
+  const rules = ruleNames(record.rules)
+  return record.previousRules !== undefined && record.pendingRulesHash !== biomeRulesHash(value, rules)
+    ? ruleNames(record.previousRules)
+    : rules
 }
 
 /** The rules pawl wrote that the policy no longer sets and the file still has. */
@@ -131,7 +153,7 @@ export const droppedBiomeRules = (root: string, file: string, value: JsonRecord,
   const wanted = new Set(biomeRuleKeys(expected))
   const present = new Set(biomeRuleKeys(value))
 
-  return recordedBiomeRules(root, file).filter(rule => !wanted.has(rule) && present.has(rule))
+  return recordedBiomeRules(root, file, value).filter(rule => !wanted.has(rule) && present.has(rule))
 }
 
 /** A copy of a biome.json without the given `group/rule` entries, and without groups they leave empty. */

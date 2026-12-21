@@ -14,9 +14,11 @@
 
 - Pawl now installs Oxlint 1.98.0 and oxlint-tsgolint 7.1.2000 when adding these tools or upgrading an out-of-range version. The rules and peer ranges stay the same.
 
-- ESLint next to Biome no longer fails on a locked rule that Biome enforces. A policy that locks a rule, such as `unused-imports/no-unused-imports`, made ESLint ask for the rule's plugin even where Biome runs the rule; ESLint now leaves it to Biome, and loads the plugin only when the project has it.
+- ESLint leaves locked rules that Biome enforces to Biome, so a project can lock `unused-imports/no-unused-imports` without installing the plugin just for that rule. Vue and Svelte components with TypeScript still use the TypeScript version of each locked rule that has one.
 
-- `pawl sync` now removes from `biome.json` a rule the policy no longer sets. It used to merge the new rules over the old ones, so a rule the policy dropped stayed in force and sync said the files were up to date.
+- Pawl checks for competing import sorters even when the ESLint toolkit provides the project's only copy of ESLint. This prevents ESLint and Biome from rewriting the same imports during a fix.
+
+- `pawl sync` now removes rules from `biome.json` when the policy drops them. It keeps track of which rules it wrote even if setup stopped partway through a config update.
 
 - `pawl migrate` no longer seems to hang on a config with a block per workspace package, such as the one `projects` in `@santi020k/eslint-config-basic` writes: it compared every block with every earlier one for each rule. It now works out once which blocks share files, and reads such a config in under a second where it took minutes.
 

@@ -1,11 +1,13 @@
-import { readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { check } from '../src/check/check.ts'
 import { exitCode } from '../src/check/result.ts'
 import { runBiome } from '../src/engines/biome/run.ts'
 import { formatterOwnership } from '../src/engines/eslint/format-ownership.ts'
+import { eslintInstalled } from '../src/engines/eslint/run.ts'
 import { loadProject } from '../src/policy/project.ts'
+import { TOOLKIT_PACKAGE } from '../src/project/toolkit.ts'
 import { applyPlan } from '../src/setup/plan.ts'
 import { planSync } from '../src/setup/sync.ts'
 import { link, project, write } from './helpers.ts'
@@ -38,6 +40,24 @@ describe('import formatter ownership', () => {
       expect(readFileSync(join(root, 'src/index.js'), 'utf8')).toBe(source)
       expect(readFileSync(join(root, 'eslint.config.js'), 'utf8')).toBe(config)
     }
+  })
+
+  it('blocks competing fixes when only the toolkit provides ESLint', async () => {
+    const root = await fixture(true)
+    const toolkit = join(root, 'node_modules', TOOLKIT_PACKAGE)
+    write(toolkit, { 'package.json': { name: TOOLKIT_PACKAGE, dependencies: { eslint: '*' } } })
+    mkdirSync(join(toolkit, 'node_modules'))
+    renameSync(join(root, 'node_modules/eslint'), join(toolkit, 'node_modules/eslint'))
+
+    expect(eslintInstalled(root)).toBe(true)
+    const result = await check({ root, fix: true, files: ['src/index.js'] })
+
+    expect(exitCode(result)).toBe(2)
+    expect(result.setup.map(issue => issue.message)).toContain(
+      'Competing import formatters: Biome organizeImports and ESLint sort-imports both own src/index.js. No fixes were applied.'
+    )
+    expect(result.commands).toEqual([])
+    expect(readFileSync(join(root, 'src/index.js'), 'utf8')).toBe(source)
   })
 
   it('uses actual resolved file scopes instead of rejecting unrelated files', async () => {

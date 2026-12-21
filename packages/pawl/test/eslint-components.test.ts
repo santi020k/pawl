@@ -211,6 +211,46 @@ describe('the standard in component scripts', () => {
     expect(severity('vue/no-mutating-props')).toBe(2)
   }, 60_000)
 
+  it.each([
+    { kind: 'vue', linter: 'Biome' },
+    { kind: 'svelte', linter: 'Oxlint' }
+  ] as const)(
+    'locks the TypeScript twin in $kind components and leaves scripts to $linter',
+    async ({ kind, linter }) => {
+      const root = componentProject(kind)
+      const core = 'no-unused-vars'
+      const twin = '@typescript-eslint/no-unused-vars'
+      const plan = await eslintPlan({
+        root,
+        policy: mergeLayers([
+          {
+            source: 'company',
+            input: { packs: [kind], rules: { [core]: 'warn' }, locked: [core] }
+          }
+        ]),
+        typescript: true,
+        technologies: [kind],
+        pluginRoots: [pluginRoot],
+        biomeActive: linter === 'Biome',
+        oxlintActive: linter === 'Oxlint',
+        baseConfig: [{ rules: { [core]: 'off', [twin]: 'off' } }]
+      })
+      const runner = new ESLint({ cwd: root, overrideConfigFile: true, overrideConfig: plan.config })
+      const messages = (await runner.lintFiles([COMPONENTS[kind].file])).flatMap(report => report.messages)
+
+      expect(messages.filter(message => message.fatal)).toEqual([])
+      expect(messages.filter(message => message.ruleId === core || message.ruleId === twin)).toEqual([
+        expect.objectContaining({ ruleId: twin, severity: 1, message: expect.stringContaining("'unused'") })
+      ])
+
+      const script = await runner.calculateConfigForFile(join(root, 'src/index.ts'))
+
+      expect(toList(script?.rules?.[core])[0]).toBe(0)
+      expect(toList(script?.rules?.[twin])[0]).toBe(0)
+    },
+    60_000
+  )
+
   it('applies a policy override and a locked floor to component scripts once', async () => {
     const root = componentProject('vue')
     const { file } = COMPONENTS.vue

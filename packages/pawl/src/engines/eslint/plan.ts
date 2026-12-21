@@ -1304,19 +1304,17 @@ const integrateConfig = (
     const given = options.policy.options[name] ?? getRule(name)?.options?.eslint
     const typed = needsTypeInformation(eslintName, plugins)
 
-    // On the scripts, Biome or Oxlint reports it already: a floor there would report it twice.
-    if (!typed && fastLinterCovers(name, options)) {
-      hostRules[eslintName] = given ? [level, ...given] : level
-      continue
-    }
-
-    const target = typed ? typedRules : rules
+    // A fast linter covers standalone scripts. Components still need the TypeScript twin below.
+    const untypedTarget = fastLinterCovers(name, options) ? hostRules : rules
+    const target = typed ? typedRules : untypedTarget
     target[eslintName] = given ? [level, ...given] : level
     const twin = prefix ? undefined : getRule(name)?.aliases?.find(alias => alias.startsWith(`${TS_PREFIX}/`))
     if (twin && options.typescript && plugins[TS_PREFIX]) {
-      twins[eslintName] = 'off'
       const twinTarget = needsTypeInformation(twin, plugins) ? typedRules : twins
-      twinTarget[twin] = target[eslintName]
+      if (target !== hostRules) {
+        twins[eslintName] = 'off'
+        twinTarget[twin] = target[eslintName]
+      }
       // As in the base: a twin that needs a TypeScript program leaves the core rule in component scripts.
       if (twinTarget === twins) {
         componentTwins[eslintName] = 'off'

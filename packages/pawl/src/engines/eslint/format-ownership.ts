@@ -3,9 +3,10 @@ import { join } from 'node:path'
 import type { Project } from '../../policy/project.ts'
 import { BIOME_CONFIG_FILES, firstExisting } from '../../project/config-files.ts'
 import { makeIgnore } from '../../project/ignores.ts'
+import { toolkitRoots } from '../../project/toolkit.ts'
 import type { SetupIssue } from '../../types.ts'
 import { isRecord, readJsonc } from '../../utils/json.ts'
-import { importFromProject } from './load.ts'
+import { importVia } from './load.ts'
 
 export const IMPORT_SORTING = new Set([
   'sort-imports',
@@ -67,7 +68,7 @@ const biomeOwners = (root: string): ((file: string) => 'on' | 'off' | 'unknown')
 export const formatterOwnership = async (project: Project, files: readonly string[]): Promise<SetupIssue[]> => {
   if (!project.tools.biome || !project.tools.eslint) return []
   const ownerFor = biomeOwners(project.root)
-  const loaded = await importFromProject(project.root, 'eslint')
+  const loaded = await importVia(project.root, toolkitRoots(project.root), 'eslint')
   if (!loaded.module) return [] // The engine's missing-tool diagnostic owns this case.
   const Constructor = loaded.module.ESLint
   if (typeof Constructor !== 'function') return []

@@ -32,6 +32,8 @@ export default defineConfig({
         { tag: 'link', attrs: { rel: 'manifest', href: '/site.webmanifest' } },
         { tag: 'meta', attrs: { name: 'theme-color', content: '#14231D', media: '(prefers-color-scheme: dark)' } },
         { tag: 'meta', attrs: { name: 'theme-color', content: '#F5F7F2', media: '(prefers-color-scheme: light)' } },
+        // The docs change with each release and have no fixed publication date. Keep TechArticle in JSON-LD.
+        { tag: 'meta', attrs: { property: 'og:type', content: 'website' } },
         // Starlight writes the language alone ("en"); Open Graph wants language and territory, as the landing page has.
         { tag: 'meta', attrs: { property: 'og:locale', content: 'en_US' } }
       ],

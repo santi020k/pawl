@@ -135,13 +135,7 @@ jobs:
 
       # A tool that is missing would skip its tests, and the job would pass having checked nothing.
       - name: Check that every tool is installed
-        run: |
-          swiftlint version
-          swiftformat --version
-          swift format --version
-          ktlint --version
-          cargo clippy --version
-          cargo fmt --version
+        run: sh scripts/check-language-tools.sh
 
       - name: Test against the real tools
         run: pnpm --filter @santi020k/pawl exec vitest run test/languages.test.ts

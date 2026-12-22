@@ -1,7 +1,7 @@
 ---
 
 title: Packs
-description: "51 optional packs of ESLint plugin rules, for Vitest, Testing Library, Zod, unicorn and more. Pawl holds the rules; the plugin comes from your project or the ESLint toolkit."
+description: "Choose from 51 optional packs for Vitest, Testing Library, Zod, unicorn and more. Load ESLint plugins from your project or the pawl ESLint toolkit."
 head: [{ tag: title, content: "Packs: optional ESLint plugin rules | pawl" }]
 ---
 

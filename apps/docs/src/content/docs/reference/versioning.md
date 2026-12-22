@@ -1,7 +1,7 @@
 ---
 
 title: Versioning and support
-description: "What semantic versioning covers in pawl from 1.0: the CLI, the policy, the baseline, the reports and the API; how the standard changes between releases; and the Node.js, system and engine versions pawl supports."
+description: "See how semantic versioning applies to the pawl CLI, policy, baseline, reports and API. Check which Node.js versions, systems and engines pawl supports."
 head: [{ tag: title, content: "Versioning and support: what pawl keeps stable | pawl" }]
 ---
 

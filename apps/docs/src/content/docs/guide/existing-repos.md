@@ -1,7 +1,7 @@
 ---
 
 title: Existing repos
-description: "Bring an existing repo under pawl: adopt without a baseline, keep the exceptions a reviewer agreed to, and keep customized Biome scopes when pawl updates its own."
+description: "Adopt pawl in an existing repo without a baseline. Keep reviewed exceptions and your custom Biome scopes when pawl updates its own configuration."
 ---
 
 Pawl starts from what a repo already has. This page covers adopting it without accepting the findings that are there, keeping the exceptions that are there on purpose, and how pawl updates the Biome scopes it writes without touching the ones you changed.

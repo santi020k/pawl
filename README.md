@@ -1,10 +1,28 @@
-# <img src="apps/docs/public/icon-192.png" width="36" height="36" align="middle" alt=""> Pawl
+<p align="center">
+  <a href="https://pawl.santi020k.com/">
+    <img src="apps/docs/public/favicon.svg" alt="Pawl ratchet wheel" width="96">
+  </a>
+</p>
 
-[![npm version](https://img.shields.io/npm/v/@santi020k/pawl?label=npm&color=bcf34f&labelColor=14231d)](https://www.npmjs.com/package/@santi020k/pawl) [![CI on main](https://github.com/santi020k/pawl/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/santi020k/pawl/actions/workflows/ci.yml) [![MIT license](https://img.shields.io/badge/license-MIT-bcf34f?labelColor=14231d)](LICENSE)
+<h1 align="center">Pawl</h1>
 
-**Catch new lint errors and weaker tests without fixing the entire backlog first.** Pawl runs your JavaScript and TypeScript linter and formatter, then checks the results against a baseline. It also flags shortcuts a coding agent might take, like skipping a failing test or silencing the linter.
+<p align="center"><strong>Catch new lint errors and weaker tests without fixing the entire backlog first.</strong></p>
 
-[Website](https://pawl.santi020k.com/) · [Getting started](https://pawl.santi020k.com/guide/getting-started/) · [CLI](https://pawl.santi020k.com/reference/cli/) · [Rules](https://pawl.santi020k.com/reference/rules/) · [Changelog](https://pawl.santi020k.com/changelog/)
+<p align="center">
+  <a href="https://www.npmjs.com/package/@santi020k/pawl"><img src="https://img.shields.io/npm/v/@santi020k/pawl?label=npm&amp;color=bcf34f&amp;labelColor=14231d" alt="npm version"></a>
+  <a href="https://github.com/santi020k/pawl/actions/workflows/ci.yml"><img src="https://github.com/santi020k/pawl/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI on main"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-bcf34f?labelColor=14231d" alt="MIT license"></a>
+</p>
+
+<p align="center">
+  <a href="https://pawl.santi020k.com/">Website</a> ·
+  <a href="https://pawl.santi020k.com/guide/getting-started/">Getting started</a> ·
+  <a href="https://pawl.santi020k.com/reference/cli/">CLI</a> ·
+  <a href="https://pawl.santi020k.com/reference/rules/">Rules</a> ·
+  <a href="https://pawl.santi020k.com/changelog/">Changelog</a>
+</p>
+
+Pawl runs your JavaScript and TypeScript linter and formatter, then checks the results against a baseline. It also flags shortcuts a coding agent might take, like skipping a failing test or silencing the linter.
 
 ## Quick start
 

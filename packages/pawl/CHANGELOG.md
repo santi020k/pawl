@@ -1,5 +1,25 @@
 # @santi020k/pawl
 
+## 1.2.0
+
+### Minor Changes
+
+- Works with Biome 2.6.12, up from 2.6.11. Run `pawl upgrade` after installing pawl: with another Biome, `pawl check` exits with code 2. The Oxlint version pawl installs is now 1.99.0; the supported range stays `>=1.94.0`.
+
+### Patch Changes
+
+- `pawl init --engine eslint` installs `@eslint/js` 9 in a project on ESLint 9. Version 10 takes only ESLint 10, so npm stopped the install.
+
+- `pawl migrate`, `pawl add` and `pawl init` install a plugin version that takes the project's TypeScript or ESLint. On TypeScript 5 that is `@vitest/eslint-plugin` 1.6.27, since 1.6.28 needs TypeScript 6, and on ESLint 9 it is `eslint-plugin-astro` 1.7.0, since 2.0.0 needs ESLint 10. npm stopped the install before.
+
+- `pawl migrate` asks for a supported version of a plugin the old shared config brought too old, such as `eslint-plugin-n` 16, which npm would keep. Under npm it installs the plugins after pawl, so a plugin that npm refuses no longer keeps pawl from being installed.
+
+- `pawl migrate` adds the backup it keeps, `eslint.config.before-pawl.js`, to `ignore` in the new policy. The backup still imports the old shared config, so `pawl check` failed once that package was removed.
+
+- `pawl migrate` no longer leaves a project it cannot check when the old config turns off a rule that its plugin has since removed, such as `@typescript-eslint/indent`. Turning a rule off in an override needs no plugin that has the rule.
+
+- `pawl migrate --engine` and `--formatter` write the choice into the new policy. The command only printed a note asking you to add it, and until you did, `pawl check` ran Biome and reported its config as out of date.
+
 ## 1.1.0
 
 ### Minor Changes

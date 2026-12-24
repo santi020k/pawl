@@ -1,6 +1,6 @@
 {
   "name": "@santi020k/pawl-eslint",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "ESLint and the plugins of pawl's packs in one install, so a project does not add each plugin by hand.",
   "keywords": [
     "pawl",

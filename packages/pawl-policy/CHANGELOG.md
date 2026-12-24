@@ -1,5 +1,13 @@
 # @santi020k/pawl-policy
 
+## 1.2.0
+
+### Patch Changes
+
+- Updated dependency: @santi020k/pawl-eslint@1.2.0
+
+- Updated dependency: @santi020k/pawl@1.2.0
+
 ## 1.1.0
 
 ### Minor Changes

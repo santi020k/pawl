@@ -63,7 +63,7 @@ Commit your work first, so you can review or undo every step. The commands below
 
 3. Read `.pawl/migration.md`. "Left out" lists what has no place in the policy and what to do about it. Then trim `pawl.config.ts`: any line you delete goes back to the standard.
 
-4. Remove the old packages and the backup of the old config, which imports them:
+4. Remove the old packages and the backup of the old config, which imports them. If `ignore` in `pawl.config.ts` lists the backup, delete that entry too:
 
    ```sh
    npm uninstall @santi020k/eslint-config-basic

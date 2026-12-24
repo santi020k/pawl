@@ -130,7 +130,7 @@ describe('migrating from an ESLint config, with the real ESLint', { timeout: 60_
     // The old config follows the plugin's own preset, so the pack starts from it.
     expect(plan.policy.packs).toEqual(['unicorn/recommended'])
     expect(plan.policy.style).toEqual({ quotes: 'double', semicolons: true, lineWidth: 100 })
-    expect(plan.policy.ignore).toEqual(['generated'])
+    expect(plan.policy.ignore).toEqual(['generated', 'eslint.config.before-pawl.js'])
     expect(plan.policy.rules).toMatchObject({
       'no-console': 'off',
       'no-restricted-syntax': 'error',
@@ -172,6 +172,21 @@ describe('migrating from an ESLint config, with the real ESLint', { timeout: 60_
 
     expect(report).toContain('| `no-console` | warn | off |')
     expect(report).toContain('- `quotes`')
+  })
+
+  it('skips the backup it leaves, and nothing where it leaves none', async () => {
+    const migrated = fixture({ 'eslint.config.js': 'export default [{ rules: { "no-var": "error" } }]\n' })
+    const plan = await planMigrate({ root: migrated })
+
+    applyPlan(plan)
+
+    expect(plan.policy.ignore).toEqual(['eslint.config.before-pawl.js'])
+    expect(readFileSync(join(migrated, 'pawl.config.ts'), 'utf8')).toContain("ignore: ['eslint.config.before-pawl.js']")
+    expect(plan.actions[0]?.summary).not.toContain('ignores')
+
+    const kept = await planMigrate({ root: fixture(), keepConfig: true })
+
+    expect(kept.policy.ignore).toEqual(['generated'])
   })
 
   it('leaves the ESLint config alone when asked to', async () => {
@@ -269,7 +284,8 @@ describe('migrating from an ESLint config, with the real ESLint', { timeout: 60_
       // Braces are read as a glob reads them, so they stay.
       '**/*.{gen,auto}.ts',
       'a',
-      'b'
+      'b',
+      'eslint.config.before-pawl.js'
     ])
 
     for (const pattern of [
@@ -481,7 +497,7 @@ describe('the ignores a migration keeps', { timeout: 60_000 }, () => {
 
     const plan = await planMigrate({ root })
 
-    expect(plan.policy.ignore).toEqual(['generated', 'apps/web/public/archive'])
+    expect(plan.policy.ignore).toEqual(['generated', 'apps/web/public/archive', 'eslint.config.before-pawl.ts'])
     expect(plan.notes.join('\n')).not.toContain('Could not read the ignore patterns')
   })
 })
@@ -504,7 +520,8 @@ describe('migrating onto a company policy', { timeout: 60_000 }, () => {
     // The policy already says these.
     expect(plan.policy.rules).not.toHaveProperty('no-console')
     expect(plan.policy.style).toEqual({ semicolons: true, lineWidth: 100 })
-    expect(plan.policy).not.toHaveProperty('ignore')
+    // The policy it extends skips the folder already, which leaves the backup.
+    expect(plan.policy.ignore).toEqual(['eslint.config.before-pawl.js'])
     // Looser than the policy, so the policy's level stays, and the report says so.
     expect(plan.policy.rules).not.toHaveProperty('no-var')
     expect(plan.policyKept).toContainEqual({ rule: 'no-var', standard: 'error', kept: 'off' })

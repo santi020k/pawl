@@ -159,14 +159,12 @@ describe('the shared ignore list', () => {
       '.aider.chat.history.md',
       'src/__generated__/types.ts',
       'src/routes.gen.ts',
-      'src/schema.generated.ts',
-      'eslint.config.before-pawl.js',
-      'apps/web/eslint.config.before-pawl.mts'
+      'src/schema.generated.ts'
     ]) {
       expect(ignored(file), file).toBe(true)
     }
 
-    for (const file of ['src/generated.ts', 'src/a.ts', 'README.md', 'src/generator/index.ts', 'eslint.config.js']) {
+    for (const file of ['src/generated.ts', 'src/a.ts', 'README.md', 'src/generator/index.ts']) {
       expect(ignored(file), file).toBe(false)
     }
   })

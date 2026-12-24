@@ -42,7 +42,7 @@ npx @santi020k/pawl migrate
 `migrate` reads your `eslint.config.js` the way ESLint resolves it, compares it with the pawl standard, and writes the difference:
 
 - `pawl.config.ts` with the rule levels and options that differ, ordered overrides for supported file scopes, the packs for the plugins you use, the style from your formatting rules or Prettier config, and your ignores.
-- `eslint.config.js` as one line, `export default eslint({ root: import.meta.dirname })`. The old file is kept as `eslint.config.before-pawl.js`, which pawl skips.
+- `eslint.config.js` as one line, `export default eslint({ root: import.meta.dirname })`. The old file is kept as `eslint.config.before-pawl.js`, which the policy ignores.
 - `.pawl/migration.md`, a full account: what was kept, what the formatter replaces, what the standard adds.
 
 Then it runs `init`, so the tools are installed and the baseline is recorded unless `--no-baseline` is supplied. `--dry-run` shows the plan and changes nothing. `--keep-config` leaves the ESLint config file alone.

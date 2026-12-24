@@ -75,9 +75,7 @@ export const DEFAULT_IGNORES = [
   'worker-configuration.d.ts',
   'cloudflare-env.d.ts',
   // Changelogs: written by the release tool.
-  'CHANGELOG.md',
-  // The old ESLint config "pawl migrate" keeps. It imports packages the project goes on to remove.
-  'eslint.config.before-pawl.*'
+  'CHANGELOG.md'
 ]
 
 /** Folders a directory walk never enters, because nothing in them is checked by default. */

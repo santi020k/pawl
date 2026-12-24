@@ -68,8 +68,6 @@ A company policy package, such as `@acme/pawl-policy`, extends pawl's standard, 
 
 **Move Biome with pawl.** Pawl 1.2 works with Biome 2.6.12 exactly. While Biome 2.6.11 is installed, `pawl check` reports `engine-failed` and exits with code 2. Run `pawl upgrade` after installing pawl: it installs Biome 2.6.12 and syncs. Update pull requests from Dependabot or Renovate that only move pawl need the same step.
 
-**Drop a workaround after `pawl migrate`.** Pawl now skips `eslint.config.before-pawl.*`, the backup a migration keeps. If you added it to `ignore`, you can remove that line. Set `defaultIgnores: false` if you do want it checked.
-
 ## Moving to 1.1
 
 **Move Biome with pawl.** Pawl 1.1 works with Biome 2.6.11 exactly. While Biome 2.6.10 is installed, `pawl check` does not run Biome: it reports `engine-failed` and exits with code 2, with or without `--ci`. An update that only changes pawl's version, such as one from Dependabot or Renovate, therefore fails until Biome moves too. Run `pawl upgrade` after installing pawl, on such a branch too: it installs Biome 2.6.11 and syncs.

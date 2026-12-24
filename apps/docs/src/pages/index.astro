@@ -165,7 +165,7 @@ const features = [
   },
   {
     title: 'Coming from ESLint',
-    body: 'pawl migrate reads your ESLint config the way ESLint resolves it, legacy .eslintrc included, and writes down only what differs from the standard.',
+    body: 'pawl migrate reads your flat config the way ESLint resolves it, and writes down only what differs from the standard. Works for eslint-config-basic too.',
     href: '/guide/migrate/',
     icon: 'git-compare-arrows'
   },
@@ -594,7 +594,7 @@ const facts = [
   }
 
   .facts__item + .facts__item {
-    border-inline-start: 1px solid hsl(var(--line) / 0.7);
+    border-inline-start: var(--facts-divider, 1px) solid hsl(var(--line) / 0.7);
   }
 
   /* The first column lines up with the copy above it. */
@@ -646,7 +646,7 @@ const facts = [
 
     .facts__item:nth-child(odd) {
       --facts-pad-start: 0px;
-      border-inline-start: 0;
+      --facts-divider: 0px;
     }
 
     .facts__item:nth-child(n + 3) {

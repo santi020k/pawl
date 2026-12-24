@@ -13,6 +13,9 @@ interface Props {
 }
 
 const { lines, title = 'zsh', class: className } = Astro.props
+
+/** The marks under a line of code, which point at nothing once that line wraps. */
+const isMarks = (line: Line): boolean => /^\^+$/u.test(line.at(-1)?.[0] ?? '')
 ---
 
 <div class:list={['terminal', 'not-content', className]}>
@@ -21,13 +24,14 @@ const { lines, title = 'zsh', class: className } = Astro.props
     <span class="terminal__title">{title}</span>
   </div>
   <pre class="terminal__body"><code>{lines.map(line => (
-    <span class="terminal__line">{line.length === 0 ? ' ' : line.map(([text, tone = 'plain']) => <span class={`t-${tone}`}>{text}</span>)}</span>
+    <span class:list={['terminal__line', { 'terminal__line--marks': isMarks(line) }]}>{line.length === 0 ? ' ' : line.map(([text, tone = 'plain']) => <span class={`t-${tone}`}>{text}</span>)}</span>
   ))}</code></pre>
 </div>
 
 <style>
   .terminal {
     --terminal-bg: hsl(var(--surface));
+    container-type: inline-size;
     min-width: 0;
     overflow: hidden;
     border: 1px solid hsl(var(--line));
@@ -74,6 +78,13 @@ const { lines, title = 'zsh', class: className } = Astro.props
     display: block;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+  }
+
+  /* Narrower than the longest line of code in the demos: the marks would sit under the wrong code. */
+  @container (max-width: 34rem) {
+    .terminal__line--marks {
+      display: none;
+    }
   }
 
   .t-prompt {

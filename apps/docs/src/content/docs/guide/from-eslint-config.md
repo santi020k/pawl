@@ -170,6 +170,16 @@ If you need one of these, keep ESLint as the linter and compose the plugin with 
 
 ## Stay on ESLint
 
-To keep ESLint as the only linter, pass `--engine eslint` to `init` or `migrate`. Pawl then builds `eslint.config.js` from the policy, and Biome only formats. Under npm, `migrate --engine eslint` needs ESLint 10.4 or later, because `eslint-plugin-unicorn` does. On ESLint 9, use `init --engine eslint`.
+To keep ESLint as the only linter, pass `--engine eslint` to `init` or `migrate`. Pawl then builds `eslint.config.js` from the policy, and Biome only formats. With pawl 1.1.0, two of the [known problems](/guide/migrate/#known-problems-in-pawl-110) are about this option.
+
+npm may refuse the plugins, the last step of the install, because `eslint-plugin-unicorn` needs ESLint 10.4 and `eslint-plugin-react` doesn't take ESLint 10. Pawl itself is installed by then. Install [the ESLint toolkit](/guide/install/#the-eslint-toolkit), which brings the plugins at versions that work together, then finish the setup:
+
+```sh
+npm install -D @santi020k/pawl-eslint
+npx --no pawl fix
+npx --no pawl baseline
+```
+
+On ESLint 10, the rules that only `eslint-plugin-react` has, such as `react/jsx-key`, stay off until that plugin supports it. `npx --no pawl doctor` lists them.
 
 If something in the move doesn't work, [open an issue](https://github.com/santi020k/pawl/issues) with your old `eslint.config.js`.

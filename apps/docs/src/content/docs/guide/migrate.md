@@ -162,6 +162,7 @@ Later versions fix all of these, and the workarounds do no harm there. `npx @san
 - **`pawl check` exits with code 2 over a rule the old config turns off** and its plugin no longer has, such as `@typescript-eslint/indent`. Delete every line with that rule from `pawl.config.ts`, then run `npx --no pawl fix` and `npx --no pawl baseline`. In every version, a rule that is on and doesn't exist is still an error.
 - **`pawl check` reports `eslint.config.before-pawl.js`** once the old package is gone. Delete the file. It's only a backup: neither ESLint nor pawl loads it as a config.
 - **npm stops with `ERESOLVE` over `@eslint/js`** when you run `init --engine eslint` in a project on ESLint 9. Run `npm install -D @eslint/js@9` first.
+- **`pawl check` runs Biome after `migrate --engine eslint`** or `--engine oxlint`, and reports `biome.json` as out of date. Add `engine: 'eslint'`, or the engine you chose, to `pawl.config.ts`. Do the same with `formatter` if you passed `--formatter`. Then run `npx --no pawl sync` and `npx --no pawl baseline`.
 
 ## Ignores
 

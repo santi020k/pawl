@@ -1,7 +1,7 @@
 ---
 
 title: API
-description: "The @santi020k/pawl API: definePolicy and eslint() for config files, the policy helpers, check and the JSON report, and the internal entry the CLI is built from."
+description: "Use definePolicy and eslint() in config files, run check and read its JSON report. See which exports belong to the public @santi020k/pawl API."
 head: [{ tag: title, content: "API reference: @santi020k/pawl exports | pawl" }]
 ---
 

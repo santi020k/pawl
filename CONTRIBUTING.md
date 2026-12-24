@@ -16,6 +16,8 @@ The hooks come from [`quality.yml`](quality.yml). Run `quality --version` and ch
 
 On macOS, Pawl uses SourceKit from the selected Command Line Tools when running SwiftLint. To test with Xcode, run `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer pnpm ok`.
 
+Run `quality ci local` for the complete pre-push checks. Alongside `pnpm ok`, they check release metadata, docs accessibility, packed installs and plugin compatibility. The macOS tests require Xcode, SwiftLint, SwiftFormat, ktlint, Clippy and rustfmt. They fail early if a required tool is missing.
+
 ## Santiago-owned tools
 
 | Tool         | Use in this repository                                                                                                                                                                          |

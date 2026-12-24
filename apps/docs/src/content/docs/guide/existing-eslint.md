@@ -1,7 +1,7 @@
 ---
 
 title: Existing ESLint setups
-description: "Keep a shared ESLint config, its plugins and framework processors with pawl, give imports one sorter, scope test runners, and know where Astro needs its own validator."
+description: "Keep your shared ESLint config, plugins and framework processors with pawl. Choose one import sorter, scope test runners and check Astro files."
 ---
 
 Most repos that adopt pawl already have an ESLint setup worth keeping: a shared config, framework plugins and processors, more than one test runner. This page covers composing them with pawl without losing a check.

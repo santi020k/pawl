@@ -5,10 +5,10 @@ packages:
 
 catalog:
   "@astrojs/check": ^0.9.12
-  "@astrojs/markdown-satteri": ^0.5.0
-  "@astrojs/starlight": ^0.43.3
+  "@astrojs/markdown-satteri": ^0.5.1
+  "@astrojs/starlight": ^0.43.4
   "@axe-core/playwright": ^4.14.1
-  "@biomejs/biome": 2.6.11
+  "@biomejs/biome": 2.6.12
   "@fontsource-variable/geist": ^5.3.1
   "@fontsource-variable/geist-mono": ^5.3.1
   "@santi020k/astro-doctor": ^2.0.0
@@ -18,10 +18,10 @@ catalog:
   "@santi020k/site": 1.0.0
   "@santi020k/tilde": 1.1.0
   "@types/node": ^26.6.12
-  astro: ^7.5.2
+  astro: ^7.5.3
   eslint: ^10.17.0
   knip: ^6.57.0
-  oxlint: 1.98.0
+  oxlint: 1.99.0
   oxlint-tsgolint: 7.1.2000
   playwright-core: ^1.66.1
   prettier: ^3.10.3
@@ -29,7 +29,7 @@ catalog:
   turbo: ^2.11.17
   typescript: ^7.1.2
   vitest: ^5.1.2
-  wrangler: ^4.176.0
+  wrangler: ^4.177.0
 
 # astro check and typescript-eslint both need the TypeScript 6 compiler API.
 catalogs:
@@ -62,8 +62,12 @@ overrides:
   "fflate@<0.7.5": "^0.7.5"
   # eslint 10.12.0, pinned by @santi020k/astro-doctor 2.0.0 (eslint 10.15 already uses minimatch 11): GHSA-g3hv-75wg-m249
   "minimatch@>=7.0.0 <11.0.10": "^11.0.10"
-  # SVGO 4 and css-select 6 still request css-what 7.
+  # SVGO 4 still requests css-what 7.
   "css-what@>=7.0.0 <8.1.0": "^8.1.0"
+  # SVGO 4 still requests css-select 6, which brings domutils 3; css-select 7 takes domutils 4: GHSA-67qx-9g9r-35qr
+  "svgo>css-select": "^7.0.0"
+  # eslint-plugin-solid 0.20.1 (solidjs/eslint-plugin-solid#276) and @santi020k/astro-doctor 2.0.0: GHSA-wp8c-jm64-5g84
+  "parse5@>=7.0.0 <8.1.1": "^8.1.1"
 
 # First-party developer tools, released together with this repository's tooling updates. pnpm
 # otherwise holds every release back for a day.

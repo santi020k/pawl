@@ -913,7 +913,9 @@ const overrideConfigs = async (build: Build): Promise<FlatConfig[]> => {
               : suppliedPlugin(options.plugins[prefix])
 
           if (!loaded.module) {
-            notEnforced.push({ rule: name, needs: needs(loaded.packageName ?? pluginPackage(prefix), loaded) })
+            // ESLint does not look up a rule that is off, so turning one off needs no plugin.
+            if (level === 'off') rules[eslintName] = value
+            else notEnforced.push({ rule: name, needs: needs(loaded.packageName ?? pluginPackage(prefix), loaded) })
 
             continue
           }
@@ -928,10 +930,13 @@ const overrideConfigs = async (build: Build): Promise<FlatConfig[]> => {
         const plugin = loadedPlugins.get(prefix)
 
         if (isRecord(plugin) && lacks({ module: plugin }, eslintName, prefix)) {
-          notEnforced.push({
-            rule: name,
-            needs: `a version of ${packageNames.get(prefix) ?? pluginPackage(prefix)} that has it`
-          })
+          // Nor a version that has the rule: a migrated config turns off rules its plugin has since removed.
+          if (level === 'off') rules[eslintName] = value
+          else
+            notEnforced.push({
+              rule: name,
+              needs: `a version of ${packageNames.get(prefix) ?? pluginPackage(prefix)} that has it`
+            })
 
           continue
         }

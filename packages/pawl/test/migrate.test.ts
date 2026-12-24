@@ -130,7 +130,7 @@ describe('migrating from an ESLint config, with the real ESLint', { timeout: 60_
     // The old config follows the plugin's own preset, so the pack starts from it.
     expect(plan.policy.packs).toEqual(['unicorn/recommended'])
     expect(plan.policy.style).toEqual({ quotes: 'double', semicolons: true, lineWidth: 100 })
-    expect(plan.policy.ignore).toEqual(['generated'])
+    expect(plan.policy.ignore).toEqual(['generated', 'eslint.config.before-pawl.js'])
     expect(plan.policy.rules).toMatchObject({
       'no-console': 'off',
       'no-restricted-syntax': 'error',
@@ -172,6 +172,21 @@ describe('migrating from an ESLint config, with the real ESLint', { timeout: 60_
 
     expect(report).toContain('| `no-console` | warn | off |')
     expect(report).toContain('- `quotes`')
+  })
+
+  it('skips the backup it leaves, and nothing where it leaves none', async () => {
+    const migrated = fixture({ 'eslint.config.js': 'export default [{ rules: { "no-var": "error" } }]\n' })
+    const plan = await planMigrate({ root: migrated })
+
+    applyPlan(plan)
+
+    expect(plan.policy.ignore).toEqual(['eslint.config.before-pawl.js'])
+    expect(readFileSync(join(migrated, 'pawl.config.ts'), 'utf8')).toContain("ignore: ['eslint.config.before-pawl.js']")
+    expect(plan.actions[0]?.summary).not.toContain('ignores')
+
+    const kept = await planMigrate({ root: fixture(), keepConfig: true })
+
+    expect(kept.policy.ignore).toEqual(['generated'])
   })
 
   it('leaves the ESLint config alone when asked to', async () => {
@@ -269,7 +284,8 @@ describe('migrating from an ESLint config, with the real ESLint', { timeout: 60_
       // Braces are read as a glob reads them, so they stay.
       '**/*.{gen,auto}.ts',
       'a',
-      'b'
+      'b',
+      'eslint.config.before-pawl.js'
     ])
 
     for (const pattern of [
@@ -317,6 +333,40 @@ describe('migrating from an ESLint config, with the real ESLint', { timeout: 60_
     expect(run.stdout).toContain('Compared existing files only')
     expect(existsSync(join(root, 'eslint.config.before-pawl.js'))).toBe(true)
     expect(readFileSync(join(root, 'package.json'), 'utf8')).toContain('@santi020k/pawl')
+  })
+
+  it('writes the linter and formatter chosen on the command line into the policy', () => {
+    const root = fixture()
+    const run = (...args: string[]) =>
+      spawnSync(process.execPath, [join(PACKAGE_ROOT, 'src/cli.ts'), ...args], { cwd: root, encoding: 'utf8' })
+    const migrated = run(
+      'migrate',
+      '--existing-files-only',
+      '--engine',
+      'oxlint',
+      '--formatter',
+      'prettier',
+      '--yes',
+      '--no-install',
+      '--no-baseline'
+    )
+
+    expect(migrated.status, migrated.stderr).toBe(0)
+    expect(migrated.stdout).not.toContain('does not edit')
+
+    const policy = readFileSync(join(root, 'pawl.config.ts'), 'utf8')
+
+    expect(policy).toContain("engine: 'oxlint'")
+    expect(policy).toContain("formatter: 'prettier'")
+    // What the migration carried over stays.
+    expect(policy).toContain("packs: ['unicorn/recommended']")
+    expect(policy).toContain("'eslint.config.before-pawl.js'")
+
+    // The policy names the choice now, so a second setup has nothing to say about it.
+    const again = run('init', '--yes', '--engine', 'oxlint', '--no-install', '--no-baseline')
+
+    expect(again.status, again.stderr).toBe(0)
+    expect(again.stdout).not.toContain('does not edit')
   })
 
   it('shows the plan and changes nothing on a dry run, through the command line', () => {
@@ -404,6 +454,38 @@ describe('migrating a project that lints through a shared config', { timeout: 60
     expect(init.install).toContain('eslint-plugin-unicorn@77.0.1')
     expect(init.install).toContain('vue-eslint-parser@10')
   })
+
+  it('installs the plugins last under npm, so one that refuses the install leaves pawl installed', async () => {
+    const init = await planInit({ root: shared(), packs: ['unicorn/recommended'], migrated: true })
+    const commands = init.install?.split(' && ') ?? []
+
+    expect(commands.at(-1)).toContain('eslint-plugin-unicorn')
+    expect(commands.slice(0, -1).join(' ')).toContain('@santi020k/pawl')
+    expect(commands.slice(0, -1).join(' ')).not.toContain('eslint-plugin-unicorn')
+  })
+
+  it("leaves a plugin version the project's TypeScript is too old for, though the shared config has it", async () => {
+    const plugin = 'node_modules/eslint-config-acme/node_modules/@vitest/eslint-plugin/package.json'
+    const root = shared()
+
+    write(root, { [plugin]: { ...manifest('@vitest/eslint-plugin'), version: '1.6.28' } })
+    expect((await planInit({ root, packs: ['vitest'], migrated: true })).install).toContain('@1.6.28')
+
+    write(root, { 'node_modules/typescript/package.json': { ...manifest('typescript'), version: '5.9.3' } })
+    expect((await planInit({ root, packs: ['vitest'], migrated: true })).install).toContain('@1.6.27')
+  })
+
+  it('asks for a newer version of a plugin the shared config brings too old, which npm would keep', async () => {
+    const root = shared()
+    const plugin = 'node_modules/eslint-config-acme/node_modules/eslint-plugin-unicorn/package.json'
+
+    write(root, { [plugin]: { ...manifest('eslint-plugin-unicorn'), version: '40.0.0' } })
+
+    const init = await planInit({ root, packs: ['unicorn/recommended'], migrated: true })
+
+    expect(init.install).toContain('eslint-plugin-unicorn@77')
+    expect(init.install).not.toContain('eslint-plugin-unicorn@77.')
+  })
 })
 
 describe('the ignores a migration keeps', { timeout: 60_000 }, () => {
@@ -449,7 +531,7 @@ describe('the ignores a migration keeps', { timeout: 60_000 }, () => {
 
     const plan = await planMigrate({ root })
 
-    expect(plan.policy.ignore).toEqual(['generated', 'apps/web/public/archive'])
+    expect(plan.policy.ignore).toEqual(['generated', 'apps/web/public/archive', 'eslint.config.before-pawl.ts'])
     expect(plan.notes.join('\n')).not.toContain('Could not read the ignore patterns')
   })
 })
@@ -472,7 +554,8 @@ describe('migrating onto a company policy', { timeout: 60_000 }, () => {
     // The policy already says these.
     expect(plan.policy.rules).not.toHaveProperty('no-console')
     expect(plan.policy.style).toEqual({ semicolons: true, lineWidth: 100 })
-    expect(plan.policy).not.toHaveProperty('ignore')
+    // The policy it extends skips the folder already, which leaves the backup.
+    expect(plan.policy.ignore).toEqual(['eslint.config.before-pawl.js'])
     // Looser than the policy, so the policy's level stays, and the report says so.
     expect(plan.policy.rules).not.toHaveProperty('no-var')
     expect(plan.policyKept).toContainEqual({ rule: 'no-var', standard: 'error', kept: 'off' })

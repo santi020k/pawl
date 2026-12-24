@@ -1,9 +1,41 @@
 ---
 
 title: Coming from ESLint
-description: "Move an existing ESLint flat config to pawl, keeping rule differences and supported file scopes."
+description: "Move to pawl from eslint-config-basic, eslint-config-santi020k or any other ESLint flat config, and keep the rules and file scopes you set."
 head: [{ tag: title, content: "Migrate an ESLint config to pawl | pawl" }]
 ---
+
+Which config does your project use?
+
+- [`@santi020k/eslint-config-basic`](#from-eslint-config-basic)
+- [`@santi020k/eslint-config-santi020k`](#from-eslint-config-santi020k)
+- [Any other flat config](#from-any-other-flat-config), or [a legacy `.eslintrc`](#convert-a-legacy-config)
+
+## From eslint-config-basic
+
+Pawl replaces `@santi020k/eslint-config-basic` and the packages that extend it, such as `@santi020k/eslint-config-react`. If your `eslint.config.js` holds little more than their options, remove them all and start from the pawl standard:
+
+```sh
+npm uninstall eslint @santi020k/eslint-config-basic
+rm eslint.config.js
+npx @santi020k/pawl init
+```
+
+To keep rules of your own, run `migrate` before you remove anything. Pawl 1.1.0 has [known problems](#known-problems-in-pawl-110) there; later versions don't. The [full guide](/guide/from-eslint-config/#from-eslint-config-basic) has both routes step by step, and maps the options, the `basic-eslint` commands and the rules.
+
+## From eslint-config-santi020k
+
+Pawl replaces `@santi020k/eslint-config-santi020k` too, and the two routes are the same. To start from the standard:
+
+```sh
+npm uninstall eslint @santi020k/eslint-config-santi020k
+rm eslint.config.js
+npx @santi020k/pawl init
+```
+
+To keep rules of your own on pawl 1.1.0, read its [known problems](#known-problems-in-pawl-110) first: this config runs into most of them. The [full guide](/guide/from-eslint-config/#from-eslint-config-santi020k) has the steps, and what each `ConfigOption`, `OptionalOption` and `SettingOption` becomes.
+
+## From any other flat config
 
 ```sh
 npx @santi020k/pawl migrate
@@ -114,7 +146,23 @@ Then it runs `init`, which installs the tools and records the baseline.
 
 When your config comes from a shared config package, the plugins are often that package's dependencies and not your project's. `migrate` looks for them there too, so a plugin rule at the level its pack sets is not written down.
 
-The setup step adds the plugins required by the migrated rules and packs to your project’s dependencies, including plugins that npm made available through the old shared config. For packs, migration reuses the plugin version it compared when that version is supported. For Vue, setup also declares the parser so component checks keep working when the old package is removed. After migration, remove the old package, reinstall from the lockfile and run `pawl check --ci`.
+The setup step adds the plugins required by the migrated rules and packs to your project’s dependencies, including plugins that npm made available through the old shared config. For packs, migration reuses the plugin version it compared when that version is supported. For Vue, setup also declares the parser so component checks keep working when the old package is removed. A plugin that is older than pawl works with, as an old shared config can bring, is installed at the oldest major version that works. After migration, remove the old package, reinstall from the lockfile and run `pawl check --ci`. The backup, `eslint.config.before-pawl.js`, still imports the old package, so the policy lists it under `ignore`. Delete both when you no longer need them.
+
+## Known problems in pawl 1.1.0
+
+Later versions fix all of these, and the workarounds do no harm there. `npx @santi020k/pawl --version` prints the version you'd run.
+
+- **npm stops with `ERESOLVE` over `@vitest/eslint-plugin`, and pawl isn't installed.** This happens in projects on TypeScript 5, because version 1.6.28 of the plugin needs TypeScript 6. Install the last version for TypeScript 5 before you migrate, and pawl keeps it:
+
+  ```sh
+  npm install -D @vitest/eslint-plugin@1.6.27 eslint-plugin-n@18
+  ```
+
+- **npm keeps an old `eslint-plugin-n`**, such as 16, that the shared config brought. Pawl needs 18. Install it first as above, or run `npx --no pawl upgrade` after the migration.
+- **`pawl check` exits with code 2 over a rule the old config turns off** and its plugin no longer has, such as `@typescript-eslint/indent`. Delete every line with that rule from `pawl.config.ts`, then run `npx --no pawl fix` and `npx --no pawl baseline`. In every version, a rule that is on and doesn't exist is still an error.
+- **`pawl check` reports `eslint.config.before-pawl.js`** once the old package is gone. Delete the file. It's only a backup: neither ESLint nor pawl loads it as a config.
+- **npm stops with `ERESOLVE` over `@eslint/js`** when you run `init --engine eslint` in a project on ESLint 9. Run `npm install -D @eslint/js@9` first.
+- **`pawl check` runs Biome after `migrate --engine eslint`** or `--engine oxlint`, and reports `biome.json` as out of date. Add `engine: 'eslint'`, or the engine you chose, to `pawl.config.ts`. Do the same with `formatter` if you passed `--formatter`. Then run `npx --no pawl sync` and `npx --no pawl baseline`.
 
 ## Ignores
 

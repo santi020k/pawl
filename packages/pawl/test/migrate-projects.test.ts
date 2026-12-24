@@ -132,7 +132,7 @@ describe('migration from workspace projects', { timeout: 60_000 }, () => {
     const { before, after, migration } = await migrate(root)
     const ignore = migration.policy.ignore ?? []
 
-    expect(ignore).toEqual(['apps/web/generated/**/*', '!apps/web/generated/keep.js'])
+    expect(ignore).toEqual(['apps/web/generated/**/*', '!apps/web/generated/keep.js', 'eslint.config.before-pawl.js'])
 
     const skipped = makeIgnore(ignore)
 
@@ -182,7 +182,13 @@ describe('migration from workspace projects', { timeout: 60_000 }, () => {
 
     // `vendor/**`, `out/` and `lib/**/*` skip those folders and `lib/deep` itself, so ESLint takes
     // back only `lib/own.js`, and the policy keeps only that re-inclusion.
-    expect(migration.policy.ignore).toEqual(['vendor/**', 'lib/**/*', '!lib/own.js', 'out/**'])
+    expect(migration.policy.ignore).toEqual([
+      'vendor/**',
+      'lib/**/*',
+      '!lib/own.js',
+      'out/**',
+      'eslint.config.before-pawl.js'
+    ])
     expect(migration.notes.join('\n')).not.toContain('re-inclusion')
 
     for (const file of [
@@ -205,7 +211,7 @@ describe('migration from workspace projects', { timeout: 60_000 }, () => {
 `)
     const migration = await planMigrate({ root })
 
-    expect(migration.policy.ignore).toEqual(['generated/**/*', '!**/keep.js'])
+    expect(migration.policy.ignore).toEqual(['generated/**/*', '!**/keep.js', 'eslint.config.before-pawl.js'])
     expect(migration.notes.join('\n')).toContain('1 ignore re-inclusion whose folders are a glob (!**/keep.js)')
   })
 

@@ -80,10 +80,9 @@ export const runMigrate = async (root: string, flags: Flags): Promise<number> =>
   const packs = [...new Set([...packList(flags.packs), ...plan.packs])].join(',')
 
   // So does the policy package the new policy extends, when the project does not list it yet.
-  return runInit(
-    root,
-    packs.length > 0 ? { ...flags, packs } : flags,
+  return runInit(root, packs.length > 0 ? { ...flags, packs } : flags, {
     policy,
-    plan.policyPackage ? [plan.policyPackage] : []
-  )
+    written: plan.policy,
+    packages: plan.policyPackage ? [plan.policyPackage] : []
+  })
 }

@@ -96,9 +96,65 @@ hooks:
         args: [diff, --check, HEAD, --]
   pre-push:
     steps:
+      - name: Check the tool stack
+        command: quality
+        args: [stack, check]
+      - name: Verify the frozen lockfile
+        command: pnpm
+        args: [install, --lockfile-only, --frozen-lockfile, --ignore-scripts]
+      - name: Verify release metadata
+        command: sh
+        args:
+          - -ec
+          - |
+            branch=$(git branch --show-current)
+            case "$branch" in
+              release/*) node scripts/release.ts check "$branch" && quality release check ;;
+              main|"") ;;
+              *) node scripts/release.ts guard origin/main ;;
+            esac
+      - name: Lint workflows
+        command: quality
+        args: [check, --only, actionlint, --require-checks]
+      - name: Test the native language tools on macOS
+        command: sh
+        args:
+          - -ec
+          - |
+            if [ "$(uname -s)" = Darwin ]; then
+              if [ -z "${DEVELOPER_DIR:-}" ] && [ -d /Applications/Xcode.app/Contents/Developer ]; then
+                export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+              fi
+              sh scripts/check-language-tools.sh
+              pnpm --filter @santi020k/pawl exec vitest run test/languages.test.ts
+            fi
+        covers:
+          - sh scripts/check-language-tools.sh
+          - pnpm --filter @santi020k/pawl exec vitest run test/languages.test.ts
       - name: Run the full gate
         command: pnpm
         args: [run, pre-push]
+      - name: Prepare Chromium for accessibility checks
+        command: pnpm
+        working_directory: apps/docs
+        args: [exec, playwright-core, install, chromium, --only-shell]
+        env: { PLAYWRIGHT_SKIP_BROWSER_GC: "1" }
+      - name: Check accessibility on the built docs
+        command: pnpm
+        working_directory: apps/docs
+        args: [run, test:a11y]
+      - name: Install and exercise the packed package
+        command: pnpm
+        args: [run, check:packed-install]
+      - name: Test plugin compatibility at minimum and latest versions
+        command: sh
+        args:
+          - -ec
+          - |
+            work=$(mktemp -d)
+            trap 'rm -rf "$work"' EXIT
+            TMPDIR="$work" node scripts/check-pack-plugins.ts floor
+            TMPDIR="$work" node scripts/check-pack-plugins.ts latest
 # A release is prepared by hand on a release/v<version> branch with `quality release version`, and
 # merged into main through a pull request. .github/workflows/release.yml then runs
 # `quality release publish`, which publishes the versions npm does not have yet, waits until npm

@@ -37,7 +37,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up pnpm workspace
-        uses: santi020k/quality/actions/setup-pnpm@3705db634bd082c1b08a7ab688730a638ff918d5 # v4.5.0
+        uses: santi020k/quality/actions/setup-pnpm@92057e0741feb659d2e6b7fc7adea1a91fbea2fb # v4.5.1
         with:
           cache-save: default-branch
           node-version: ${{ matrix.node }}
@@ -46,7 +46,7 @@ jobs:
 
       - name: Set up Quality
         if: matrix.node == 22
-        uses: santi020k/quality/actions/setup-quality@3705db634bd082c1b08a7ab688730a638ff918d5 # v4.5.0
+        uses: santi020k/quality/actions/setup-quality@92057e0741feb659d2e6b7fc7adea1a91fbea2fb # v4.5.1
 
       # Versions, changelogs and the branch name must agree before a release merges.
       - name: Check the release branch
@@ -122,7 +122,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up pnpm workspace
-        uses: santi020k/quality/actions/setup-pnpm@3705db634bd082c1b08a7ab688730a638ff918d5 # v4.5.0
+        uses: santi020k/quality/actions/setup-pnpm@92057e0741feb659d2e6b7fc7adea1a91fbea2fb # v4.5.1
         with:
           cache-save: default-branch
           node-version: 22
@@ -135,13 +135,7 @@ jobs:
 
       # A tool that is missing would skip its tests, and the job would pass having checked nothing.
       - name: Check that every tool is installed
-        run: |
-          swiftlint version
-          swiftformat --version
-          swift format --version
-          ktlint --version
-          cargo clippy --version
-          cargo fmt --version
+        run: sh scripts/check-language-tools.sh
 
       - name: Test against the real tools
         run: pnpm --filter @santi020k/pawl exec vitest run test/languages.test.ts

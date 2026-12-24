@@ -1,7 +1,7 @@
 ---
 
 title: Editors
-description: "Pawl in your editor: VS Code tasks that put findings in the Problems panel, Zed tasks, format on save, and --format editor lines for Vim, Emacs and any problem matcher."
+description: "Show pawl findings in VS Code and Zed, format on save, and use --format editor to connect Vim, Emacs or a custom problem matcher."
 head: [{ tag: title, content: "Editors: pawl in VS Code, Zed, Vim and Emacs | pawl" }]
 ---
 

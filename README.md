@@ -1,10 +1,28 @@
-# <img src="apps/docs/public/icon-192.png" width="36" height="36" align="middle" alt=""> Pawl
+<p align="center">
+  <a href="https://pawl.santi020k.com/">
+    <img src="apps/docs/public/favicon.svg" alt="Pawl ratchet wheel" width="96">
+  </a>
+</p>
 
-[![npm version](https://img.shields.io/npm/v/@santi020k/pawl?label=npm&color=bcf34f&labelColor=14231d)](https://www.npmjs.com/package/@santi020k/pawl) [![CI on main](https://github.com/santi020k/pawl/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/santi020k/pawl/actions/workflows/ci.yml) [![MIT license](https://img.shields.io/badge/license-MIT-bcf34f?labelColor=14231d)](LICENSE)
+<h1 align="center">Pawl</h1>
 
-**Catch new lint errors and weaker tests without fixing the entire backlog first.** Pawl runs your JavaScript and TypeScript linter and formatter, then checks the results against a baseline. It also flags shortcuts a coding agent might take, like skipping a failing test or silencing the linter.
+<p align="center"><strong>Catch new lint errors and weaker tests without fixing the entire backlog first.</strong></p>
 
-[Website](https://pawl.santi020k.com/) · [Getting started](https://pawl.santi020k.com/guide/getting-started/) · [CLI](https://pawl.santi020k.com/reference/cli/) · [Rules](https://pawl.santi020k.com/reference/rules/) · [Changelog](https://pawl.santi020k.com/changelog/)
+<p align="center">
+  <a href="https://www.npmjs.com/package/@santi020k/pawl"><img src="https://img.shields.io/npm/v/@santi020k/pawl?label=npm&amp;color=bcf34f&amp;labelColor=14231d" alt="npm version"></a>
+  <a href="https://github.com/santi020k/pawl/actions/workflows/ci.yml"><img src="https://github.com/santi020k/pawl/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI on main"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-bcf34f?labelColor=14231d" alt="MIT license"></a>
+</p>
+
+<p align="center">
+  <a href="https://pawl.santi020k.com/">Website</a> ·
+  <a href="https://pawl.santi020k.com/guide/getting-started/">Getting started</a> ·
+  <a href="https://pawl.santi020k.com/reference/cli/">CLI</a> ·
+  <a href="https://pawl.santi020k.com/reference/rules/">Rules</a> ·
+  <a href="https://pawl.santi020k.com/changelog/">Changelog</a>
+</p>
+
+Pawl runs your JavaScript and TypeScript linter and formatter, then checks the results against a baseline. It also flags shortcuts a coding agent might take, like skipping a failing test or silencing the linter.
 
 ## Quick start
 
@@ -18,7 +36,13 @@ npx --no pawl check
 In a terminal, `init` detects your stack and shows a plan before writing. Biome handles linting and formatting by default. You can also lint with Oxlint or ESLint and format with Prettier. Review and commit the generated config, dependency changes and `.pawl/baseline.json` together.
 
 - **Preview the changes** with `npx @santi020k/pawl init --dry-run`.
-- **Keep your current tools** with `npx @santi020k/pawl init --mode keep`. To convert an ESLint flat config into a Pawl policy, follow the [migration guide](https://pawl.santi020k.com/guide/migrate/).
+- **Keep your current tools** with `npx @santi020k/pawl init --mode keep`.
+
+## Coming from an ESLint config
+
+Pawl replaces [`@santi020k/eslint-config-basic`](https://pawl.santi020k.com/guide/from-eslint-config/#from-eslint-config-basic) and [`@santi020k/eslint-config-santi020k`](https://pawl.santi020k.com/guide/from-eslint-config/#from-eslint-config-santi020k). The [guide for both](https://pawl.santi020k.com/guide/from-eslint-config/) covers what to remove, what to install, how options, rules and commands map, and what has no equivalent.
+
+For any other ESLint flat config, `npx @santi020k/pawl migrate` writes a Pawl policy that keeps your rules. See [Coming from ESLint](https://pawl.santi020k.com/guide/migrate/).
 
 ## What fails a check?
 

@@ -2,7 +2,7 @@
 
 This snapshot records which checks projects could carry over from `@santi020k/eslint-config-basic` 3.6. The comparison began on November 18, 2026 with Biome 2.6.8 and ESLint 10. The counts below reflect the catalog at the time this comparison moved out of the [README](../README.md).
 
-For a new migration, start with the [migration guide](https://pawl.santi020k.com/guide/migrate/). The [rule catalog](https://pawl.santi020k.com/reference/rules/) and [pack guide](https://pawl.santi020k.com/guide/packs/) describe current coverage.
+For a new migration, start with [Coming from our older ESLint configs](https://pawl.santi020k.com/guide/from-eslint-config/). The [rule catalog](https://pawl.santi020k.com/reference/rules/) and [pack guide](https://pawl.santi020k.com/guide/packs/) describe current coverage.
 
 Pawl carries over the rules and levels without depending on the old config. It compiles the standard for Biome, Oxlint or ESLint. Optional packs use ESLint plugins for additional checks. A rule domain is Biome's group of rules for a technology. In the tables, “Biome's rules” means the recommended rules in that domain.
 

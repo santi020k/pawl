@@ -75,6 +75,7 @@ words = [
     "xdigit",
     "xtest",
     "ZWSP",
+    "domutils",
 ]
 
 [files]

@@ -1,7 +1,7 @@
 ---
 
 title: CI and hooks
-description: "Run pawl in CI and before each commit: --ci fails on new findings and on config drift, findings show on the pull request and in code scanning, and init can write a GitHub Actions workflow and a pre-commit hook."
+description: "Run pawl before each commit and in GitHub Actions. Fail CI on new findings or config drift and show findings on pull requests and in code scanning."
 head: [{ tag: title, content: "CI and hooks: GitHub Actions and pre-commit | pawl" }]
 ---
 

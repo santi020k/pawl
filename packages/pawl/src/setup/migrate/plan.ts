@@ -393,6 +393,10 @@ const compareOptions = async (
   return { options, biomeOptions: biomeOptions.sort(), notEnforced }
 }
 
+/** What the old config is renamed to. A legacy config is not read by a flat-config ESLint, so it can stay where it is. */
+const backupOf = (source: Source, keepConfig: boolean): string | undefined =>
+  keepConfig || source.legacy ? undefined : `eslint.config.before-pawl${extname(source.name)}`
+
 /** The ESLint config pawl writes in place of the old one, keeping a backup, or a note when it keeps the old one. */
 const planEslintFile = (
   root: string,
@@ -403,8 +407,7 @@ const planEslintFile = (
 ): { actions: SetupAction[]; backup: string | undefined } => {
   const { name: sourceName, path: sourcePath, legacy: legacyName } = source
   const extension = extname(sourceName)
-  // A legacy config is not read by a flat-config ESLint, so it can stay where it is.
-  const backup = keepConfig || legacyName ? undefined : `eslint.config.before-pawl${extension}`
+  const backup = backupOf(source, keepConfig)
   const target = legacyName ? 'eslint.config.js' : `eslint.config${NEW_EXTENSION[extension] ?? extension}`
   const actions: SetupAction[] = []
 
@@ -570,11 +573,14 @@ export const planMigrate = async ({
   /** The policy it extends does not skip this already. */
   const fresh = (pattern: string): boolean => !basePolicy.ignore.includes(pattern)
   const ignore = read && policyIgnores(root, read.filter(fresh), notes).filter(fresh)
+  // The backup imports packages the project goes on to remove, so checking it would only fail.
+  const backup = backupOf(source, keepConfig)
+  const skipped = [...(ignore ?? []), ...(backup ? [backup] : [])]
   const policy: PolicyInput = {
     ...base,
     ...(namedPacks.length > 0 ? { packs: namedPacks } : {}),
     ...(Object.keys(style).length > 0 ? { style } : {}),
-    ...(ignore && ignore.length > 0 ? { ignore } : {}),
+    ...(skipped.length > 0 ? { ignore: skipped } : {}),
     ...(changed.length > 0
       ? { rules: Object.fromEntries(Object.entries(rules).sort(([a], [b]) => a.localeCompare(b))) }
       : {})

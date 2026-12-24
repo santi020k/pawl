@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { getPack, onlyWhenNamed, suggestedPacks } from '../catalog/packs.ts'
+import { getPack, onlyWhenNamed, PACKS, suggestedPacks } from '../catalog/packs.ts'
 import { BASELINE_FILE } from '../check/baseline.ts'
 import { check } from '../check/check.ts'
 import { BLOCKING } from '../check/result.ts'
@@ -17,7 +17,14 @@ import { writeText } from '../utils/fs.ts'
 import { plural } from '../utils/text.ts'
 import { PACKAGE_NAME } from '../version.ts'
 import { planEngineConfigs } from './engine-configs.ts'
-import { installCommand, listed, migratedPackVersions, missingPlugins, packPackages } from './install.ts'
+import {
+  installCommand,
+  listed,
+  migratedPackVersions,
+  missingPlugins,
+  outdatedPackLines,
+  packPackages
+} from './install.ts'
 import { planAgents, planEditor, planHook, planScripts, planTurboTasks, planWorkflow } from './integrations.ts'
 import { sharedConfigRoots } from './migrate/read.ts'
 import {
@@ -67,6 +74,8 @@ export interface InitOptions {
   install?: boolean
   /** `pawl migrate` has just carried the old ESLint config into the policy. */
   migrated?: boolean
+  /** The content of the policy file that migration wrote. What the plan pins is added to it. */
+  written?: PolicyInput
 }
 
 export interface InitPlan extends SetupPlan {
@@ -113,7 +122,13 @@ const chooseTools = (options: InitOptions, detection: Detection, policy: Policy)
 }
 
 /** What the policy file must say for the choice to stick: only what pawl would not work out by itself. */
-const pinnedChoice = (root: string, choice: Choice, detection: Detection, packs: readonly string[]): PolicyInput => {
+const pinnedChoice = (
+  root: string,
+  choice: Choice,
+  detection: Detection,
+  policy: Policy,
+  packs: readonly string[]
+): PolicyInput => {
   const pinned: PolicyInput = {}
 
   if (choice.linter !== 'biome') pinned.engine = choice.linter
@@ -121,6 +136,10 @@ const pinnedChoice = (root: string, choice: Choice, detection: Detection, packs:
 
   if (choice.formatter === 'prettier') pinned.formatter = 'prettier'
   else if (choice.linter !== 'biome' && detection.tools.prettier) pinned.formatter = 'biome'
+
+  // The policy says so already, itself or through the one it extends.
+  if (pinned.engine === policy.engine) delete pinned.engine
+  if (pinned.formatter === policy.formatter) delete pinned.formatter
 
   if (packs.length > 0) pinned.packs = [...packs]
 
@@ -277,7 +296,7 @@ export const planInit = async (options: InitOptions, migratedPolicy?: Policy): P
   const choice = chooseTools(options, detection, loaded)
   const { linter, formatter } = choice
   const named = requested.filter(name => onlyWhenNamed(name) && !loaded.packs.includes(name))
-  const pinned = pinnedChoice(root, choice, detection, named.length > 0 ? [...loaded.packs, ...named] : [])
+  const pinned = pinnedChoice(root, choice, detection, loaded, named.length > 0 ? [...loaded.packs, ...named] : [])
   const policy: Policy = {
     ...loaded,
     ...(pinned.engine ? { engine: pinned.engine } : {}),
@@ -292,7 +311,7 @@ export const planInit = async (options: InitOptions, migratedPolicy?: Policy): P
   else notes.push('No baseline will be recorded. Existing findings remain visible to "pawl check".')
 
   const actions: (SetupAction | undefined)[] = [
-    planPolicyFile(root, pinned, notes),
+    planPolicyFile(root, pinned, notes, options.written),
     ...planEngineConfigs(root, policy, detection, choice, notes, {
       updatePrettier: false,
       adding: choice.typeAware ? [TYPE_AWARE_PACKAGE] : []
@@ -319,8 +338,18 @@ export const planInit = async (options: InitOptions, migratedPolicy?: Policy): P
     choice.eslint && existsSync(join(root, 'package.json')) ? await missingPlugins(root, policy, options.migrated) : []
   ).filter(name => !needed.includes(name) && !present.has(name))
   const packages = withToolkit([...needed, ...plugins], options.migrated === true)
-  const versions = options.migrated ? migratedPackVersions(packages, [root, ...sharedConfigRoots(root)]) : {}
-  const installSpec = (name: string): string => (versions[name] ? `${name}@${versions[name]}` : name)
+  const pluginRoots = options.migrated ? [root, ...sharedConfigRoots(root)] : []
+  const versions = migratedPackVersions(packages, pluginRoots)
+  const lines = outdatedPackLines(packages, pluginRoots)
+  const installSpec = (name: string): string => {
+    const version = versions[name] ?? lines[name]
+
+    return version ? `${name}@${version}` : name
+  }
+  // The plugins, or the toolkit in their place, go last: under npm a plugin's peer range can refuse
+  // the install. A migration brings more of them, those of its packs, that the project never listed.
+  const goesLast = (name: string): boolean =>
+    !needed.includes(name) || (options.migrated === true && PACKS.some(pack => pack.plugin === name))
   const suggestion = packSuggestions(detection, policy, requested, present)
   // A policy pinned to Biome only runs no ESLint, whatever config init writes for it.
   const idle = policy.engine === 'biome' ? idlePacksIssue(policy, { eslint: false }) : undefined
@@ -359,9 +388,8 @@ export const planInit = async (options: InitOptions, migratedPolicy?: Policy): P
       install && packages.length > 0
         ? installCommand(
             detection,
-            packages.filter(name => needed.includes(name)).map(installSpec),
-            // The plugins, or the toolkit in their place, go last: under npm a plugin's peer range can refuse the install.
-            packages.filter(name => !needed.includes(name)).map(installSpec)
+            packages.filter(name => !goesLast(name)).map(installSpec),
+            packages.filter(goesLast).map(installSpec)
           )
         : undefined,
     packages,

@@ -1,6 +1,6 @@
 ---
 title: Install
-description: "Install pawl with npm, pnpm, yarn or Bun. It needs Node 22.18 or later and has no dependencies: Biome, Oxlint, ESLint and Prettier are optional peers, and @santi020k/pawl-eslint brings the ESLint plugins in one install."
+description: "Install pawl with npm, pnpm, yarn or Bun on Node.js 22.18 or later. Choose Biome, Oxlint, ESLint or Prettier and add the ESLint toolkit if needed."
 head: [{ tag: title, content: "Install pawl with npm, pnpm, yarn or Bun | pawl" }]
 ---
 
@@ -55,7 +55,7 @@ At the root of a workspace, pnpm and Yarn 1 refuse to add a package unless a fla
 npm writes `^` before a version it is given, so it would not keep Biome's exact version exact in `package.json`. Under npm, `init` installs Biome first, with `--save-exact`, in a command of its own, then the rest:
 
 ```sh
-npm install -D --save-exact @biomejs/biome@2.6.11 && npm install -D @santi020k/pawl
+npm install -D --save-exact @biomejs/biome@2.6.12 && npm install -D @santi020k/pawl
 ```
 
 pnpm, Yarn and Bun keep an exact version exact, so one command installs everything.
@@ -68,7 +68,7 @@ Pawl has no dependencies. Every engine and formatter is an optional peer: your p
 
 | Package          | What it is for                                     | Peer range       |
 | ---------------- | -------------------------------------------------- | ---------------- |
-| `@biomejs/biome` | Lint and format. The default for both.             | `2.6.11`, exactly |
+| `@biomejs/biome` | Lint and format. The default for both.             | `2.6.12`, exactly |
 | `oxlint`         | Lint, with ESLint's rule names                     | `>=1.94.0`       |
 | `eslint`         | Lint, and the host for every [pack](/guide/packs/) | `>=9.35.0`       |
 | `prettier`       | Format                                             | `>=3.0.0`        |
@@ -120,7 +120,11 @@ Pawl looks for ESLint and each plugin in the project first, then in the toolkit,
 
 The plugins that are large or fit few projects are not in it, and a project that wants their packs installs them itself: `markdown`, `mdx`, `graphql`, `cspell`, `stencil`, `storybook`, `nest`, `swagger`, `jsx-a11y`, `compat`, `i18next`, `ai` and `astro-doctor`.
 
-`init` installs the toolkit in place of the plugins it brings, so a project gets one package instead of one per pack; ESLint, `@eslint/js` and `typescript-eslint` stay the project's own, for editors and scripts that look for them there. `pawl add <pack>` installs only the plugin of the pack, unless the project has the toolkit already. `pawl migrate` keeps the plugins the old config used, at their versions.
+`init` installs the toolkit in place of the plugins it brings, so a project gets one package instead of one per pack; ESLint, `@eslint/js` and `typescript-eslint` stay the project's own, for editors and scripts that look for them there. `@eslint/js` follows the major version of ESLint the project has. `pawl add <pack>` installs only the plugin of the pack, unless the project has the toolkit already. `pawl migrate` keeps the plugins the old config used, at their versions.
+
+Where the newest version of a plugin needs a newer TypeScript or ESLint than your project has, pawl installs the last version that works with yours: `@vitest/eslint-plugin` 1.6.27 on TypeScript 5, and `eslint-plugin-astro` 1.7.0 on ESLint 9. Both are exact versions in `package.json`; `npm install -D <plugin>@latest` moves them once you've upgraded.
+
+If your package manager reports `parse5` under `eslint-plugin-solid`, see [An audit reports parse5](/guide/troubleshooting/#an-audit-reports-parse5).
 
 ## Check the install
 

@@ -33,6 +33,14 @@ body {
   outline-offset: 2px;
 }
 
+/* Site's button to the top has no place of its own, and took a strip below the footer. */
+.ui-back-to-top {
+  position: fixed;
+  inset: auto 1rem 1rem auto;
+  z-index: 10;
+  box-shadow: var(--ui-shadow-lg);
+}
+
 /* A band of the page: vertical rhythm only. Container owns the gutters. */
 .band {
   padding-block: clamp(4rem, 9vw, 7.5rem);

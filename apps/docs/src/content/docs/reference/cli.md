@@ -1,7 +1,7 @@
 ---
 
 title: CLI
-description: "Every pawl command and option: init, check, fix, sync, upgrade, add, migrate, baseline, explain and doctor, with their flags, the output for people, coding agents and editors, and exit codes."
+description: "Look up every pawl command, flag and exit code. Learn how to read findings in the terminal and send them to coding agents or editors."
 head: [{ tag: title, content: "CLI reference: every pawl command and option | pawl" }]
 ---
 

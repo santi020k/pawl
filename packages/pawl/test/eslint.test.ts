@@ -157,6 +157,34 @@ describe('eslintPlan', () => {
     ])
   })
 
+  it('needs no plugin for a rule an override turns off, only for one it turns on', async () => {
+    const override = {
+      files: ['legacy/**'],
+      rules: { 'unicorn/gone': 'off', '@typescript-eslint/gone': 'off' }
+    } as const
+    const planWith = async (extra: Record<string, 'error'>) =>
+      eslintPlan({
+        root: withPlugins(),
+        policy: mergeLayers([
+          { source: 'repo', input: { overrides: [{ ...override, rules: { ...override.rules, ...extra } }] } }
+        ]),
+        biomeActive: true,
+        typescript: true
+      })
+    const quiet = await planWith({})
+
+    // eslint-plugin-unicorn is not installed, and typescript-eslint is without the rule.
+    expect(quiet.notEnforced).toEqual([])
+    expect(block(quiet.config, 'pawl/override/0')?.rules).toEqual(override.rules)
+
+    const loud = await planWith({ 'unicorn/wanted': 'error', '@typescript-eslint/wanted': 'error' })
+
+    expect(loud.notEnforced).toEqual([
+      { rule: 'unicorn/wanted', needs: 'eslint-plugin-unicorn', required: true },
+      { rule: '@typescript-eslint/wanted', needs: 'a version of typescript-eslint that has it', required: true }
+    ])
+  })
+
   it('leaves to Oxlint the rules Oxlint enforces and Biome does not', async () => {
     const plan = await eslintPlan({
       root: withPlugins(),

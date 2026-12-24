@@ -268,10 +268,33 @@ With Oxlint as the only linter, the guards' code patterns do not run; only their
 ### A tool version pawl does not work with
 
 ```txt
-Problem: @biomejs/biome 2.5.0 is not a version pawl works with (2.6.11). Install @biomejs/biome@2.6.11.
+Problem: @biomejs/biome 2.5.0 is not a version pawl works with (2.6.12). Install @biomejs/biome@2.6.12.
 ```
 
 Pawl reads Biome's JSON report, which Biome may change between releases, so it works with one exact Biome. For ESLint, Oxlint, Prettier and the pack plugins it declares a range. Run `pawl upgrade` to install the versions pawl takes and sync the config, or install the version the message names yourself.
+
+### An audit reports parse5
+
+`npm audit` and `pnpm audit` report [GHSA-wp8c-jm64-5g84](https://github.com/advisories/GHSA-wp8c-jm64-5g84) in projects that have [the ESLint toolkit](/guide/install/#the-eslint-toolkit) or `eslint-plugin-solid`. The plugin asks for `parse5` 7, and the fix is only in 8.1.1. Pawl passes the plugin nothing but your own source, so the risk is a slow lint run, not a hole in your app. Until the plugin takes `parse5` 8, tell your package manager to use it. Pawl's own tests run the plugin that way.
+
+With npm, in `package.json`. npm applies a new override only to a fresh install, so delete `node_modules` and `package-lock.json` before you run `npm install`:
+
+```json title="package.json"
+{
+  "overrides": {
+    "eslint-plugin-solid": {
+      "parse5": "^8.1.1"
+    }
+  }
+}
+```
+
+With pnpm, in `pnpm-workspace.yaml`, then `pnpm install`:
+
+```yaml title="pnpm-workspace.yaml"
+overrides:
+  "eslint-plugin-solid>parse5": ^8.1.1
+```
 
 ### A policy option pawl does not know
 

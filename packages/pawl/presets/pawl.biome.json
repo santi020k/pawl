@@ -59,7 +59,8 @@
       "!**/next-env.d.ts",
       "!**/worker-configuration.d.ts",
       "!**/cloudflare-env.d.ts",
-      "!**/CHANGELOG.md"
+      "!**/CHANGELOG.md",
+      "!**/eslint.config.before-pawl.*"
     ]
   },
   "formatter": {

@@ -13,7 +13,7 @@ import { toolkitDir } from '../project/toolkit.ts'
 import { doctor } from '../report/doctor.ts'
 import { readJson } from '../utils/json.ts'
 import { installedVersion, satisfies } from '../utils/semver.ts'
-import { type Destination, declarations, PLUGIN_PEERS, rangeFor, upgradeCommand } from './install.ts'
+import { type Destination, declarations, PLUGIN_PEERS, rangeFor, releaseLine, upgradeCommand } from './install.ts'
 
 /** One tool to move. */
 export interface ToolUpgrade {
@@ -39,19 +39,6 @@ export interface UpgradePlan {
 }
 
 const EXACT = /^\d+\.\d+\.\d+$/
-
-/** The release line of a version, as `^` reads it: its major, below 1.0.0 its minor, below 0.1.0 its patch. */
-const releaseLine = (version: string): string | undefined => {
-  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(version)
-
-  if (!match) return undefined
-
-  const [, major = '', minor = '', patch = ''] = match
-
-  if (major !== '0') return major
-
-  return minor === '0' ? `0.0.${patch}` : `0.${minor}`
-}
 
 /**
  * What to install for a tool out of range, and whether it leaves the tool's major version. A pin,

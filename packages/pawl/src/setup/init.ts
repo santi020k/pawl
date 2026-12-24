@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { getPack, onlyWhenNamed, suggestedPacks } from '../catalog/packs.ts'
+import { getPack, onlyWhenNamed, PACKS, suggestedPacks } from '../catalog/packs.ts'
 import { BASELINE_FILE } from '../check/baseline.ts'
 import { check } from '../check/check.ts'
 import { BLOCKING } from '../check/result.ts'
@@ -17,7 +17,14 @@ import { writeText } from '../utils/fs.ts'
 import { plural } from '../utils/text.ts'
 import { PACKAGE_NAME } from '../version.ts'
 import { planEngineConfigs } from './engine-configs.ts'
-import { installCommand, listed, migratedPackVersions, missingPlugins, packPackages } from './install.ts'
+import {
+  installCommand,
+  listed,
+  migratedPackVersions,
+  missingPlugins,
+  outdatedPackLines,
+  packPackages
+} from './install.ts'
 import { planAgents, planEditor, planHook, planScripts, planTurboTasks, planWorkflow } from './integrations.ts'
 import { sharedConfigRoots } from './migrate/read.ts'
 import {
@@ -319,8 +326,18 @@ export const planInit = async (options: InitOptions, migratedPolicy?: Policy): P
     choice.eslint && existsSync(join(root, 'package.json')) ? await missingPlugins(root, policy, options.migrated) : []
   ).filter(name => !needed.includes(name) && !present.has(name))
   const packages = withToolkit([...needed, ...plugins], options.migrated === true)
-  const versions = options.migrated ? migratedPackVersions(packages, [root, ...sharedConfigRoots(root)]) : {}
-  const installSpec = (name: string): string => (versions[name] ? `${name}@${versions[name]}` : name)
+  const pluginRoots = options.migrated ? [root, ...sharedConfigRoots(root)] : []
+  const versions = migratedPackVersions(packages, pluginRoots)
+  const lines = outdatedPackLines(packages, pluginRoots)
+  const installSpec = (name: string): string => {
+    const version = versions[name] ?? lines[name]
+
+    return version ? `${name}@${version}` : name
+  }
+  // The plugins, or the toolkit in their place, go last: under npm a plugin's peer range can refuse
+  // the install. A migration brings more of them, those of its packs, that the project never listed.
+  const goesLast = (name: string): boolean =>
+    !needed.includes(name) || (options.migrated === true && PACKS.some(pack => pack.plugin === name))
   const suggestion = packSuggestions(detection, policy, requested, present)
   // A policy pinned to Biome only runs no ESLint, whatever config init writes for it.
   const idle = policy.engine === 'biome' ? idlePacksIssue(policy, { eslint: false }) : undefined
@@ -359,9 +376,8 @@ export const planInit = async (options: InitOptions, migratedPolicy?: Policy): P
       install && packages.length > 0
         ? installCommand(
             detection,
-            packages.filter(name => needed.includes(name)).map(installSpec),
-            // The plugins, or the toolkit in their place, go last: under npm a plugin's peer range can refuse the install.
-            packages.filter(name => !needed.includes(name)).map(installSpec)
+            packages.filter(name => !goesLast(name)).map(installSpec),
+            packages.filter(goesLast).map(installSpec)
           )
         : undefined,
     packages,

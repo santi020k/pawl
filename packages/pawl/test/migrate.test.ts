@@ -404,6 +404,27 @@ describe('migrating a project that lints through a shared config', { timeout: 60
     expect(init.install).toContain('eslint-plugin-unicorn@77.0.1')
     expect(init.install).toContain('vue-eslint-parser@10')
   })
+
+  it('installs the plugins last under npm, so one that refuses the install leaves pawl installed', async () => {
+    const init = await planInit({ root: shared(), packs: ['unicorn/recommended'], migrated: true })
+    const commands = init.install?.split(' && ') ?? []
+
+    expect(commands.at(-1)).toContain('eslint-plugin-unicorn')
+    expect(commands.slice(0, -1).join(' ')).toContain('@santi020k/pawl')
+    expect(commands.slice(0, -1).join(' ')).not.toContain('eslint-plugin-unicorn')
+  })
+
+  it('asks for a newer version of a plugin the shared config brings too old, which npm would keep', async () => {
+    const root = shared()
+    const plugin = 'node_modules/eslint-config-acme/node_modules/eslint-plugin-unicorn/package.json'
+
+    write(root, { [plugin]: { ...manifest('eslint-plugin-unicorn'), version: '40.0.0' } })
+
+    const init = await planInit({ root, packs: ['unicorn/recommended'], migrated: true })
+
+    expect(init.install).toContain('eslint-plugin-unicorn@77')
+    expect(init.install).not.toContain('eslint-plugin-unicorn@77.')
+  })
 })
 
 describe('the ignores a migration keeps', { timeout: 60_000 }, () => {

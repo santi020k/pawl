@@ -228,6 +228,19 @@ describe('a real project, with the real Biome', { timeout: 60_000 }, () => {
     })
   })
 
+  it('takes @eslint/js of the ESLint 9 a project keeps, since version 10 has ESLint 10 as its peer', async () => {
+    const root = project({
+      'package.json': { name: 'fixture', private: true, type: 'module', devDependencies: { eslint: '^9.39.0' } },
+      'node_modules/eslint/package.json': { name: 'eslint', version: '9.39.5' }
+    })
+
+    expect((await planInit({ root, engine: 'eslint', editor: false })).install).toContain(' @eslint/js@9')
+
+    applyPlan(await planInit({ root, engine: 'eslint', editor: false, install: false }))
+
+    expect(json(root, 'package.json')).toMatchObject({ devDependencies: { eslint: '^9.39.0', '@eslint/js': '^9.0.0' } })
+  })
+
   it('keeps the linter and formatter the policy names when init runs again', async () => {
     const root = project({ 'package.json': { name: 'fixture', private: true }, '.husky/pre-commit': 'pnpm test\n' })
 

@@ -38,8 +38,22 @@ const TOOL_RANGES: Record<string, string> = {
   prettier: '^3.0.0'
 }
 
+/**
+ * The major version of ESLint a project keeps, when it is older than the one pawl installs. `@eslint/js`
+ * has to be of the same one: version 10 takes only ESLint 10 as its peer, and npm refuses the install.
+ */
+const olderEslint = (root: string | undefined): string | undefined => {
+  const major = root === undefined ? undefined : /^(\d+)\./.exec(installedVersion(root, 'eslint') ?? '')?.[1]
+
+  return major !== undefined && Number(major) < 10 ? major : undefined
+}
+
 /** The range to write for a package: the one pawl works with, else the version the project has installed. */
 export const rangeFor = (name: string, root?: string): string => {
+  const older = name === '@eslint/js' ? olderEslint(root) : undefined
+
+  if (older) return `^${older}.0.0`
+
   const known = TOOL_RANGES[name]
 
   if (known) return known
@@ -99,6 +113,19 @@ const workspaceRootFlag = (detection: Detection, manager: PackageManager): strin
   if (manager === 'pnpm') return ' -w'
 
   return manager === 'yarn' && yarnClassic(detection.root) ? ' -W' : ''
+}
+
+/** The release line of a version, as `^` reads it: its major, below 1.0.0 its minor, below 0.1.0 its patch. */
+export const releaseLine = (version: string): string | undefined => {
+  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(version)
+
+  if (!match) return undefined
+
+  const [, major = '', minor = '', patch = ''] = match
+
+  if (major !== '0') return major
+
+  return minor === '0' ? `0.0.${patch}` : `0.${minor}`
 }
 
 const EXACT_SPEC = /^@?[^@]+@\d+\.\d+\.\d+$/
@@ -241,7 +268,11 @@ export const installCommand = (
     if (name === '@biomejs/biome' || name === 'vue-eslint-parser') return `${name}@${TOOL_RANGES[name]}`
 
     // A package the workspace catalog names keeps the catalog's version, as the rest of the repo does.
-    return catalog.has(name) ? `${name}@catalog:` : name
+    if (catalog.has(name)) return `${name}@catalog:`
+
+    const older = name === '@eslint/js' ? olderEslint(detection.root) : undefined
+
+    return older ? `${name}@${older}` : name
   })
 
   if (manager !== 'npm' || after.length === 0 || specs.length === 0)
@@ -299,6 +330,24 @@ export const migratedPackVersions = (names: readonly string[], roots: readonly s
     }
   }
   return versions
+}
+
+/**
+ * The pack plugins installed at a version pawl does not work with, as an old shared config brings
+ * them, each with the oldest release line that works. For a bare name npm keeps the copy it finds.
+ */
+export const outdatedPackLines = (names: readonly string[], roots: readonly string[]): Record<string, string> => {
+  const lines: Record<string, string> = {}
+
+  for (const name of names) {
+    const pack = PACKS.find(candidate => candidate.plugin === name)
+    const installed = pack && roots.map(root => installedVersion(root, name)).find(version => version !== undefined)
+    const line = pack && releaseLine(/(\d+\.\d+\.\d+)/.exec(pack.range)?.[1] ?? '')
+
+    if (installed && line && !satisfies(installed, pack.range)) lines[name] = line
+  }
+
+  return lines
 }
 
 /** What the ESLint plan says a plugin that is not installed needs: its package name, and nothing more. */

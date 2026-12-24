@@ -94,7 +94,7 @@
     "vitest": "catalog:"
   },
   "peerDependencies": {
-    "@biomejs/biome": "2.6.11",
+    "@biomejs/biome": "2.6.12",
     "eslint": ">=9.35.0",
     "oxlint": ">=1.94.0",
     "oxlint-tsgolint": ">=7.0.2007",

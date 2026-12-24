@@ -38,14 +38,42 @@ const TOOL_RANGES: Record<string, string> = {
   prettier: '^3.0.0'
 }
 
+/** The major version a project has of a package: the installed one, else the one its package.json asks for. */
+const majorOf = (root: string, name: string): number | undefined => {
+  const manifest = readJson<Record<string, Record<string, unknown> | undefined>>(join(root, 'package.json'))
+  const declared = manifest?.devDependencies?.[name] ?? manifest?.dependencies?.[name]
+  const major =
+    /^(\d+)\./.exec(installedVersion(root, name) ?? '')?.[1] ??
+    (typeof declared === 'string' ? /^[\^~]?(\d+)\b/.exec(declared)?.[1] : undefined)
+
+  return major === undefined ? undefined : Number(major)
+}
+
 /**
  * The major version of ESLint a project keeps, when it is older than the one pawl installs. `@eslint/js`
  * has to be of the same one: version 10 takes only ESLint 10 as its peer, and npm refuses the install.
  */
-const olderEslint = (root: string | undefined): string | undefined => {
-  const major = root === undefined ? undefined : /^(\d+)\./.exec(installedVersion(root, 'eslint') ?? '')?.[1]
+const olderEslint = (root: string | undefined): number | undefined => {
+  const major = root === undefined ? undefined : majorOf(root, 'eslint')
 
-  return major !== undefined && Number(major) < 10 ? major : undefined
+  return major !== undefined && major < 10 ? major : undefined
+}
+
+/**
+ * Plugins whose newest versions take only a newer peer than pawl does, each with the last version for
+ * the older one. For a bare name npm picks the newest version, and then refuses it next to that peer.
+ */
+const LAST_FOR_OLDER_PEER: Readonly<Record<string, { peer: string; below: number; version: string }>> = {
+  '@vitest/eslint-plugin': { peer: 'typescript', below: 6, version: '1.6.27' },
+  'eslint-plugin-astro': { peer: 'eslint', below: 10, version: '1.7.0' }
+}
+
+/** The version of a plugin to install next to an older TypeScript or ESLint the project keeps, if it needs one. */
+const lastForOlderPeer = (name: string, root: string | undefined): string | undefined => {
+  const last = LAST_FOR_OLDER_PEER[name]
+  const major = last && root !== undefined ? majorOf(root, last.peer) : undefined
+
+  return last && major !== undefined && major < last.below ? last.version : undefined
 }
 
 /** The range to write for a package: the one pawl works with, else the version the project has installed. */
@@ -53,6 +81,11 @@ export const rangeFor = (name: string, root?: string): string => {
   const older = name === '@eslint/js' ? olderEslint(root) : undefined
 
   if (older) return `^${older}.0.0`
+
+  // Exact, since `^` would take the next version, the one the project's peer is too old for.
+  const last = lastForOlderPeer(name, root)
+
+  if (last) return last
 
   const known = TOOL_RANGES[name]
 
@@ -263,22 +296,24 @@ export const installCommand = (
   const manager = detection.packageManager ?? 'npm'
   const start = rootStart(detection, manager, DEV_FLAG[manager])
   const catalog = manager === 'pnpm' ? pnpmCatalog(detection.root) : new Set<string>()
-  const specs = packages.map(name => {
+  const specFor = (name: string): string => {
     // Biome is pinned, also over a catalog: pawl reads a report format Biome may change between releases.
     if (name === '@biomejs/biome' || name === 'vue-eslint-parser') return `${name}@${TOOL_RANGES[name]}`
 
     // A package the workspace catalog names keeps the catalog's version, as the rest of the repo does.
     if (catalog.has(name)) return `${name}@catalog:`
 
-    const older = name === '@eslint/js' ? olderEslint(detection.root) : undefined
+    const older = name === '@eslint/js' ? olderEslint(detection.root) : lastForOlderPeer(name, detection.root)
 
-    return older ? `${name}@${older}` : name
-  })
+    return older === undefined ? name : `${name}@${older}`
+  }
+  const specs = packages.map(specFor)
+  const last = after.map(specFor)
 
-  if (manager !== 'npm' || after.length === 0 || specs.length === 0)
-    return commandFrom(manager, start, [...specs, ...after])
+  if (manager !== 'npm' || last.length === 0 || specs.length === 0)
+    return commandFrom(manager, start, [...specs, ...last])
 
-  return `${commandFrom(manager, start, specs)} && ${commandFrom(manager, start, after)}`
+  return `${commandFrom(manager, start, specs)} && ${commandFrom(manager, start, last)}`
 }
 
 /**
@@ -316,7 +351,10 @@ export const packPackages = (entries: readonly string[]): string[] =>
     return [pack.plugin, ...peers.map(spec => spec.slice(0, spec.lastIndexOf('@')))]
   })
 
-/** Keep a compatible plugin version whose rules migration actually compared. */
+/**
+ * Keep a compatible plugin version whose rules migration actually compared, unless the project's own
+ * TypeScript or ESLint, the first root's, is too old for it: the old config can bring one of its own.
+ */
 export const migratedPackVersions = (names: readonly string[], roots: readonly string[]): Record<string, string> => {
   const versions: Record<string, string> = {}
   for (const name of names) {
@@ -325,7 +363,9 @@ export const migratedPackVersions = (names: readonly string[], roots: readonly s
     for (const root of roots) {
       const version = installedVersion(root, name)
       if (!version) continue
-      if (/^\d+\.\d+\.\d+$/.test(version) && satisfies(version, pack.range)) versions[name] = version
+      const last = lastForOlderPeer(name, roots[0])
+      const tooNew = last !== undefined && !satisfies(version, `<=${last}`)
+      if (/^\d+\.\d+\.\d+$/.test(version) && satisfies(version, pack.range) && !tooNew) versions[name] = version
       break
     }
   }
@@ -344,7 +384,7 @@ export const outdatedPackLines = (names: readonly string[], roots: readonly stri
     const installed = pack && roots.map(root => installedVersion(root, name)).find(version => version !== undefined)
     const line = pack && releaseLine(/(\d+\.\d+\.\d+)/.exec(pack.range)?.[1] ?? '')
 
-    if (installed && line && !satisfies(installed, pack.range)) lines[name] = line
+    if (installed && line && !satisfies(installed, pack.range)) lines[name] = lastForOlderPeer(name, roots[0]) ?? line
   }
 
   return lines

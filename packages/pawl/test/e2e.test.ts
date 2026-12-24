@@ -241,6 +241,28 @@ describe('a real project, with the real Biome', { timeout: 60_000 }, () => {
     expect(json(root, 'package.json')).toMatchObject({ devDependencies: { eslint: '^9.39.0', '@eslint/js': '^9.0.0' } })
   })
 
+  it('takes the last plugin version for the older TypeScript or ESLint a project keeps, which npm would refuse next to the newest', async () => {
+    const versions = { eslint: '^9.39.0', typescript: '~5.9.3' }
+    const older = project({ 'package.json': { name: 'fixture', private: true, devDependencies: versions } })
+    const added = await planAdd(older, ['vitest', 'astro'])
+
+    // Exact, so package.json never asks for the version after it.
+    expect(added.install).toContain('--save-exact @vitest/eslint-plugin@1.6.27 eslint-plugin-astro@1.7.0')
+
+    const written = await planAdd(older, ['vitest', 'astro'], false)
+
+    applyPlan(written)
+    expect(json(older, 'package.json')).toMatchObject({
+      devDependencies: { '@vitest/eslint-plugin': '1.6.27', 'eslint-plugin-astro': '1.7.0' }
+    })
+
+    const newer = project({
+      'package.json': { name: 'fixture', devDependencies: { eslint: '^10.0.0', typescript: '^6.0.0' } }
+    })
+
+    expect((await planAdd(newer, ['vitest', 'astro'])).install).toMatch(/ @vitest\/eslint-plugin eslint-plugin-astro$/)
+  })
+
   it('keeps the linter and formatter the policy names when init runs again', async () => {
     const root = project({ 'package.json': { name: 'fixture', private: true }, '.husky/pre-commit': 'pnpm test\n' })
 

@@ -15,6 +15,15 @@ import {
 import { project } from './helpers.ts'
 
 suite('detect', () => {
+  it("does not take migrate's backup of the old ESLint config for an active one", () => {
+    const backup = { 'eslint.config.before-pawl.js': 'export default []\n', 'package.json': { name: 'fixture' } }
+
+    expect(detect(project(backup)).tools.eslint).toBeUndefined()
+    expect(detect(project({ ...backup, 'eslint.config.js': 'export default []\n' })).tools.eslint).toBe(
+      'eslint.config.js'
+    )
+  })
+
   it('reads a single-package TypeScript React project', () => {
     const root = project({
       'package.json': { dependencies: { react: '^19.0.0' }, devDependencies: { typescript: '^7.0.0' } },

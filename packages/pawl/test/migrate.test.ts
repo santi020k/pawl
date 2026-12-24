@@ -414,6 +414,17 @@ describe('migrating a project that lints through a shared config', { timeout: 60
     expect(commands.slice(0, -1).join(' ')).not.toContain('eslint-plugin-unicorn')
   })
 
+  it("leaves a plugin version the project's TypeScript is too old for, though the shared config has it", async () => {
+    const plugin = 'node_modules/eslint-config-acme/node_modules/@vitest/eslint-plugin/package.json'
+    const root = shared()
+
+    write(root, { [plugin]: { ...manifest('@vitest/eslint-plugin'), version: '1.6.28' } })
+    expect((await planInit({ root, packs: ['vitest'], migrated: true })).install).toContain('@1.6.28')
+
+    write(root, { 'node_modules/typescript/package.json': { ...manifest('typescript'), version: '5.9.3' } })
+    expect((await planInit({ root, packs: ['vitest'], migrated: true })).install).toContain('@1.6.27')
+  })
+
   it('asks for a newer version of a plugin the shared config brings too old, which npm would keep', async () => {
     const root = shared()
     const plugin = 'node_modules/eslint-config-acme/node_modules/eslint-plugin-unicorn/package.json'

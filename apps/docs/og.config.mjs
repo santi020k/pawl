@@ -5,12 +5,18 @@
  */
 import { createPathCards } from '@santi020k/og'
 import { collectContentCards } from '@santi020k/og/content'
-import { definePresetConfig } from '@santi020k/og/presets'
+import { createPresetRenderer, definePresetConfig } from '@santi020k/og/presets'
 
 const badges = { changelog: 'Changelog', guide: 'Guide', reference: 'Reference' }
 
 // Short, intentional card copy can differ from a page's search description and navigation title.
 const cardCopy = new Map([
+  ['changelog', { description: 'What changed in each release, and what is merged for the next one.' }],
+  ['guide/editors', { description: 'See pawl findings in VS Code, Zed, Vim and Emacs, and format on save.' }],
+  ['guide/in-use', { description: 'The repos pawl checks today, and what moving to it changed in each.' }],
+  ['guide/languages', { description: 'Check them with their own tools and the same baseline.' }],
+  ['guide/migrate', { description: 'Move from eslint-config-basic, eslint-config-santi020k or any flat config.' }],
+  ['guide/upgrade', { description: 'Move to a new pawl release and the tool versions it expects.' }],
   [
     'guide/tools',
     {
@@ -76,20 +82,54 @@ const extra = createPathCards([
   }
 ])
 
+const preset = {
+  brand: { domain: 'pawl.santi020k.com', logo: 'public/favicon.svg', name: 'pawl' },
+  theme: {
+    accent: '#BCF34F',
+    background: '#14231D',
+    foreground: '#E9F0EA',
+    muted: '#B4C0B6',
+    panel: '#1B3028'
+  },
+  variant: 'docs'
+}
+
+const withoutSpaces = text => text.replaceAll(/\s+/gu, '')
+
+// The preset ends copy that doesn't fit in an ellipsis, or leaves it out, and says nothing. Its SVG output has the
+// same layout with the lines as text, so a card whose lines lack some of its copy stops the generation.
+const assertCopyFits = async cards => {
+  const render = createPresetRenderer(preset)
+  const cut = []
+
+  for (const { data, output } of cards) {
+    const svg = String(
+      await render(data, { format: 'svg', height: 630, outputPath: output, root: import.meta.dirname, width: 1200 })
+    )
+    const lines = [...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/gu)].map(([, line]) =>
+      line
+        .replaceAll('&#39;', "'")
+        .replaceAll('&quot;', '"')
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&amp;', '&')
+    )
+    const shown = withoutSpaces(lines.join(''))
+
+    for (const copy of [data.title, data.description ?? ''])
+      if (!shown.includes(withoutSpaces(copy))) cut.push(`${output} cuts "${copy}" (shown: "${lines.join(' ')}")`)
+  }
+
+  if (cut.length > 0)
+    throw new Error(`Social cards have no room for their text. Shorten it in cardCopy:\n${cut.join('\n')}`)
+
+  return cards
+}
+
 export default definePresetConfig({
-  cards: async () => [...(await docs()), ...extra],
+  cards: async () => assertCopyFits([...(await docs()), ...extra]),
   clean: true,
   concurrency: 'auto',
   outputDirectory: 'public/og',
-  preset: {
-    brand: { domain: 'pawl.santi020k.com', logo: 'public/favicon.svg', name: 'pawl' },
-    theme: {
-      accent: '#BCF34F',
-      background: '#14231D',
-      foreground: '#E9F0EA',
-      muted: '#B4C0B6',
-      panel: '#1B3028'
-    },
-    variant: 'docs'
-  }
+  preset
 })

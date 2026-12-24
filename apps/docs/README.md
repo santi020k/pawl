@@ -65,7 +65,7 @@ The suite serves `dist` locally with the production headers. It checks every rou
 
 The landing page uses the hand-made `public/og.jpg`. Every doc page gets its own card: `pnpm run og` (also the first step of `build`) reads each page's title and description and writes `public/og/<page>.webp`. The `Head` override points `og:image` and `twitter:image` at it.
 
-`cardCopy` in `og.config.mjs` provides dedicated titles and descriptions for cards that need shorter wording. These overrides affect the image only; page titles and search descriptions keep their own wording. Other cards use the page title and a shortened description. Keep card copy specific to supported capabilities while allowing for the project's different languages and tools.
+`cardCopy` in `og.config.mjs` provides dedicated titles and descriptions for cards that need shorter wording. These overrides affect the image only; page titles and search descriptions keep their own wording. Other cards use the page title and a shortened description. `santi-og generate` stops with an error when a card has no room for its whole title or description, so add shorter wording to `cardCopy` then. Keep card copy specific to supported capabilities while allowing for the project's different languages and tools.
 
 `@santi020k/og` also writes the metadata on both halves of the site. SiteDocument renders `MetadataHead` with the hand-made card, and the Starlight `Head` override adds the card tags to Starlight's own. Both add JSON-LD from the library's schema helpers: `WebSite`, `SoftwareApplication` and `SoftwareSourceCode` on the landing page, `TechArticle` and `BreadcrumbList` on each doc page.
 

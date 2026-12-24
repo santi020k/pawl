@@ -74,6 +74,8 @@ export interface InitOptions {
   install?: boolean
   /** `pawl migrate` has just carried the old ESLint config into the policy. */
   migrated?: boolean
+  /** The content of the policy file that migration wrote. What the plan pins is added to it. */
+  written?: PolicyInput
 }
 
 export interface InitPlan extends SetupPlan {
@@ -120,7 +122,13 @@ const chooseTools = (options: InitOptions, detection: Detection, policy: Policy)
 }
 
 /** What the policy file must say for the choice to stick: only what pawl would not work out by itself. */
-const pinnedChoice = (root: string, choice: Choice, detection: Detection, packs: readonly string[]): PolicyInput => {
+const pinnedChoice = (
+  root: string,
+  choice: Choice,
+  detection: Detection,
+  policy: Policy,
+  packs: readonly string[]
+): PolicyInput => {
   const pinned: PolicyInput = {}
 
   if (choice.linter !== 'biome') pinned.engine = choice.linter
@@ -128,6 +136,10 @@ const pinnedChoice = (root: string, choice: Choice, detection: Detection, packs:
 
   if (choice.formatter === 'prettier') pinned.formatter = 'prettier'
   else if (choice.linter !== 'biome' && detection.tools.prettier) pinned.formatter = 'biome'
+
+  // The policy says so already, itself or through the one it extends.
+  if (pinned.engine === policy.engine) delete pinned.engine
+  if (pinned.formatter === policy.formatter) delete pinned.formatter
 
   if (packs.length > 0) pinned.packs = [...packs]
 
@@ -284,7 +296,7 @@ export const planInit = async (options: InitOptions, migratedPolicy?: Policy): P
   const choice = chooseTools(options, detection, loaded)
   const { linter, formatter } = choice
   const named = requested.filter(name => onlyWhenNamed(name) && !loaded.packs.includes(name))
-  const pinned = pinnedChoice(root, choice, detection, named.length > 0 ? [...loaded.packs, ...named] : [])
+  const pinned = pinnedChoice(root, choice, detection, loaded, named.length > 0 ? [...loaded.packs, ...named] : [])
   const policy: Policy = {
     ...loaded,
     ...(pinned.engine ? { engine: pinned.engine } : {}),
@@ -299,7 +311,7 @@ export const planInit = async (options: InitOptions, migratedPolicy?: Policy): P
   else notes.push('No baseline will be recorded. Existing findings remain visible to "pawl check".')
 
   const actions: (SetupAction | undefined)[] = [
-    planPolicyFile(root, pinned, notes),
+    planPolicyFile(root, pinned, notes, options.written),
     ...planEngineConfigs(root, policy, detection, choice, notes, {
       updatePrettier: false,
       adding: choice.typeAware ? [TYPE_AWARE_PACKAGE] : []

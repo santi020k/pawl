@@ -57,12 +57,18 @@ export const assertPacks = (names: readonly string[], { required = false }: { re
 
 /**
  * Pin what a plan chose in a new pawl.config.ts. A policy file the user wrote is never edited:
- * a note says what to add to it instead.
+ * a note says what to add to it instead. `written` is the content of one a migration has just
+ * written, which takes the choice like a new file does.
  */
-export const planPolicyFile = (root: string, pinned: PolicyInput, notes: string[]): SetupAction | undefined => {
+export const planPolicyFile = (
+  root: string,
+  pinned: PolicyInput,
+  notes: string[],
+  written?: PolicyInput
+): SetupAction | undefined => {
   if (Object.keys(pinned).length === 0) return undefined
 
-  const file = findConfigFile(root)
+  const file = written ? undefined : findConfigFile(root)
 
   if (file) {
     notes.push(
@@ -74,11 +80,11 @@ export const planPolicyFile = (root: string, pinned: PolicyInput, notes: string[
 
   return {
     path: 'pawl.config.ts',
-    kind: 'create',
+    kind: written ? 'update' : 'create',
     summary: Object.entries(pinned)
       .map(([key, value]) => `${key}: ${toList(value as string | string[]).join(', ')}`)
       .join('; '),
-    apply: () => writeText(join(root, 'pawl.config.ts'), policyFile(pinned))
+    apply: () => writeText(join(root, 'pawl.config.ts'), policyFile({ ...written, ...pinned }))
   }
 }
 

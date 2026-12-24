@@ -335,6 +335,40 @@ describe('migrating from an ESLint config, with the real ESLint', { timeout: 60_
     expect(readFileSync(join(root, 'package.json'), 'utf8')).toContain('@santi020k/pawl')
   })
 
+  it('writes the linter and formatter chosen on the command line into the policy', () => {
+    const root = fixture()
+    const run = (...args: string[]) =>
+      spawnSync(process.execPath, [join(PACKAGE_ROOT, 'src/cli.ts'), ...args], { cwd: root, encoding: 'utf8' })
+    const migrated = run(
+      'migrate',
+      '--existing-files-only',
+      '--engine',
+      'oxlint',
+      '--formatter',
+      'prettier',
+      '--yes',
+      '--no-install',
+      '--no-baseline'
+    )
+
+    expect(migrated.status, migrated.stderr).toBe(0)
+    expect(migrated.stdout).not.toContain('does not edit')
+
+    const policy = readFileSync(join(root, 'pawl.config.ts'), 'utf8')
+
+    expect(policy).toContain("engine: 'oxlint'")
+    expect(policy).toContain("formatter: 'prettier'")
+    // What the migration carried over stays.
+    expect(policy).toContain("packs: ['unicorn/recommended']")
+    expect(policy).toContain("'eslint.config.before-pawl.js'")
+
+    // The policy names the choice now, so a second setup has nothing to say about it.
+    const again = run('init', '--yes', '--engine', 'oxlint', '--no-install', '--no-baseline')
+
+    expect(again.status, again.stderr).toBe(0)
+    expect(again.stdout).not.toContain('does not edit')
+  })
+
   it('shows the plan and changes nothing on a dry run, through the command line', () => {
     const root = fixture()
     const run = (script: string, args: string[]) =>

@@ -13,7 +13,7 @@ import {
   recordInitBaseline
 } from '../../setup/init.ts'
 import { applyPlan, type SetupAction } from '../../setup/plan.ts'
-import type { EngineName, FormatterName, Policy } from '../../types.ts'
+import type { EngineName, FormatterName, Policy, PolicyInput } from '../../types.ts'
 import { plural } from '../../utils/text.ts'
 import { VERSION } from '../../version.ts'
 import { type Flags, oneOf, packList } from '../args.ts'
@@ -194,20 +194,20 @@ const install = async (root: string, command: string, term: Terminal, ui?: Rail)
 }
 
 /**
- * A migration passes its resolved policy so setup can run before pawl is installed locally.
+ * A migration passes its resolved policy so setup can run before pawl is installed locally, and the
+ * content of the file it wrote, so the tools chosen here are added to it.
  * `packages`: more packages to install, such as the policy package the migration extends.
  */
 export const runInit = async (
   root: string,
   flags: Flags,
-  migratedPolicy?: Policy,
-  packages: readonly string[] = []
+  migration?: { policy: Policy; written: PolicyInput; packages: readonly string[] }
 ): Promise<number> => {
   const term = terminal()
   const ui = term.rich ? rail(term) : undefined
   const { style } = term
 
-  if (ui && !migratedPolicy) ui.start(`${style.accentBadge(' pawl ')} init  ${style.dim(VERSION)}`)
+  if (ui && !migration) ui.start(`${style.accentBadge(' pawl ')} init  ${style.dim(VERSION)}`)
 
   const { mode, asked, ...choice } = await chooseMode(root, flags, ui)
   const extras = await chooseExtras(flags, asked)
@@ -215,15 +215,14 @@ export const runInit = async (
     {
       root,
       mode,
-      migrated: migratedPolicy !== undefined,
+      ...(migration ? { migrated: true, written: migration.written, packages: migration.packages } : {}),
       baseline: flags['no-baseline'] !== true,
       ...extras,
       install: flags['no-install'] !== true,
-      packages,
       ...choice,
       ...(flags.packs ? { packs: packList(flags.packs) } : {})
     },
-    migratedPolicy
+    migration?.policy
   )
 
   if (ui) {

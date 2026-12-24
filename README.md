@@ -36,7 +36,13 @@ npx --no pawl check
 In a terminal, `init` detects your stack and shows a plan before writing. Biome handles linting and formatting by default. You can also lint with Oxlint or ESLint and format with Prettier. Review and commit the generated config, dependency changes and `.pawl/baseline.json` together.
 
 - **Preview the changes** with `npx @santi020k/pawl init --dry-run`.
-- **Keep your current tools** with `npx @santi020k/pawl init --mode keep`. To convert an ESLint flat config into a Pawl policy, follow the [migration guide](https://pawl.santi020k.com/guide/migrate/).
+- **Keep your current tools** with `npx @santi020k/pawl init --mode keep`.
+
+## Coming from an ESLint config
+
+Pawl replaces [`@santi020k/eslint-config-basic`](https://pawl.santi020k.com/guide/from-eslint-config/#from-eslint-config-basic) and [`@santi020k/eslint-config-santi020k`](https://pawl.santi020k.com/guide/from-eslint-config/#from-eslint-config-santi020k). The [guide for both](https://pawl.santi020k.com/guide/from-eslint-config/) covers what to remove, what to install, how options, rules and commands map, and what has no equivalent.
+
+For any other ESLint flat config, `npx @santi020k/pawl migrate` writes a Pawl policy that keeps your rules. See [Coming from ESLint](https://pawl.santi020k.com/guide/migrate/).
 
 ## What fails a check?
 

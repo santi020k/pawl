@@ -86,6 +86,7 @@ export default defineConfig({
             { label: 'Getting started', slug: 'guide/getting-started' },
             { label: 'Install', slug: 'guide/install' },
             { label: 'Coming from ESLint', slug: 'guide/migrate' },
+            { label: 'Our older ESLint configs', slug: 'guide/from-eslint-config' },
             { label: 'Upgrading', slug: 'guide/upgrade' }
           ]
         },

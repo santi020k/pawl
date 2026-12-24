@@ -33,13 +33,13 @@ Read the release's notes in the [changelog](/changelog/) first. [Versioning and 
    To do it by hand instead, run `pawl doctor`. A release can move the Biome version pawl pins, or the range it takes for ESLint, Oxlint, Prettier or a pack's plugin. The doctor names each tool that does not match and the version to install:
 
    ```txt wrap
-   Problem: @biomejs/biome 2.5.0 is not a version pawl works with (2.6.11). Install @biomejs/biome@2.6.11.
+   Problem: @biomejs/biome 2.5.0 is not a version pawl works with (2.6.12). Install @biomejs/biome@2.6.12.
    ```
 
    Install Biome at that exact version:
 
    ```sh
-   npm install -D --save-exact @biomejs/biome@2.6.11
+   npm install -D --save-exact @biomejs/biome@2.6.12
    ```
 
 3. Run `pawl sync`. It rewrites the files pawl writes from the policy where the new release writes them differently: the root `biome.json`, the rules in `.pawl/rules/`, `.oxlintrc.json` and the Prettier config. ESLint reads the policy live, so it has nothing to sync. A stale config normally makes `pawl check --ci` exit with code 2. A compatible Pawl update can keep using generated Biome, Oxlint and Prettier configs, including existing Biome guard files, while their contents and inputs match the previous release’s record. Commit `.pawl/biome-overrides.json`, `.pawl/oxlint-globals.json` and `.pawl/prettier-generation.json` alongside the files they describe when Pawl creates them. Running `pawl sync` updates the generated files and their records.
@@ -50,7 +50,7 @@ Read the release's notes in the [changelog](/changelog/) first. [Versioning and 
 
 ## Keep Biome exact
 
-Pawl works with one exact Biome version, because it reads a report format Biome may change between releases. Keep that version exact in `package.json`, `2.6.11` rather than `^2.6.11`, so that installing without the lockfile cannot pick a Biome the installed pawl does not take. `npm install --save-exact`, `pnpm add --save-exact`, `yarn add --exact` and `bun add --exact` all write it that way.
+Pawl works with one exact Biome version, because it reads a report format Biome may change between releases. Keep that version exact in `package.json`, `2.6.12` rather than `^2.6.12`, so that installing without the lockfile cannot pick a Biome the installed pawl does not take. `npm install --save-exact`, `pnpm add --save-exact`, `yarn add --exact` and `bun add --exact` all write it that way.
 
 ## Which version a repo runs
 
@@ -63,6 +63,12 @@ The `--` matters: without it, npx takes `--version` for its own and prints the v
 ## A policy package of your own
 
 A company policy package, such as `@acme/pawl-policy`, extends pawl's standard, so a pawl upgrade reaches every repo that uses it. Upgrade pawl in the policy package's own repo first, run its tests, then publish a version of the policy that repos move to with step 1. Name `@santi020k/pawl` as a peer dependency of the policy, as `@santi020k/pawl-policy` does from 1.1, so that a package manager flags a repo whose pawl is older than the policy expects. See [The policy](/guide/policy/#a-shared-policy).
+
+## Moving to 1.2
+
+**Move Biome with pawl.** Pawl 1.2 works with Biome 2.6.12 exactly. While Biome 2.6.11 is installed, `pawl check` reports `engine-failed` and exits with code 2. Run `pawl upgrade` after installing pawl: it installs Biome 2.6.12 and syncs. Update pull requests from Dependabot or Renovate that only move pawl need the same step.
+
+**Drop a workaround after `pawl migrate`.** Pawl now skips `eslint.config.before-pawl.*`, the backup a migration keeps. If you added it to `ignore`, you can remove that line. Set `defaultIgnores: false` if you do want it checked.
 
 ## Moving to 1.1
 

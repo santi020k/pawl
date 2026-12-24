@@ -19,6 +19,13 @@ const cardCopy = new Map([
     }
   ],
   [
+    'guide/from-eslint-config',
+    {
+      title: 'From eslint-config-basic to pawl',
+      description: 'What to remove, what to install, and how rules and commands map.'
+    }
+  ],
+  [
     'guide/agents',
     {
       title: 'Lint guardrails for coding agents',

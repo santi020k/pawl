@@ -39,7 +39,7 @@
     "@html-eslint/eslint-plugin": "^0.70.0",
     "@next/eslint-plugin-next": "^16.5.3",
     "@tanstack/eslint-plugin-query": "^5.108.9",
-    "@tanstack/eslint-plugin-router": "^1.163.0",
+    "@tanstack/eslint-plugin-router": "^1.163.1",
     "@vitest/eslint-plugin": "^1.6.28",
     "eslint": "^10.17.0",
     "eslint-plugin-astro": "^3.2.3",

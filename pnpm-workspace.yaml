@@ -20,7 +20,7 @@ catalog:
   "@types/node": ^26.6.12
   astro: ^7.5.3
   eslint: ^10.17.0
-  knip: ^6.57.0
+  knip: ^6.59.0
   oxlint: 1.99.0
   oxlint-tsgolint: 7.1.2000
   playwright-core: ^1.66.1

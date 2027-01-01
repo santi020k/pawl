@@ -416,8 +416,8 @@ importers:
         specifier: ^1.5.0
         version: 1.5.0(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))
       eslint-plugin-hono:
-        specifier: ^1.4.0
-        version: 1.4.0(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))
+        specifier: ^1.5.0
+        version: 1.5.0(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))
       eslint-plugin-import-x:
         specifier: ^4.20.4
         version: 4.20.4(@typescript-eslint/parser@8.77.0(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3))(@typescript-eslint/utils@8.77.0(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3))(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)
@@ -3935,8 +3935,8 @@ packages:
     peerDependencies:
       eslint: '>=8'
 
-  eslint-plugin-hono@1.4.0:
-    resolution: {integrity: sha512-zVBw00B9LTey0jeNuu6Gpvo75YK8oMXQVnZqrDmXa2e40VSTFvQ+XT8CpA1p5yT4k9wa81UpXmzqfR+oKHLaeA==}
+  eslint-plugin-hono@1.5.0:
+    resolution: {integrity: sha512-INUfsbvp3tbiH3dWmJYAmRYKxeiAeXYy2HkvLAnM8mVaqBdOHnOVmqbwYKYiK2Sck8zcGVF8q8ljDhjMntzTMQ==}
     engines: {node: '>=22.9.0', npm: '>=12.0.0'}
     peerDependencies:
       eslint: ^9.0.0 || ^10.0.0
@@ -9579,7 +9579,7 @@ snapshots:
       eslint: 10.17.0(jiti@2.7.0)(supports-color@10.2.2)
       eslint-compat-utils: 0.5.1(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))
 
-  eslint-plugin-hono@1.4.0(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2)):
+  eslint-plugin-hono@1.5.0(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2)):
     dependencies:
       eslint: 10.17.0(jiti@2.7.0)(supports-color@10.2.2)
 

@@ -31,14 +31,14 @@ jobs:
           fetch-depth: 0
 
       - name: Set up pnpm workspace
-        uses: santi020k/quality/actions/setup-pnpm@92057e0741feb659d2e6b7fc7adea1a91fbea2fb # v4.5.1
+        uses: santi020k/quality/actions/setup-pnpm@0208a18d1c9c6fb01dcde37236b95e6468c95e11 # v5.2.0
         with:
           cache-save: default-branch
           node-version-file: .nvmrc
           install: false
 
       - name: Set up Quality
-        uses: santi020k/quality/actions/setup-quality@92057e0741feb659d2e6b7fc7adea1a91fbea2fb # v4.5.1
+        uses: santi020k/quality/actions/setup-quality@0208a18d1c9c6fb01dcde37236b95e6468c95e11 # v5.2.0
 
       # Fails when a package changed without a change file, and shows what merging would release.
       - name: Require a changeset
